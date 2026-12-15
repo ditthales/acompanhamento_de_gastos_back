@@ -1,0 +1,262 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { runner } from 'node-pg-migrate';
+import { describe, expect, inject, it } from 'vitest';
+import { asOwner } from '../helpers/db.js';
+
+const migrationsDir = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../migrations',
+);
+
+/**
+ * Colunas das tabelas da modelagem, seção 11.1. Ao mudar o esquema, atualizar aqui e na
+ * modelagem (repositório de documentação): o teste pega coluna esquecida ou sobrando.
+ */
+const expectedColumns: Record<string, string[]> = {
+  users: [
+    'id',
+    'email',
+    'display_name',
+    'locale',
+    'timezone',
+    'created_at',
+    'updated_at',
+    'deleted_at',
+  ],
+  workspaces: ['id', 'name', 'currency', 'created_by', 'created_at', 'updated_at', 'archived_at'],
+  workspace_members: ['workspace_id', 'user_id', 'role', 'created_at'],
+  people: [
+    'id',
+    'workspace_id',
+    'name',
+    'is_self',
+    'linked_user_id',
+    'notes',
+    'created_at',
+    'archived_at',
+  ],
+  accounts: [
+    'id',
+    'workspace_id',
+    'name',
+    'kind',
+    'institution',
+    'closing_day',
+    'due_day',
+    'credit_limit_cents',
+    'color',
+    'sort_order',
+    'created_at',
+    'archived_at',
+  ],
+  categories: [
+    'id',
+    'workspace_id',
+    'parent_id',
+    'code',
+    'name',
+    'scope',
+    'color',
+    'sort_order',
+    'created_at',
+    'archived_at',
+  ],
+  cycles: [
+    'id',
+    'workspace_id',
+    'label',
+    'reference_month',
+    'start_date',
+    'end_date',
+    'status',
+    'notes',
+    'created_at',
+    'closed_at',
+  ],
+  account_statements: [
+    'id',
+    'workspace_id',
+    'account_id',
+    'cycle_id',
+    'closing_date',
+    'due_date',
+    'settled_at',
+    'settled_amount_cents',
+    'created_at',
+  ],
+  split_rules: ['id', 'workspace_id', 'name', 'method', 'created_at', 'archived_at'],
+  split_rule_participants: [
+    'workspace_id',
+    'split_rule_id',
+    'person_id',
+    'percent',
+    'income_cents',
+  ],
+  installment_plans: [
+    'id',
+    'workspace_id',
+    'account_id',
+    'category_id',
+    'split_rule_id',
+    'description',
+    'installment_amount_cents',
+    'installments_count',
+    'first_reference_month',
+    'total_amount_cents',
+    'purchase_date',
+    'created_at',
+    'cancelled_at',
+  ],
+  recurring_templates: [
+    'id',
+    'workspace_id',
+    'type',
+    'description',
+    'amount_cents',
+    'account_id',
+    'category_id',
+    'counterparty_person_id',
+    'split_rule_id',
+    'day_of_month',
+    'starts_on_month',
+    'ends_on_month',
+    'created_at',
+    'archived_at',
+  ],
+  transactions: [
+    'id',
+    'workspace_id',
+    'cycle_id',
+    'type',
+    'account_id',
+    'category_id',
+    'description',
+    'amount_cents',
+    'occurred_on',
+    'due_date',
+    'settled_at',
+    'counterparty_person_id',
+    'split_rule_id',
+    'installment_plan_id',
+    'installment_number',
+    'recurring_template_id',
+    'notes',
+    'created_by',
+    'created_at',
+    'updated_at',
+    'deleted_at',
+  ],
+  transaction_shares: ['workspace_id', 'transaction_id', 'person_id', 'amount_cents'],
+  settlements: [
+    'id',
+    'workspace_id',
+    'person_id',
+    'cycle_id',
+    'account_id',
+    'amount_cents',
+    'settled_on',
+    'notes',
+    'created_at',
+  ],
+};
+
+const expectedViews = [
+  'cycle_category_totals',
+  'cycle_checklist',
+  'cycle_summary',
+  'person_cycle_balances',
+  'transactions_effective',
+];
+
+const expectedFunctions = [
+  'current_app_user',
+  'installment_status',
+  'is_member',
+  'self_ratio',
+  'set_updated_at',
+  'split_rule_ratios',
+];
+
+async function listColumns(): Promise<string[]> {
+  const { rows } = await asOwner<{ col: string }>(
+    `SELECT c.table_name || '.' || c.column_name AS col
+       FROM information_schema.columns c
+       JOIN information_schema.tables t
+         ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+      WHERE c.table_schema = 'public' AND t.table_type = 'BASE TABLE'
+        AND c.table_name <> 'pgmigrations'
+      ORDER BY 1`,
+  );
+  return rows.map((r) => r.col);
+}
+
+async function migrate(direction: 'up' | 'down') {
+  await runner({
+    databaseUrl: inject('migrationDatabaseUrl'),
+    dir: migrationsDir,
+    migrationsTable: 'pgmigrations',
+    direction,
+    count: Infinity,
+    log: () => {},
+  });
+}
+
+describe('esquema do MVP (BE-002)', () => {
+  it('as colunas batem com a modelagem, seção 11.1', async () => {
+    const expected = Object.entries(expectedColumns)
+      .flatMap(([table, cols]) => cols.map((col) => `${table}.${col}`))
+      .sort();
+    expect(await listColumns()).toEqual(expected);
+  });
+
+  it('cria as views e funções da seção 11.2 e 11.3', async () => {
+    const views = await asOwner<{ name: string; options: string[] | null }>(
+      `SELECT c.relname AS name, c.reloptions AS options
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public' AND c.relkind = 'v' ORDER BY 1`,
+    );
+    expect(views.rows.map((v) => v.name)).toEqual(expectedViews);
+    for (const view of views.rows) {
+      expect(view.options, view.name).toContain('security_invoker=true');
+    }
+
+    const functions = await asOwner<{ name: string }>(
+      `SELECT DISTINCT p.proname AS name
+         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+         LEFT JOIN pg_depend d ON d.objid = p.oid AND d.deptype = 'e'
+        WHERE n.nspname = 'public' AND d.objid IS NULL ORDER BY 1`,
+    );
+    expect(functions.rows.map((f) => f.name)).toEqual(expectedFunctions);
+  });
+
+  it('as extensões citext, btree_gist e unaccent estão instaladas', async () => {
+    const { rows } = await asOwner<{ extname: string }>(
+      `SELECT extname FROM pg_extension WHERE extname <> 'plpgsql' ORDER BY 1`,
+    );
+    expect(rows.map((r) => r.extname)).toEqual(['btree_gist', 'citext', 'unaccent']);
+  });
+
+  it('migrate:down até zero e migrate:up de novo (ida e volta)', async () => {
+    const before = await listColumns();
+
+    await migrate('down');
+    const empty = await asOwner<{ n: number }>(
+      `SELECT count(*)::int AS n FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public' AND c.relkind IN ('r', 'v') AND c.relname <> 'pgmigrations'`,
+    );
+    expect(empty.rows[0]!.n).toBe(0);
+    const types = await asOwner(`SELECT 1 FROM pg_type WHERE typname = 'workspace_role'`);
+    expect(types.rowCount).toBe(0);
+
+    await migrate('up');
+    expect(await listColumns()).toEqual(before);
+
+    // As permissões do app_user voltam junto.
+    const grants = await asOwner<{ ok: boolean }>(
+      `SELECT has_table_privilege('app_user', 'transactions', 'SELECT, INSERT, UPDATE, DELETE')
+          AND has_table_privilege('app_user', 'cycle_summary', 'SELECT') AS ok`,
+    );
+    expect(grants.rows[0]!.ok).toBe(true);
+  });
+});
