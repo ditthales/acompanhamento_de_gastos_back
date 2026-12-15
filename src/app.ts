@@ -4,8 +4,11 @@ import {
   validatorCompiler,
   type ZodTypeProvider,
 } from 'fastify-type-provider-zod';
+import type { DestinationStream } from 'pino';
 import type { Config } from './config.js';
 import { databasePlugin } from './db/lifecycle.js';
+import { AccessLogController } from './lib/logging.js';
+import { healthRoutes } from './modules/health/routes.js';
 import authPlugin from './plugins/auth.js';
 import { registerErrorHandlers } from './plugins/errors.js';
 import workspacePlugin from './plugins/workspace.js';
@@ -13,6 +16,8 @@ import workspacePlugin from './plugins/workspace.js';
 export interface BuildAppOptions {
   /** Desliga o logger (útil nos testes). */
   logger?: boolean;
+  /** Destino dos logs, no lugar do stdout (usado nos testes de log). */
+  logStream?: DestinationStream;
 }
 
 /**
@@ -21,7 +26,15 @@ export interface BuildAppOptions {
  */
 export async function buildApp(config: Config, options: BuildAppOptions = {}) {
   const app = Fastify({
-    logger: options.logger === false ? false : { level: config.logLevel },
+    logger:
+      options.logger === false
+        ? false
+        : {
+            level: config.logLevel,
+            ...(options.logStream ? { stream: options.logStream } : {}),
+          },
+    // BE-008: rotas com config.accessLog = 'debug' (o /health) não poluem o log em info.
+    logController: new AccessLogController(),
   }).withTypeProvider<ZodTypeProvider>();
 
   app.setValidatorCompiler(validatorCompiler);
@@ -38,8 +51,12 @@ export async function buildApp(config: Config, options: BuildAppOptions = {}) {
   // BE-007: rotas sob /v1/workspaces/:workspaceId usam withWorkspace e declaram config.minRole.
   await app.register(workspacePlugin);
 
-  // Plugins (BE-009, BE-010) e rotas (BE-008 em diante)
-  // são registrados aqui pelas próximas issues.
+  // Plugins (BE-009, BE-010) são registrados aqui pelas próximas issues.
+
+  // BE-008: GET /health (público, fora de /v1).
+  await app.register(healthRoutes);
+
+  // Rotas de /v1 (BE-011 em diante) são registradas aqui pelas próximas issues.
 
   await app.register(databasePlugin, { config });
 

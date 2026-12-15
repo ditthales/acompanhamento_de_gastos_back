@@ -25,4 +25,7 @@ COPY --from=build --chown=node:node /app/dist ./dist
 COPY --chown=node:node migrations ./migrations
 USER node
 EXPOSE 3000
+# BE-008: o /health responde em ~1 s mesmo com o banco fora (503), então 3 s de timeout bastam.
+HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=3 \
+  CMD wget -q -O /dev/null "http://127.0.0.1:${PORT:-3000}/health" || exit 1
 CMD ["node", "dist/server.js"]
