@@ -21,7 +21,7 @@ export const healthRoutes: FastifyPluginCallback = (instance, _opts, done) => {
   app.get(
     '/health',
     {
-      config: { public: true, accessLog: 'debug' },
+      config: { public: true, accessLog: 'debug', rateLimit: false },
       schema: {
         summary: 'Saúde da API e do banco',
         description:

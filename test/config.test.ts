@@ -30,7 +30,14 @@ describe('parseConfig', () => {
       port: 8080,
       dbPoolSize: 10,
       docsEnabled: true,
+      trustProxy: false,
     });
+  });
+
+  it('TRUST_PROXY liga o trustProxy (BE-010)', () => {
+    expect(parseConfig(testEnv({ TRUST_PROXY: 'true' })).trustProxy).toBe(true);
+    expect(parseConfig(testEnv({ TRUST_PROXY: '0' })).trustProxy).toBe(false);
+    expect(problemsOf(testEnv({ TRUST_PROXY: 'sim' }))).toHaveLength(1);
   });
 
   it('falha sem DATABASE_URL', () => {

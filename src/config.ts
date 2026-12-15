@@ -56,6 +56,7 @@ const envSchema = z
       .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
       .default('info'),
     DOCS_ENABLED: booleanString.optional(),
+    TRUST_PROXY: booleanString.default(false),
   })
   .transform((env) => ({
     nodeEnv: env.NODE_ENV,
@@ -71,6 +72,8 @@ const envSchema = z
     logLevel: env.LOG_LEVEL,
     // BE-009: documentação ligada por padrão fora de produção.
     docsEnabled: env.DOCS_ENABLED ?? env.NODE_ENV !== 'production',
+    // BE-010: atrás de proxy/load balancer, o IP do cliente vem do X-Forwarded-For.
+    trustProxy: env.TRUST_PROXY,
   }));
 
 export type Config = z.output<typeof envSchema>;

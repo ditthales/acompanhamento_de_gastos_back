@@ -66,6 +66,33 @@ em `components.schemas`. Rotas públicas (`config: { public: true }`) saem sem c
 automaticamente. `test/openapi.test.ts` falha se alguma rota registrada ficar fora do contrato
 ou sem `summary`/`tags`.
 
+## Operação e segurança (BE-010)
+
+- **Request id**: toda resposta traz `X-Request-Id`. Se a requisição mandar um (até 64
+  caracteres `[A-Za-z0-9-_]`), ele é reaproveitado; senão a API gera um ULID. O mesmo valor sai
+  em `request_id` nos erros e em `reqId` nos logs.
+- **Logs** em JSON (pino), uma linha `request completed` por requisição com `route`, `status`,
+  `ms`, `reqId` e `user_id`. Nunca vão para o log: corpo de requisição ou resposta (senhas e
+  valores financeiros), `Authorization`, cookies e a query string de `/v1/auth/*`. Em
+  desenvolvimento, num terminal, `npm run dev` usa o `pino-pretty`.
+- **CORS**: só as origens de `CORS_ORIGINS`, com credenciais (cookie de refresh).
+- **Cabeçalhos de segurança**: `@fastify/helmet` com os padrões.
+- **Limite de requisições** (`429 RATE_LIMITED` com `Retry-After`):
+  - 300 por minuto por usuário em toda rota (por IP nas rotas públicas). `/health` fica de fora.
+  - `POST /v1/auth/login` e `/v1/auth/register`: 10 por minuto por IP (`AUTH_RATE_LIMIT` de
+    `src/plugins/rate-limit.ts` no `config.rateLimit` da rota).
+  - 5 falhas seguidas de login do mesmo e-mail bloqueiam o e-mail por 15 min
+    (`app.loginLockout`, `src/modules/auth/lockout.ts`).
+- **`TRUST_PROXY=true`** quando a API roda atrás de proxy ou load balancer: o IP do cliente passa
+  a vir do `X-Forwarded-For`. Sem isso, todos os clientes dividem o limite do IP do proxy. Não
+  ligue com a API exposta direto, senão o cliente escolhe o próprio IP.
+
+### Limitações conhecidas
+
+- Os contadores do limite de requisições e do bloqueio por e-mail ficam **em memória**: valem
+  para **uma** instância da API e zeram a cada reinício. Para rodar mais de uma instância, trocar
+  o store do `@fastify/rate-limit` e o `LoginLockout` por Redis.
+
 ## Testes
 
 `npm test` sobe **um** container `postgres:16` por execução, cria os papéis, roda as migrações e
@@ -85,7 +112,7 @@ src/
   server.ts         sobe o servidor e trata SIGTERM/SIGINT
   config.ts         variáveis de ambiente validadas com Zod
   db/               pool, withUserTx() e tradução de erros do PostgreSQL
-  plugins/          auth, workspace, errors, request-id, rate-limit, openapi
+  plugins/          auth, workspace, errors, request-id, security, rate-limit, openapi
   modules/<nome>/   routes.ts · schemas.ts · service.ts · repository.ts
   lib/              dinheiro (centavos) e datas
 migrations/         SQL versionado (node-pg-migrate)
