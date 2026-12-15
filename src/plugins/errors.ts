@@ -22,6 +22,11 @@ function send(reply: FastifyReply, req: FastifyRequest, err: ApiError) {
       request_id: req.id,
     },
   };
+  // BE-010: todo 429 diz em quanto tempo tentar de novo, também no cabeçalho.
+  const retryAfter = err.details?.find((d) => d.issue === 'retry_after')?.seconds;
+  if (err.status === 429 && typeof retryAfter === 'number' && !reply.hasHeader('retry-after')) {
+    reply.header('Retry-After', String(retryAfter));
+  }
   return reply.status(err.status).send(body);
 }
 

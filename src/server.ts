@@ -2,7 +2,21 @@ import { buildApp } from './app.js';
 import { loadConfigOrExit } from './config.js';
 
 const config = loadConfigOrExit();
-const app = await buildApp(config);
+const app = await buildApp(config, { prettyLogs: wantsPrettyLogs() });
+
+/**
+ * `pino-pretty` só em desenvolvimento, num terminal e se estiver instalado (é dependência de
+ * desenvolvimento: a imagem Docker não o tem). Fora disso, JSON puro.
+ */
+function wantsPrettyLogs(): boolean {
+  if (config.nodeEnv !== 'development' || !process.stdout.isTTY) return false;
+  try {
+    import.meta.resolve('pino-pretty');
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 let closing = false;
 async function shutdown(signal: NodeJS.Signals) {
