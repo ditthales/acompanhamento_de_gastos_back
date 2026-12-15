@@ -15,6 +15,12 @@ export const uuid = z.uuid(typeError('must be a UUID'));
 /** Valor em centavos: inteiro, nunca float. Negativo permitido (estorno/crédito). */
 export const cents = z.number(typeError('must be an integer')).int('must be an integer');
 
+/** Parâmetros de toda rota sob `/v1/workspaces/:workspaceId` (BE-007). */
+export const WsParams = z.strictObject({ workspaceId: uuid });
+
+/** Parâmetros de rota `{ws}/<recurso>/:id`. */
+export const WsIdParams = WsParams.extend({ id: uuid });
+
 /** Centavos maiores que zero. */
 export const positiveCents = cents.positive('must be greater than 0');
 

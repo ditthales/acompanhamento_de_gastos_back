@@ -1,7 +1,10 @@
+import { randomUUID } from 'node:crypto';
+import { asOwner } from './db.js';
+
 /**
  * Fábricas de dados para os testes. As próximas issues vão preenchendo:
- *   - makeUser (BE-003, via bootstrap_user)
- *   - makeWorkspace, makePerson (BE-023 em diante)
+ *   - makeUser, makeWorkspace, addMember (BE-007)
+ *   - makePerson (BE-023 em diante)
  *   - makeAccount, makeCategory (BE-030 em diante)
  *   - makeCycle, makeTransaction (BE-050 em diante)
  * Todas gravam com asOwner() (test/helpers/db.ts) e devolvem a linha criada.
@@ -9,4 +12,41 @@
 export interface TestUser {
   id: string;
   email: string;
+}
+
+export type TestRole = 'owner' | 'editor' | 'viewer';
+
+export interface TestWorkspace {
+  id: string;
+  name: string;
+}
+
+/** Usuário ativo, sem senha (os testes entram com `login(user)`). */
+export async function makeUser(overrides: { email?: string; display_name?: string } = {}) {
+  const email = overrides.email ?? `user-${randomUUID()}@example.com`;
+  const { rows } = await asOwner<TestUser>(
+    `INSERT INTO users (email, display_name) VALUES ($1, $2) RETURNING id, email::text`,
+    [email, overrides.display_name ?? 'Usuário de teste'],
+  );
+  return rows[0]!;
+}
+
+/** Workspace criado por `owner`, que entra como membro `owner`. */
+export async function makeWorkspace(owner: { id: string }, name = 'Casa'): Promise<TestWorkspace> {
+  const { rows } = await asOwner<TestWorkspace>(
+    `INSERT INTO workspaces (name, created_by) VALUES ($1, $2) RETURNING id, name`,
+    [name, owner.id],
+  );
+  const ws = rows[0]!;
+  await addMember(ws, owner, 'owner');
+  return ws;
+}
+
+/** Põe `user` no workspace com o papel dado. */
+export async function addMember(ws: { id: string }, user: { id: string }, role: TestRole) {
+  await asOwner(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, $3)`, [
+    ws.id,
+    user.id,
+    role,
+  ]);
 }
