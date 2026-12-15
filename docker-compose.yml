@@ -37,6 +37,13 @@ services:
     command: ['sh', '-c', 'npm run migrate:up && npm start']
     ports:
       - '3000:3000'
+    # BE-008: 200 com API e banco de pé, 503 com o banco fora.
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -q -O /dev/null http://127.0.0.1:3000/health || exit 1']
+      interval: 10s
+      timeout: 3s
+      start_period: 30s
+      retries: 3
 
 volumes:
   db-data:
