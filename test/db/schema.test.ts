@@ -14,6 +14,19 @@ const migrationsDir = path.resolve(
  * modelagem (repositório de documentação): o teste pega coluna esquecida ou sobrando.
  */
 const expectedColumns: Record<string, string[]> = {
+  // Autenticação (BE-003): fora da modelagem de propósito (seção 4.1).
+  auth_credentials: ['user_id', 'password_hash', 'updated_at'],
+  refresh_tokens: [
+    'id',
+    'user_id',
+    'family_id',
+    'token_hash',
+    'user_agent',
+    'created_at',
+    'expires_at',
+    'used_at',
+    'revoked_at',
+  ],
   users: [
     'id',
     'email',
@@ -170,6 +183,7 @@ const expectedViews = [
 ];
 
 const expectedFunctions = [
+  'bootstrap_user',
   'current_app_user',
   'installment_status',
   'is_member',
@@ -202,7 +216,7 @@ async function migrate(direction: 'up' | 'down') {
   });
 }
 
-describe('esquema do MVP (BE-002)', () => {
+describe('esquema do MVP (BE-002, BE-003)', () => {
   it('as colunas batem com a modelagem, seção 11.1', async () => {
     const expected = Object.entries(expectedColumns)
       .flatMap(([table, cols]) => cols.map((col) => `${table}.${col}`))
@@ -255,7 +269,11 @@ describe('esquema do MVP (BE-002)', () => {
     // As permissões do app_user voltam junto.
     const grants = await asOwner<{ ok: boolean }>(
       `SELECT has_table_privilege('app_user', 'transactions', 'SELECT, INSERT, UPDATE, DELETE')
-          AND has_table_privilege('app_user', 'cycle_summary', 'SELECT') AS ok`,
+          AND has_table_privilege('app_user', 'cycle_summary', 'SELECT')
+          AND has_table_privilege('app_user', 'refresh_tokens', 'SELECT, INSERT, UPDATE, DELETE')
+          AND has_function_privilege('app_user', 'bootstrap_user(citext, text, text)', 'EXECUTE')
+          AND NOT has_function_privilege('public', 'bootstrap_user(citext, text, text)', 'EXECUTE')
+            AS ok`,
     );
     expect(grants.rows[0]!.ok).toBe(true);
   });
