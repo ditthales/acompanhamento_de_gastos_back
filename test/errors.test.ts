@@ -39,7 +39,11 @@ describe('formato padrão de erros (BE-005)', () => {
       done();
     });
 
-    // Rotas só deste teste.
+    // Rotas só deste teste. Marcadas como públicas: aqui o assunto é o formato do erro,
+    // não a autenticação (BE-006 protege toda rota sem `config: { public: true }`).
+    app.addHook('onRoute', (route) => {
+      route.config = { ...route.config, public: true };
+    });
     app.post(
       '/__test/tx',
       {
