@@ -1,0 +1,105 @@
+import swagger from '@fastify/swagger';
+import swaggerUi from '@fastify/swagger-ui';
+import type { FastifyPluginAsync } from 'fastify';
+import fp from 'fastify-plugin';
+import { jsonSchemaTransform, jsonSchemaTransformObject } from 'fastify-type-provider-zod';
+import type { Config } from '../config.js';
+import { APP_VERSION } from '../lib/version.js';
+
+/** Prefixo da documentação: `GET /docs` (UI) e `GET /docs/openapi.json` (arquivo). */
+export const DOCS_PREFIX = '/docs';
+
+/** Tags do OpenAPI, uma por módulo, na ordem em que aparecem na UI. */
+export const OPENAPI_TAGS = [
+  { name: 'health', description: 'Saúde da API' },
+  { name: 'auth', description: 'Cadastro, login e sessão' },
+  { name: 'me', description: 'Usuário logado' },
+  { name: 'workspaces', description: 'Espaços de trabalho' },
+  { name: 'people', description: 'Pessoas' },
+  { name: 'accounts', description: 'Contas' },
+  { name: 'categories', description: 'Categorias' },
+  { name: 'split-rules', description: 'Regras de divisão' },
+  { name: 'cycles', description: 'Ciclos' },
+  { name: 'statements', description: 'Faturas' },
+  { name: 'transactions', description: 'Lançamentos' },
+  { name: 'installments', description: 'Parcelamentos' },
+  { name: 'recurring', description: 'Recorrentes' },
+  { name: 'settlements', description: 'Acertos e saldos' },
+] as const;
+
+export type OpenApiTag = (typeof OPENAPI_TAGS)[number]['name'];
+
+/** Uma rota registrada (método + URL no formato do Fastify, `:param`). */
+export interface RegisteredRoute {
+  method: string;
+  url: string;
+}
+
+const isDocsRoute = (url: string) => url === DOCS_PREFIX || url.startsWith(`${DOCS_PREFIX}/`);
+
+/**
+ * Documentação OpenAPI 3.1 gerada dos schemas Zod das rotas (BE-009).
+ *
+ * - Registrado **antes** das rotas: o `@fastify/swagger` só enxerga rotas criadas depois dele.
+ * - `GET /docs` (UI) e `GET /docs/openapi.json` só existem com `DOCS_ENABLED` (padrão: ligado
+ *   fora de produção). O `app.swagger()` funciona sempre, e é o que `npm run openapi` usa.
+ * - Rotas públicas (`config.public`) saem no contrato com `security: []` (sem cadeado), sem
+ *   precisar repetir isso no schema de cada rota.
+ * - `app.registeredRoutes` guarda toda rota registrada, para o teste de paridade com o
+ *   `openapi.json` (`test/openapi.test.ts`).
+ */
+const openapiPlugin: FastifyPluginAsync<{ config: Config }> = async (app, { config }) => {
+  const routes: RegisteredRoute[] = [];
+  app.decorate('registeredRoutes', routes);
+
+  app.addHook('onRoute', (route) => {
+    if (isDocsRoute(route.url)) {
+      // A UI e o arquivo são públicos e ficam fora do próprio contrato.
+      route.config = { ...route.config, public: true };
+      route.schema = { ...route.schema, hide: true };
+      return;
+    }
+
+    if (route.config?.public === true && route.schema && route.schema.security === undefined) {
+      route.schema = { ...route.schema, security: [] };
+    }
+
+    const methods = Array.isArray(route.method) ? route.method : [route.method];
+    for (const method of methods) routes.push({ method: String(method), url: route.url });
+  });
+
+  await app.register(swagger, {
+    openapi: {
+      openapi: '3.1.0',
+      info: {
+        title: 'Acompanhamento de gastos API',
+        description:
+          'API do Acompanhamento de gastos. Valores em centavos (inteiros), datas `YYYY-MM-DD` ' +
+          'e erros no formato único `{ "error": { … } }`.',
+        version: APP_VERSION,
+      },
+      servers: [{ url: '/' }],
+      components: {
+        securitySchemes: { bearer: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' } },
+      },
+      security: [{ bearer: [] }],
+      tags: OPENAPI_TAGS.map((tag) => ({ ...tag })),
+    },
+    transform: jsonSchemaTransform,
+    transformObject: jsonSchemaTransformObject,
+  });
+
+  if (!config.docsEnabled) return;
+
+  await app.register(swaggerUi, { routePrefix: DOCS_PREFIX });
+  app.get(`${DOCS_PREFIX}/openapi.json`, () => app.swagger());
+};
+
+export default fp(openapiPlugin, { name: 'openapi', fastify: '5.x', dependencies: ['auth'] });
+
+declare module 'fastify' {
+  interface FastifyInstance {
+    /** Toda rota registrada depois do plugin de OpenAPI (BE-009), menos as de `/docs`. */
+    registeredRoutes: RegisteredRoute[];
+  }
+}

@@ -1,0 +1,43 @@
+import { buildApp } from './app.js';
+import { loadConfigOrExit } from './config.js';
+
+const config = loadConfigOrExit();
+const app = await buildApp(config, { prettyLogs: wantsPrettyLogs() });
+
+/**
+ * `pino-pretty` só em desenvolvimento, num terminal e se estiver instalado (é dependência de
+ * desenvolvimento: a imagem Docker não o tem). Fora disso, JSON puro.
+ */
+function wantsPrettyLogs(): boolean {
+  if (config.nodeEnv !== 'development' || !process.stdout.isTTY) return false;
+  try {
+    import.meta.resolve('pino-pretty');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+let closing = false;
+async function shutdown(signal: NodeJS.Signals) {
+  if (closing) return;
+  closing = true;
+  app.log.info({ signal }, 'encerrando');
+  try {
+    await app.close(); // fecha o pool no hook onClose
+    process.exit(0);
+  } catch (error) {
+    app.log.error(error, 'erro ao encerrar');
+    process.exit(1);
+  }
+}
+
+process.on('SIGTERM', (signal) => void shutdown(signal));
+process.on('SIGINT', (signal) => void shutdown(signal));
+
+try {
+  await app.listen({ host: '0.0.0.0', port: config.port });
+} catch (error) {
+  app.log.error(error);
+  process.exit(1);
+}

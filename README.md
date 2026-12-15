@@ -1,0 +1,124 @@
+# Acompanhamento de gastos · API
+
+Backend do app de acompanhamento de gastos: Node.js + TypeScript, Fastify, Zod e PostgreSQL 16.
+
+A especificação completa (endpoints, regras e modelagem do banco) está no repositório de
+documentação [`acompanhamento_de_gastos`](https://github.com/ditthales/acompanhamento_de_gastos),
+em `backend/` e `modelagem_banco_de_dados.md`. Cada issue deste repositório aponta para a seção
+correspondente.
+
+## Requisitos
+
+- Node.js 26 (`nvm use` lê o `.nvmrc`)
+- Docker (para o PostgreSQL de desenvolvimento e para os testes)
+
+## Rodando
+
+### Tudo no Docker
+
+```sh
+docker compose up --build
+```
+
+Sobe o PostgreSQL 16 (com os papéis `app_owner` e `app_user` criados por `docker/init.sql`),
+roda as migrações e inicia a API em `http://localhost:3000`. Para apagar o banco e começar do
+zero: `docker compose down -v`.
+
+### API local, banco no Docker
+
+```sh
+cp .env.example .env
+docker compose up -d db
+npm install
+npm run migrate:up
+npm run dev          # recarrega a cada alteração
+```
+
+A API valida as variáveis de ambiente no boot e não sobe se faltar alguma: a mensagem lista
+todas as que estão faltando ou inválidas. Veja `.env.example` para a lista completa.
+
+## Scripts
+
+| Script                                | O que faz                                                  |
+| ------------------------------------- | ---------------------------------------------------------- |
+| `npm run dev`                         | API com reload (`tsx watch`), lendo `.env` se existir      |
+| `npm run build` / `npm start`         | Compila para `dist/` e roda a versão compilada             |
+| `npm run lint`                        | ESLint + Prettier                                          |
+| `npm run typecheck`                   | `tsc --noEmit`                                             |
+| `npm test`                            | Vitest contra um PostgreSQL 16 real (Testcontainers)       |
+| `npm run migrate:up` / `migrate:down` | Migrações em `migrations/` usando `MIGRATION_DATABASE_URL` |
+| `npm run db:seed`                     | Dados de exemplo para desenvolvimento (depois do BE-003)   |
+| `npm run openapi`                     | Gera `openapi.json` a partir das rotas (não usa o banco)   |
+| `npm run openapi:lint`                | Valida o `openapi.json` como OpenAPI 3.1 (Redocly)         |
+
+## Documentação da API (OpenAPI)
+
+Com `DOCS_ENABLED=true` (padrão fora de produção), a API serve a UI em
+`http://localhost:3000/docs` e o contrato em `http://localhost:3000/docs/openapi.json`. O
+contrato é gerado dos schemas Zod das rotas, nunca escrito à mão: o CI gera o `openapi.json`,
+valida como OpenAPI 3.1 e publica como artefato `openapi`, de onde o frontend gera os tipos.
+
+Toda rota declara `schema.summary` (em português), `schema.tags` (o módulo, ver
+`OPENAPI_TAGS` em `src/plugins/openapi.ts`) e `schema.response` para os status de sucesso, com
+exemplos via `.meta({ examples: [...] })`. Erros usam `errorResponses(400, 404, …)` de
+`src/lib/schemas.ts`. Schemas compartilhados levam `.meta({ id: 'Account' })` para virar `$ref`
+em `components.schemas`. Rotas públicas (`config: { public: true }`) saem sem cadeado
+automaticamente. `test/openapi.test.ts` falha se alguma rota registrada ficar fora do contrato
+ou sem `summary`/`tags`.
+
+## Operação e segurança (BE-010)
+
+- **Request id**: toda resposta traz `X-Request-Id`. Se a requisição mandar um (até 64
+  caracteres `[A-Za-z0-9-_]`), ele é reaproveitado; senão a API gera um ULID. O mesmo valor sai
+  em `request_id` nos erros e em `reqId` nos logs.
+- **Logs** em JSON (pino), uma linha `request completed` por requisição com `route`, `status`,
+  `ms`, `reqId` e `user_id`. Nunca vão para o log: corpo de requisição ou resposta (senhas e
+  valores financeiros), `Authorization`, cookies e a query string de `/v1/auth/*`. Em
+  desenvolvimento, num terminal, `npm run dev` usa o `pino-pretty`.
+- **CORS**: só as origens de `CORS_ORIGINS`, com credenciais (cookie de refresh).
+- **Cabeçalhos de segurança**: `@fastify/helmet` com os padrões.
+- **Limite de requisições** (`429 RATE_LIMITED` com `Retry-After`):
+  - 300 por minuto por usuário em toda rota (por IP nas rotas públicas). `/health` fica de fora.
+  - `POST /v1/auth/login` e `/v1/auth/register`: 10 por minuto por IP (`AUTH_RATE_LIMIT` de
+    `src/plugins/rate-limit.ts` no `config.rateLimit` da rota).
+  - 5 falhas seguidas de login do mesmo e-mail bloqueiam o e-mail por 15 min
+    (`app.loginLockout`, `src/modules/auth/lockout.ts`).
+- **`TRUST_PROXY=true`** quando a API roda atrás de proxy ou load balancer: o IP do cliente passa
+  a vir do `X-Forwarded-For`. Sem isso, todos os clientes dividem o limite do IP do proxy. Não
+  ligue com a API exposta direto, senão o cliente escolhe o próprio IP.
+
+### Limitações conhecidas
+
+- Os contadores do limite de requisições e do bloqueio por e-mail ficam **em memória**: valem
+  para **uma** instância da API e zeram a cada reinício. Para rodar mais de uma instância, trocar
+  o store do `@fastify/rate-limit` e o `LoginLockout` por Redis.
+
+## Testes
+
+`npm test` sobe **um** container `postgres:16` por execução, cria os papéis, roda as migrações e
+executa os testes contra ele. Só precisa do Docker rodando. Helpers em `test/helpers/`:
+
+- `db.ts`: `resetDb()` (esvazia todas as tabelas; use em `beforeEach`) e `asOwner(sql)`
+  (consultas de preparação, ignoram RLS).
+- `app.ts`: `buildTestApp()` (app pronta para `app.inject()`) e `login(user)` (cabeçalho
+  `Authorization` com access token válido).
+- `factories.ts`: fábricas de dados, preenchidas pelas próximas issues.
+
+## Estrutura
+
+```
+src/
+  app.ts            buildApp(config): cria o Fastify, registra plugins e rotas (sem listen)
+  server.ts         sobe o servidor e trata SIGTERM/SIGINT
+  config.ts         variáveis de ambiente validadas com Zod
+  db/               pool, withUserTx() e tradução de erros do PostgreSQL
+  plugins/          auth, workspace, errors, request-id, security, rate-limit, openapi
+  modules/<nome>/   routes.ts · schemas.ts · service.ts · repository.ts
+  lib/              dinheiro (centavos) e datas
+migrations/         SQL versionado (node-pg-migrate)
+test/               testes de integração e helpers
+```
+
+Regra de lint: o pool (`src/db/pool.ts`) só pode ser importado em `src/db/**` e
+`src/modules/auth/**`. O resto do código usa `withUserTx()`, que abre a transação com
+`SET LOCAL app.user_id` para o RLS funcionar.

@@ -1,0 +1,123 @@
+import { z } from 'zod';
+
+const DURATION_UNITS = { s: 1, m: 60, h: 60 * 60, d: 24 * 60 * 60 } as const;
+
+/** Converte `15m`, `30d`, `12h`, `45s` em segundos. */
+export function parseDuration(value: string): number | undefined {
+  const match = /^(\d+)([smhd])$/.exec(value.trim());
+  if (!match) return undefined;
+  const amount = Number(match[1]);
+  const unit = match[2] as keyof typeof DURATION_UNITS;
+  if (!Number.isSafeInteger(amount) || amount <= 0) return undefined;
+  return amount * DURATION_UNITS[unit];
+}
+
+const duration = z.string().transform((value, ctx) => {
+  const seconds = parseDuration(value);
+  if (seconds === undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      message: 'duração inválida: use um número seguido de s, m, h ou d (ex.: 15m, 30d)',
+    });
+    return z.NEVER;
+  }
+  return seconds;
+});
+
+const postgresUrl = z
+  .string()
+  .regex(/^postgres(ql)?:\/\//, 'deve ser uma URL postgres:// ou postgresql://');
+
+const booleanString = z
+  .enum(['true', 'false', '1', '0'])
+  .transform((value) => value === 'true' || value === '1');
+
+const envSchema = z
+  .object({
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    DATABASE_URL: postgresUrl,
+    MIGRATION_DATABASE_URL: postgresUrl,
+    DB_POOL_SIZE: z.coerce.number().int().min(1).max(100).default(10),
+    JWT_SECRET: z.string().min(32, 'deve ter pelo menos 32 caracteres'),
+    ACCESS_TOKEN_TTL: duration,
+    REFRESH_TOKEN_TTL: duration,
+    CORS_ORIGINS: z
+      .string()
+      .transform((value) =>
+        value
+          .split(',')
+          .map((origin) => origin.trim())
+          .filter((origin) => origin.length > 0),
+      )
+      .pipe(z.array(z.string()).min(1, 'informe ao menos uma origem')),
+    COOKIE_DOMAIN: z.string().min(1),
+    PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+    LOG_LEVEL: z
+      .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
+      .default('info'),
+    DOCS_ENABLED: booleanString.optional(),
+    TRUST_PROXY: booleanString.default(false),
+  })
+  .transform((env) => ({
+    nodeEnv: env.NODE_ENV,
+    databaseUrl: env.DATABASE_URL,
+    migrationDatabaseUrl: env.MIGRATION_DATABASE_URL,
+    dbPoolSize: env.DB_POOL_SIZE,
+    jwtSecret: env.JWT_SECRET,
+    accessTokenTtlSeconds: env.ACCESS_TOKEN_TTL,
+    refreshTokenTtlSeconds: env.REFRESH_TOKEN_TTL,
+    corsOrigins: env.CORS_ORIGINS,
+    cookieDomain: env.COOKIE_DOMAIN,
+    port: env.PORT,
+    logLevel: env.LOG_LEVEL,
+    // BE-009: documentação ligada por padrão fora de produção.
+    docsEnabled: env.DOCS_ENABLED ?? env.NODE_ENV !== 'production',
+    // BE-010: atrás de proxy/load balancer, o IP do cliente vem do X-Forwarded-For.
+    trustProxy: env.TRUST_PROXY,
+  }));
+
+export type Config = z.output<typeof envSchema>;
+
+export class ConfigError extends Error {
+  constructor(readonly problems: string[]) {
+    super(
+      `Configuração inválida. Corrija as variáveis de ambiente abaixo:\n${problems
+        .map((problem) => `  - ${problem}`)
+        .join('\n')}`,
+    );
+    this.name = 'ConfigError';
+  }
+}
+
+/**
+ * Valida as variáveis de ambiente. Lança `ConfigError` listando **todos** os problemas
+ * de uma vez (não só o primeiro).
+ */
+export function parseConfig(env: Record<string, string | undefined> = process.env): Config {
+  // Variável vazia conta como ausente.
+  const cleaned = Object.fromEntries(
+    Object.entries(env).filter(([, value]) => value !== undefined && value !== ''),
+  );
+  const result = envSchema.safeParse(cleaned);
+  if (result.success) return result.data;
+
+  const problems = result.error.issues.map((issue) => {
+    const name = issue.path.join('.') || '(ambiente)';
+    const missing = issue.code === 'invalid_type' && !(name in cleaned);
+    return missing ? `${name}: obrigatória e não definida` : `${name}: ${issue.message}`;
+  });
+  throw new ConfigError(problems);
+}
+
+/** Para o boot: em erro, imprime a mensagem e encerra com código 1. */
+export function loadConfigOrExit(env: Record<string, string | undefined> = process.env): Config {
+  try {
+    return parseConfig(env);
+  } catch (error) {
+    if (error instanceof ConfigError) {
+      console.error(error.message);
+      process.exit(1);
+    }
+    throw error;
+  }
+}

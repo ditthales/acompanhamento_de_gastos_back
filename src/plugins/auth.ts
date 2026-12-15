@@ -1,0 +1,58 @@
+import type { FastifyPluginCallback, FastifyRequest } from 'fastify';
+import fp from 'fastify-plugin';
+import type { Config } from '../config.js';
+import { ApiError } from '../lib/errors.js';
+import { createAccessTokens, type AccessTokens } from '../lib/jwt.js';
+
+const BEARER = /^Bearer +(\S+) *$/i;
+
+/**
+ * Autenticação por access token (BE-006).
+ *
+ * **Protegido por padrão**: toda rota exige `Authorization: Bearer <token>`, a menos que
+ * declare `config: { public: true }`. Esquecer a marcação deixa a rota protegida, nunca o
+ * contrário. Rotas públicas: `GET /health`, `POST /v1/auth/{register,login,refresh,logout}` e
+ * `/docs*`.
+ *
+ * Coloca `request.user = { id }` para as camadas seguintes. Usuário excluído continua com
+ * token assinado: a recusa (`401 UNAUTHENTICATED`) acontece em `withUserTx`, na primeira
+ * consulta ao banco.
+ */
+const authPlugin: FastifyPluginCallback<{ config: Config }> = (app, { config }, done) => {
+  const tokens = createAccessTokens(config);
+  app.decorate('accessTokens', tokens);
+  // `null` até o hook preencher; nas rotas protegidas o tipo é sempre `{ id }`.
+  app.decorateRequest('user', null as unknown as FastifyRequest['user']);
+
+  app.addHook('onRequest', async (req) => {
+    // Rota inexistente: deixa o 404 NOT_FOUND responder (não há o que proteger).
+    if (req.is404) return;
+    if (req.routeOptions.config.public === true) return;
+
+    const match = BEARER.exec(req.headers.authorization ?? '');
+    if (!match?.[1]) throw new ApiError(401, 'UNAUTHENTICATED');
+
+    req.user = { id: await tokens.verify(match[1]) };
+  });
+
+  done();
+};
+
+export default fp(authPlugin, { name: 'auth', fastify: '5.x' });
+
+declare module 'fastify' {
+  interface FastifyInstance {
+    /** Assina e valida access tokens (BE-006). O login (BE-012) usa `sign`. */
+    accessTokens: AccessTokens;
+  }
+  interface FastifyRequest {
+    /** Quem está chamando. Preenchido em toda rota protegida (BE-006). */
+    user: { id: string };
+  }
+  interface FastifyContextConfig {
+    /** Rota sem autenticação. Sem esta marcação, a rota é protegida (BE-006). */
+    public?: boolean;
+    /** Papel mínimo no workspace (BE-007). */
+    minRole?: 'owner' | 'editor' | 'viewer';
+  }
+}

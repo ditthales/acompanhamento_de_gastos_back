@@ -1,0 +1,90 @@
+import Fastify from 'fastify';
+import {
+  serializerCompiler,
+  validatorCompiler,
+  type ZodTypeProvider,
+} from 'fastify-type-provider-zod';
+import type { DestinationStream } from 'pino';
+import type { Config } from './config.js';
+import { databasePlugin } from './db/lifecycle.js';
+import { AccessLogController, loggerOptions } from './lib/logging.js';
+import { healthRoutes } from './modules/health/routes.js';
+import authPlugin from './plugins/auth.js';
+import openapiPlugin from './plugins/openapi.js';
+import { registerErrorHandlers } from './plugins/errors.js';
+import rateLimitPlugin from './plugins/rate-limit.js';
+import requestIdPlugin, { genReqId } from './plugins/request-id.js';
+import securityPlugin from './plugins/security.js';
+import workspacePlugin from './plugins/workspace.js';
+
+export interface BuildAppOptions {
+  /** Desliga o logger (útil nos testes). */
+  logger?: boolean;
+  /** Destino dos logs, no lugar do stdout (usado nos testes de log). */
+  logStream?: DestinationStream;
+  /** Logs legíveis com `pino-pretty` (só em desenvolvimento, ver `src/server.ts`). */
+  prettyLogs?: boolean;
+}
+
+/**
+ * Cria a aplicação Fastify com plugins e rotas, sem chamar `listen`.
+ * Os testes usam `app.inject()` sobre o retorno.
+ */
+export async function buildApp(config: Config, options: BuildAppOptions = {}) {
+  const app = Fastify({
+    logger:
+      options.logger === false
+        ? false
+        : loggerOptions(config, { stream: options.logStream, pretty: options.prettyLogs }),
+    // BE-010: X-Request-Id recebido (se válido) ou um ULID. A validação é nossa.
+    genReqId,
+    requestIdHeader: false,
+    // BE-010: atrás de proxy, req.ip vem do X-Forwarded-For (limite por IP).
+    trustProxy: config.trustProxy,
+    // BE-008: rotas com config.accessLog = 'debug' (o /health) não poluem o log em info.
+    logController: new AccessLogController(),
+  }).withTypeProvider<ZodTypeProvider>();
+
+  app.setValidatorCompiler(validatorCompiler);
+  app.setSerializerCompiler(serializerCompiler);
+
+  app.decorate('config', config);
+
+  // BE-005: formato único de erro e 404 em toda a API.
+  registerErrorHandlers(app);
+
+  // BE-010: X-Request-Id em toda resposta.
+  await app.register(requestIdPlugin);
+
+  // BE-010: CORS e helmet. Antes da autenticação, para o preflight não exigir token.
+  await app.register(securityPlugin, { config });
+
+  // BE-006: toda rota é protegida, salvo as marcadas com `config: { public: true }`.
+  await app.register(authPlugin, { config });
+
+  // BE-007: rotas sob /v1/workspaces/:workspaceId usam withWorkspace e declaram config.minRole.
+  await app.register(workspacePlugin);
+
+  // BE-009: OpenAPI gerado dos schemas Zod. Precisa vir antes de qualquer rota.
+  await app.register(openapiPlugin, { config });
+
+  // BE-010: limite de requisições. Precisa vir antes das rotas (aplica o limite no onRoute).
+  await app.register(rateLimitPlugin);
+
+  // BE-008: GET /health (público, fora de /v1).
+  await app.register(healthRoutes);
+
+  // Rotas de /v1 (BE-011 em diante) são registradas aqui pelas próximas issues.
+
+  await app.register(databasePlugin, { config });
+
+  return app;
+}
+
+export type App = Awaited<ReturnType<typeof buildApp>>;
+
+declare module 'fastify' {
+  interface FastifyInstance {
+    config: Config;
+  }
+}
