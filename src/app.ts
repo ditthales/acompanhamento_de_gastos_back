@@ -6,6 +6,7 @@ import {
 } from 'fastify-type-provider-zod';
 import type { Config } from './config.js';
 import { databasePlugin } from './db/lifecycle.js';
+import { registerErrorHandlers } from './plugins/errors.js';
 
 export interface BuildAppOptions {
   /** Desliga o logger (útil nos testes). */
@@ -26,7 +27,10 @@ export async function buildApp(config: Config, options: BuildAppOptions = {}) {
 
   app.decorate('config', config);
 
-  // Plugins (BE-005, BE-006, BE-007, BE-009, BE-010) e rotas (BE-008 em diante)
+  // BE-005: formato único de erro e 404 em toda a API.
+  registerErrorHandlers(app);
+
+  // Plugins (BE-006, BE-007, BE-009, BE-010) e rotas (BE-008 em diante)
   // são registrados aqui pelas próximas issues.
 
   await app.register(databasePlugin, { config });
