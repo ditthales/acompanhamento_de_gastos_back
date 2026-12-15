@@ -1,0 +1,100 @@
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { ConfigError, parseConfig, parseDuration } from '../src/config.js';
+import { testEnv } from './helpers/app.js';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+function problemsOf(env: Record<string, string | undefined>): string[] {
+  try {
+    parseConfig(env);
+  } catch (error) {
+    if (error instanceof ConfigError) return error.problems;
+    throw error;
+  }
+  throw new Error('esperava ConfigError');
+}
+
+describe('parseConfig', () => {
+  it('aceita a configuração completa', () => {
+    const config = parseConfig(
+      testEnv({ CORS_ORIGINS: 'https://a.com, https://b.com', PORT: '8080' }),
+    );
+    expect(config).toMatchObject({
+      nodeEnv: 'test',
+      accessTokenTtlSeconds: 15 * 60,
+      refreshTokenTtlSeconds: 30 * 24 * 60 * 60,
+      corsOrigins: ['https://a.com', 'https://b.com'],
+      port: 8080,
+      dbPoolSize: 10,
+      docsEnabled: true,
+    });
+  });
+
+  it('falha sem DATABASE_URL', () => {
+    expect(problemsOf(testEnv({ DATABASE_URL: undefined }))).toEqual([
+      'DATABASE_URL: obrigatória e não definida',
+    ]);
+  });
+
+  it('trata variável vazia como ausente', () => {
+    expect(problemsOf(testEnv({ DATABASE_URL: '' }))).toEqual([
+      'DATABASE_URL: obrigatória e não definida',
+    ]);
+  });
+
+  it('lista todos os problemas de uma vez', () => {
+    const problems = problemsOf({ JWT_SECRET: 'curto', ACCESS_TOKEN_TTL: '15 minutos' });
+    const names = problems.map((problem) => problem.split(':')[0]);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        'DATABASE_URL',
+        'MIGRATION_DATABASE_URL',
+        'JWT_SECRET',
+        'ACCESS_TOKEN_TTL',
+        'REFRESH_TOKEN_TTL',
+        'CORS_ORIGINS',
+        'COOKIE_DOMAIN',
+      ]),
+    );
+    expect(problems).toContain('JWT_SECRET: deve ter pelo menos 32 caracteres');
+  });
+
+  it('desliga a documentação em produção por padrão', () => {
+    expect(parseConfig(testEnv({ NODE_ENV: 'production' })).docsEnabled).toBe(false);
+    expect(parseConfig(testEnv({ NODE_ENV: 'production', DOCS_ENABLED: 'true' })).docsEnabled).toBe(
+      true,
+    );
+  });
+});
+
+describe('parseDuration', () => {
+  it.each([
+    ['45s', 45],
+    ['15m', 900],
+    ['12h', 43_200],
+    ['30d', 2_592_000],
+  ])('%s → %i segundos', (value, seconds) => {
+    expect(parseDuration(value)).toBe(seconds);
+  });
+
+  it.each(['', '15', 'm', '0m', '-1m', '1.5h', '15 min'])('recusa %j', (value) => {
+    expect(parseDuration(value)).toBeUndefined();
+  });
+});
+
+describe('boot do servidor', () => {
+  it('sai com código 1 e lista o que falta quando DATABASE_URL não está definida', () => {
+    const env = { ...testEnv({ DATABASE_URL: undefined }), PATH: process.env.PATH };
+    const result = spawnSync(
+      process.execPath,
+      ['--import', 'tsx', path.join(root, 'src/server.ts')],
+      { cwd: root, env, encoding: 'utf8', timeout: 20_000 },
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Configuração inválida');
+    expect(result.stderr).toContain('DATABASE_URL: obrigatória e não definida');
+  });
+});
