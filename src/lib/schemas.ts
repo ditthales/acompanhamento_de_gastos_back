@@ -56,3 +56,42 @@ export const boolQuery = z
 /** Parâmetro de query que aceita um valor (`?x=a`) ou vários (`?x=a&x=b`); sempre vira lista. */
 export const multi = <T extends z.ZodType>(schema: T) =>
   z.preprocess((v) => (v === undefined || Array.isArray(v) ? v : [v]), z.array(schema));
+
+/**
+ * Corpo de toda resposta de erro (BE-005), para o OpenAPI (BE-009). Registrado com `id` para
+ * virar `$ref` em `components.schemas`. Use nas rotas com `errorResponses(400, 404, ...)`.
+ */
+export const ErrorResponse = z
+  .object({
+    error: z.object({
+      code: z.string(),
+      message: z.string(),
+      details: z
+        .array(
+          z.looseObject({
+            field: z.string().optional(),
+            issue: z.string(),
+          }),
+        )
+        .optional(),
+      request_id: z.string(),
+    }),
+  })
+  .meta({
+    id: 'ErrorResponse',
+    description: 'Erro no formato único da API.',
+    examples: [
+      {
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Alguns campos são inválidos.',
+          details: [{ field: 'amount_cents', issue: 'must be an integer' }],
+          request_id: '01JF3Q9X2B7Y8Z',
+        },
+      },
+    ],
+  });
+
+/** `{ 400: ErrorResponse, 404: ErrorResponse, ... }` para o `schema.response` de uma rota. */
+export const errorResponses = <S extends number>(...statuses: S[]) =>
+  Object.fromEntries(statuses.map((s) => [s, ErrorResponse])) as Record<S, typeof ErrorResponse>;
