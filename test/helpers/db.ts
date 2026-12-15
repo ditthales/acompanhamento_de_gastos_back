@@ -26,3 +26,26 @@ export async function resetDb(): Promise<void> {
   const tables = rows.map(({ tablename }) => `public."${tablename}"`).join(', ');
   await asOwner(`TRUNCATE ${tables} RESTART IDENTITY CASCADE`);
 }
+
+/**
+ * Abre uma conexão como app_user (sem BYPASSRLS, igual à API), inicia uma transação com
+ * `app.user_id = userId` (nada, se `null`) e entrega o cliente para `fn`. Sempre faz ROLLBACK
+ * no fim.
+ */
+export async function asAppUser<T>(
+  userId: string | null,
+  fn: (client: pg.Client) => Promise<T>,
+): Promise<T> {
+  const client = new pg.Client({ connectionString: inject('databaseUrl') });
+  await client.connect();
+  try {
+    await client.query('BEGIN');
+    if (userId !== null) {
+      await client.query(`SELECT set_config('app.user_id', $1, true)`, [userId]);
+    }
+    return await fn(client);
+  } finally {
+    await client.query('ROLLBACK').catch(() => {});
+    await client.end();
+  }
+}
