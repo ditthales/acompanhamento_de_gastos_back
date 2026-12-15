@@ -48,6 +48,23 @@ todas as que estão faltando ou inválidas. Veja `.env.example` para a lista com
 | `npm test`                            | Vitest contra um PostgreSQL 16 real (Testcontainers)       |
 | `npm run migrate:up` / `migrate:down` | Migrações em `migrations/` usando `MIGRATION_DATABASE_URL` |
 | `npm run db:seed`                     | Dados de exemplo para desenvolvimento (depois do BE-003)   |
+| `npm run openapi`                     | Gera `openapi.json` a partir das rotas (não usa o banco)   |
+| `npm run openapi:lint`                | Valida o `openapi.json` como OpenAPI 3.1 (Redocly)         |
+
+## Documentação da API (OpenAPI)
+
+Com `DOCS_ENABLED=true` (padrão fora de produção), a API serve a UI em
+`http://localhost:3000/docs` e o contrato em `http://localhost:3000/docs/openapi.json`. O
+contrato é gerado dos schemas Zod das rotas, nunca escrito à mão: o CI gera o `openapi.json`,
+valida como OpenAPI 3.1 e publica como artefato `openapi`, de onde o frontend gera os tipos.
+
+Toda rota declara `schema.summary` (em português), `schema.tags` (o módulo, ver
+`OPENAPI_TAGS` em `src/plugins/openapi.ts`) e `schema.response` para os status de sucesso, com
+exemplos via `.meta({ examples: [...] })`. Erros usam `errorResponses(400, 404, …)` de
+`src/lib/schemas.ts`. Schemas compartilhados levam `.meta({ id: 'Account' })` para virar `$ref`
+em `components.schemas`. Rotas públicas (`config: { public: true }`) saem sem cadeado
+automaticamente. `test/openapi.test.ts` falha se alguma rota registrada ficar fora do contrato
+ou sem `summary`/`tags`.
 
 ## Testes
 

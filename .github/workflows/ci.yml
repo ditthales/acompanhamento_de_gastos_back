@@ -53,3 +53,12 @@ jobs:
 
       # Os testes sobem o próprio PostgreSQL 16 via Testcontainers (Docker do runner).
       - run: npm test
+
+      # BE-009: contrato OpenAPI gerado do código, validado como 3.1 e publicado para o frontend.
+      - run: npm run openapi
+      - run: npm run openapi:lint
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openapi
+          path: openapi.json
+          if-no-files-found: error

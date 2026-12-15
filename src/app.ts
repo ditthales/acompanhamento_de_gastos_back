@@ -10,6 +10,7 @@ import { databasePlugin } from './db/lifecycle.js';
 import { AccessLogController } from './lib/logging.js';
 import { healthRoutes } from './modules/health/routes.js';
 import authPlugin from './plugins/auth.js';
+import openapiPlugin from './plugins/openapi.js';
 import { registerErrorHandlers } from './plugins/errors.js';
 import workspacePlugin from './plugins/workspace.js';
 
@@ -51,7 +52,10 @@ export async function buildApp(config: Config, options: BuildAppOptions = {}) {
   // BE-007: rotas sob /v1/workspaces/:workspaceId usam withWorkspace e declaram config.minRole.
   await app.register(workspacePlugin);
 
-  // Plugins (BE-009, BE-010) são registrados aqui pelas próximas issues.
+  // BE-009: OpenAPI gerado dos schemas Zod. Precisa vir antes de qualquer rota.
+  await app.register(openapiPlugin, { config });
+
+  // Plugins do BE-010 são registrados aqui.
 
   // BE-008: GET /health (público, fora de /v1).
   await app.register(healthRoutes);
