@@ -37,8 +37,6 @@ describe('POST /v1/auth/logout (BE-014)', () => {
     await resetDb();
     await makeRegisteredUser({ email: EMAIL });
     app = await buildTestApp();
-    // GET /v1/me ainda não existe (BE-015): uma rota autenticada qualquer basta.
-    app.get('/__test/me', (req) => ({ id: req.user.id }));
   });
 
   afterEach(async () => {
@@ -199,7 +197,7 @@ describe('POST /v1/auth/logout (BE-014)', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/__test/me',
+      url: '/v1/me',
       headers: { authorization: `Bearer ${access}` },
     });
     expect(res.statusCode).toBe(200);
