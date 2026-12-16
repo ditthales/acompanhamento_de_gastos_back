@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { hashPassword } from '../../src/lib/password.js';
 import { asOwner } from './db.js';
 
 /**
@@ -49,4 +50,25 @@ export async function addMember(ws: { id: string }, user: { id: string }, role: 
     user.id,
     role,
   ]);
+}
+
+/** Senha padrão de `makeRegisteredUser`. */
+export const TEST_PASSWORD = 'senha-super-secreta-123';
+
+/**
+ * Usuário completo, como o cadastro cria (`bootstrap_user()`: credencial, workspace pessoal,
+ * pessoa "eu" e categorias), com senha: serve para testar o login de verdade (BE-012).
+ * `passwordHash` permite gravar um hash pronto (por exemplo, com parâmetros antigos).
+ */
+export async function makeRegisteredUser(
+  overrides: { email?: string; password?: string; passwordHash?: string } = {},
+): Promise<TestUser & { password: string; workspaceId: string }> {
+  const email = overrides.email ?? `user-${randomUUID()}@example.com`;
+  const password = overrides.password ?? TEST_PASSWORD;
+  const passwordHash = overrides.passwordHash ?? (await hashPassword(password));
+  const { rows } = await asOwner<{ user_id: string; workspace_id: string }>(
+    'SELECT user_id, workspace_id FROM bootstrap_user($1, $2, $3)',
+    [email, 'Usuário de teste', passwordHash],
+  );
+  return { id: rows[0]!.user_id, email, password, workspaceId: rows[0]!.workspace_id };
 }

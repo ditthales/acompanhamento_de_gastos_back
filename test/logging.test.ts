@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp, type App } from '../src/app.js';
 import { logUrl } from '../src/lib/logging.js';
 import { login, testConfig } from './helpers/app.js';
-import { registerLoginStub, STUB_EMAIL, STUB_PASSWORD } from './helpers/login-stub.js';
+import { resetDb } from './helpers/db.js';
+import { makeRegisteredUser, TEST_PASSWORD } from './helpers/factories.js';
 
 interface LogLine {
   level: number;
@@ -37,7 +38,6 @@ describe('logs (BE-010)', () => {
       },
     });
     app = await buildApp(testConfig({ LOG_LEVEL: 'info' }), { logStream: stream });
-    registerLoginStub(app);
     app.get('/v1/teste', { schema: { summary: 'teste', tags: ['me'] } }, () => ({
       amount_cents: 987654,
     }));
@@ -49,6 +49,8 @@ describe('logs (BE-010)', () => {
   });
 
   it('log de um login não contém a senha, o Authorization nem o cookie', async () => {
+    await resetDb();
+    const { email } = await makeRegisteredUser({ email: 'ana@exemplo.com' });
     const res = await app.inject({
       method: 'POST',
       url: '/v1/auth/login?email=ana%40exemplo.com',
@@ -56,17 +58,20 @@ describe('logs (BE-010)', () => {
         authorization: 'Bearer token-que-nao-pode-vazar',
         cookie: 'refresh_token=cookie-que-nao-pode-vazar',
       },
-      payload: { email: STUB_EMAIL, password: STUB_PASSWORD },
+      payload: { email, password: TEST_PASSWORD },
     });
     expect(res.statusCode).toBe(200);
     expect(raw.length).toBeGreaterThan(0);
 
+    const refresh = /refresh_token=([^;]+)/.exec(String(res.headers['set-cookie']))?.[1];
+    const access = res.json<{ access_token: string }>().access_token;
+    expect(refresh).toBeDefined();
     for (const secret of [
-      STUB_PASSWORD,
+      TEST_PASSWORD,
       'token-que-nao-pode-vazar',
       'cookie-que-nao-pode-vazar',
-      'segredo-do-cookie', // Set-Cookie da resposta
-      'token-de-acesso', // corpo da resposta
+      refresh!, // Set-Cookie da resposta
+      access, // corpo da resposta
       'ana%40exemplo.com', // query string em /v1/auth/*
     ]) {
       expect(raw, secret).not.toContain(secret);
@@ -106,12 +111,12 @@ describe('logs (BE-010)', () => {
 
   it('objeto logado à mão também tem os campos sensíveis apagados', () => {
     app.log.info(
-      { user: { email: STUB_EMAIL, password: 'apagar-1', new_password: 'apagar-2' } },
+      { user: { email: 'ana@exemplo.com', password: 'apagar-1', new_password: 'apagar-2' } },
       'teste',
     );
     expect(raw).not.toContain('apagar-1');
     expect(raw).not.toContain('apagar-2');
-    expect(raw).toContain(STUB_EMAIL);
+    expect(raw).toContain('ana@exemplo.com');
   });
 });
 
