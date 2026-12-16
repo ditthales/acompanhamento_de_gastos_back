@@ -6,6 +6,7 @@ import { ARGON, needsRehash, verifyPassword } from '../../src/lib/password.js';
 import * as service from '../../src/modules/auth/service.js';
 import { hashRefreshToken } from '../../src/modules/auth/session.js';
 import { buildTestApp, testConfig } from '../helpers/app.js';
+import { parseSetCookie } from '../helpers/cookies.js';
 import { asOwner, resetDb } from '../helpers/db.js';
 
 const PASSWORD = 'uma-senha-longa';
@@ -46,19 +47,6 @@ const EMPTY = {
   categories: 0,
   refresh_tokens: 0,
 };
-
-/** `refresh_token=abc; Max-Age=…; Domain=…` → `{ value, attrs }` (atributos em minúsculas). */
-function parseSetCookie(header: string) {
-  const [pair, ...rest] = header.split(';').map((s) => s.trim());
-  const [name, value] = pair!.split('=');
-  const attrs = Object.fromEntries(
-    rest.map((a) => {
-      const [k, v] = a.split('=');
-      return [k!.toLowerCase(), v ?? true];
-    }),
-  );
-  return { name, value: value!, attrs };
-}
 
 describe('POST /v1/auth/register (BE-011)', () => {
   let app: App;
@@ -102,7 +90,7 @@ describe('POST /v1/auth/register (BE-011)', () => {
 
     const setCookie = res.headers['set-cookie'];
     expect(typeof setCookie).toBe('string');
-    const cookie = parseSetCookie(setCookie as string);
+    const cookie = parseSetCookie(setCookie);
     expect(cookie.name).toBe('refresh_token');
     expect(cookie.value).toMatch(/^[A-Za-z0-9_-]{43}$/); // 32 bytes em base64url
     expect(cookie.attrs).toMatchObject({
@@ -115,6 +103,19 @@ describe('POST /v1/auth/register (BE-011)', () => {
     });
     // O refresh token nunca vai no corpo.
     expect(res.body).not.toContain(cookie.value);
+  });
+
+  it('o refresh token do cadastro renova a sessão (BE-013)', async () => {
+    const res = await register();
+    const token = parseSetCookie(res.headers['set-cookie']).value;
+    const refreshed = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/refresh',
+      headers: { 'x-requested-with': 'fetch' },
+      cookies: { refresh_token: token },
+    });
+    expect(refreshed.statusCode).toBe(200);
+    expect(parseSetCookie(refreshed.headers['set-cookie']).value).not.toBe(token);
   });
 
   it('caso feliz cria usuário, workspace, membro owner, pessoa "eu", 14 categorias e 1 refresh token', async () => {
@@ -142,7 +143,7 @@ describe('POST /v1/auth/register (BE-011)', () => {
     const person = await asOwner('SELECT workspace_id, name, is_self FROM people');
     expect(person.rows).toEqual([{ workspace_id: wsId, name: 'Ana', is_self: true }]);
 
-    const cookie = parseSetCookie(res.headers['set-cookie'] as string);
+    const cookie = parseSetCookie(res.headers['set-cookie']);
     const token = await asOwner<{
       user_id: string;
       token_hash: Buffer;
@@ -330,7 +331,7 @@ describe('POST /v1/auth/register: logs (BE-011)', () => {
       });
       expect(bad.statusCode).toBe(400);
 
-      const refresh = parseSetCookie(ok.headers['set-cookie'] as string).value;
+      const refresh = parseSetCookie(ok.headers['set-cookie']).value;
       const access = ok.json<SessionBody>().access_token;
       expect(raw).toContain('request completed');
       expect(raw).not.toContain(PASSWORD);
