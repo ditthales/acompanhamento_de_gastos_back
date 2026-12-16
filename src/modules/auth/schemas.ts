@@ -104,3 +104,33 @@ export const AuthSession = z
   });
 
 export type AuthSessionBody = z.output<typeof AuthSession>;
+
+/**
+ * Cabeçalhos de `POST /v1/auth/refresh` e `/logout` (BE-013, BE-014): `X-Requested-With: fetch`
+ * obrigatório, defesa extra contra CSRF junto com o `SameSite=Strict`. Os outros cabeçalhos
+ * passam sem mudança.
+ */
+export const FetchHeaders = z.looseObject({
+  'x-requested-with': z
+    .literal('fetch', {
+      error: (issue) => (issue.input === undefined ? 'required' : "must be 'fetch'"),
+    })
+    .describe('Sempre `fetch`: defesa contra CSRF.'),
+});
+
+/** Resposta do refresh (BE-013). O refresh token novo vai só no cookie. */
+export const RefreshSession = z
+  .object({
+    access_token: z.string(),
+    token_type: z.literal('Bearer'),
+    expires_in: z.number().int().describe('Validade do access token, em segundos.'),
+  })
+  .meta({
+    id: 'RefreshSession',
+    description:
+      'Access token novo. O refresh token novo vem no cookie `refresh_token` (`HttpOnly; ' +
+      'Secure; SameSite=Strict; Path=/v1/auth`), nunca no corpo.',
+    examples: [{ access_token: 'eyJhbGciOi…', token_type: 'Bearer', expires_in: 900 }],
+  });
+
+export type RefreshSessionBody = z.output<typeof RefreshSession>;

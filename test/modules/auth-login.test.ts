@@ -7,6 +7,7 @@ import { withUserTx } from '../../src/db/tx.js';
 import { ARGON, needsRehash, verifyPassword } from '../../src/lib/password.js';
 import { hashRefreshToken } from '../../src/modules/auth/session.js';
 import { buildTestApp, testConfig } from '../helpers/app.js';
+import { parseSetCookie } from '../helpers/cookies.js';
 import { asOwner, resetDb } from '../helpers/db.js';
 import { makeRegisteredUser, makeWorkspace, TEST_PASSWORD } from '../helpers/factories.js';
 
@@ -26,19 +27,6 @@ interface SessionBody {
   expires_in: number;
   user: { id: string; email: string; display_name: string; locale: string; timezone: string };
   default_workspace_id: string | null;
-}
-
-/** `refresh_token=abc; Max-Age=…; Domain=…` → `{ value, attrs }` (atributos em minúsculas). */
-function parseSetCookie(header: string) {
-  const [pair, ...rest] = header.split(';').map((s) => s.trim());
-  const [name, value] = pair!.split('=');
-  const attrs = Object.fromEntries(
-    rest.map((a) => {
-      const [k, v] = a.split('=');
-      return [k!.toLowerCase(), v ?? true];
-    }),
-  );
-  return { name, value: value!, attrs };
 }
 
 /** Corpo de erro sem o `request_id`, que muda a cada requisição. */
@@ -90,7 +78,7 @@ describe('POST /v1/auth/login (BE-012)', () => {
       default_workspace_id: user.workspaceId,
     });
 
-    const cookie = parseSetCookie(res.headers['set-cookie'] as string);
+    const cookie = parseSetCookie(res.headers['set-cookie']);
     expect(cookie.name).toBe('refresh_token');
     expect(cookie.value).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(cookie.attrs).toMatchObject({
@@ -219,9 +207,7 @@ describe('POST /v1/auth/login (BE-012)', () => {
     expect(first.statusCode).toBe(200);
     expect(second.statusCode).toBe(200);
 
-    const tokens = [first, second].map(
-      (r) => parseSetCookie(r.headers['set-cookie'] as string).value,
-    );
+    const tokens = [first, second].map((r) => parseSetCookie(r.headers['set-cookie']).value);
     expect(tokens[0]).not.toBe(tokens[1]);
 
     const { rows } = await asOwner<{
@@ -232,12 +218,28 @@ describe('POST /v1/auth/login (BE-012)', () => {
     }>('SELECT family_id, token_hash, used_at, revoked_at FROM refresh_tokens ORDER BY created_at');
     expect(rows).toHaveLength(2);
     expect(rows[0]!.family_id).not.toBe(rows[1]!.family_id);
-    // Os dois refresh continuam utilizáveis (BE-013 vai exercitar a troca de fato).
     for (const [i, row] of rows.entries()) {
       expect(row.token_hash.equals(hashRefreshToken(tokens[i]!))).toBe(true);
       expect(row.used_at).toBeNull();
       expect(row.revoked_at).toBeNull();
     }
+
+    // As duas sessões renovam de fato (BE-013), cada uma na sua família.
+    for (const token of tokens) {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/v1/auth/refresh',
+        headers: { 'x-requested-with': 'fetch' },
+        cookies: { refresh_token: token },
+      });
+      expect(res.statusCode).toBe(200);
+    }
+    const after = await asOwner<{ family_id: string; revoked_at: Date | null }>(
+      'SELECT family_id, revoked_at FROM refresh_tokens',
+    );
+    expect(after.rows).toHaveLength(4);
+    expect(new Set(after.rows.map((r) => r.family_id)).size).toBe(2);
+    expect(after.rows.every((r) => r.revoked_at === null)).toBe(true);
   });
 
   it('5 falhas seguidas do mesmo e-mail: a 6ª tentativa é 429 com Retry-After', async () => {
@@ -372,7 +374,7 @@ describe('POST /v1/auth/login: logs (BE-012)', () => {
       });
       expect(bad.statusCode).toBe(401);
 
-      const refresh = parseSetCookie(ok.headers['set-cookie'] as string).value;
+      const refresh = parseSetCookie(ok.headers['set-cookie']).value;
       const access = ok.json<SessionBody>().access_token;
       expect(raw).toContain('request completed');
       expect(raw).not.toContain(TEST_PASSWORD);

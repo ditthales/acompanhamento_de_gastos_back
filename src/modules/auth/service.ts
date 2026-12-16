@@ -12,11 +12,14 @@ import {
   bootstrapUser,
   findLoginByEmail,
   findUserById,
+  findRefreshTokenForUpdate,
   getDefaultWorkspaceId,
+  markRefreshTokenUsed,
+  revokeRefreshFamily,
   updatePasswordHash,
 } from './repository.js';
-import type { AuthSessionBody, LoginInput, RegisterInput } from './schemas.js';
-import { createSession, type Session, type SessionDeps } from './session.js';
+import type { AuthSessionBody, LoginInput, RefreshSessionBody, RegisterInput } from './schemas.js';
+import { createSession, hashRefreshToken, type Session, type SessionDeps } from './session.js';
 
 export interface AuthServiceDeps extends SessionDeps {
   config: SessionDeps['config'] & { accessTokenTtlSeconds: number };
@@ -106,6 +109,66 @@ export async function login(
         expires_in: deps.config.accessTokenTtlSeconds,
         user: { id, email, display_name, locale, timezone },
         default_workspace_id: await getDefaultWorkspaceId(tx, row.id),
+      },
+    };
+  });
+}
+
+/**
+ * Tolerância de reuso do refresh (BE-013): um refresh já usado que volta em até 10 s (duas abas
+ * renovando ao mesmo tempo) recebe um token "irmão" em vez de derrubar a sessão.
+ */
+export const REFRESH_REUSE_GRACE_SECONDS = 10;
+
+export type RefreshResult =
+  | { kind: 'ok'; body: RefreshSessionBody; session: Session }
+  /** Cookie ausente, desconhecido, vencido, revogado, de usuário excluído ou reusado. */
+  | { kind: 'invalid' };
+
+/**
+ * Refresh (BE-013): troca o refresh token do cookie por um access token e um refresh novos.
+ *
+ * - Não existe, vencido, revogado ou de usuário excluído → `invalid`.
+ * - Já usado há mais de 10 s (reuso: sinal de roubo) → revoga **toda a família** e `invalid`.
+ *   A revogação é gravada: o serviço devolve o resultado e a transação faz COMMIT; quem chama
+ *   responde o `401` depois.
+ * - Já usado há até 10 s → emite um irmão (mesma família e vencimento), sem mexer no `used_at`.
+ * - Senão marca `used_at` e emite o próximo da mesma família, com o mesmo `expires_at`: a sessão
+ *   termina 30 dias depois do login, por mais que renove.
+ */
+export async function refresh(
+  deps: AuthServiceDeps,
+  token: string | undefined,
+  userAgent: string | undefined,
+): Promise<RefreshResult> {
+  if (!token) return { kind: 'invalid' };
+
+  return withAnonTx(async (tx): Promise<RefreshResult> => {
+    const t = await findRefreshTokenForUpdate(
+      tx,
+      hashRefreshToken(token),
+      REFRESH_REUSE_GRACE_SECONDS,
+    );
+    if (!t || t.expired || t.revoked || !t.user_active) return { kind: 'invalid' };
+
+    if (t.used && !t.used_within_grace) {
+      await revokeRefreshFamily(tx, t.family_id);
+      return { kind: 'invalid' };
+    }
+    if (!t.used) await markRefreshTokenUsed(tx, t.id);
+
+    const session = await createSession(tx, deps, t.user_id, {
+      userAgent,
+      familyId: t.family_id,
+      expiresAt: t.expires_at,
+    });
+    return {
+      kind: 'ok',
+      session,
+      body: {
+        access_token: session.accessToken,
+        token_type: 'Bearer' as const,
+        expires_in: deps.config.accessTokenTtlSeconds,
       },
     };
   });

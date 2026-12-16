@@ -83,3 +83,20 @@ export function setRefreshCookie(
     maxAge: Math.max(0, Math.round((expiresAt.getTime() - Date.now()) / 1000)),
   });
 }
+
+/**
+ * Apaga o cookie do refresh token no navegador (`Max-Age=0`), com o mesmo `Path` e `Domain` de
+ * `setRefreshCookie` (senão o navegador não reconhece o cookie a apagar).
+ */
+export function clearRefreshCookie(
+  reply: FastifyReply,
+  config: Pick<Config, 'cookieDomain'>,
+): void {
+  reply.clearCookie(REFRESH_COOKIE, {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'strict',
+    path: REFRESH_COOKIE_PATH,
+    domain: config.cookieDomain,
+  });
+}

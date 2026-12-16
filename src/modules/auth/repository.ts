@@ -100,3 +100,56 @@ export async function insertRefreshToken(
     [token.userId, token.familyId, token.tokenHash, token.userAgent, token.expiresAt],
   );
 }
+
+export interface RefreshTokenRow {
+  id: string;
+  user_id: string;
+  family_id: string;
+  expires_at: Date;
+  /** `expires_at` já passou (pelo relógio do banco). */
+  expired: boolean;
+  revoked: boolean;
+  used: boolean;
+  /** Foi usado há no máximo `graceSeconds` (tolerância de duas abas renovando juntas). */
+  used_within_grace: boolean;
+  /** O dono não foi excluído (`users.deleted_at IS NULL`). */
+  user_active: boolean;
+}
+
+/**
+ * Refresh token pelo `sha256`, com a linha travada (`FOR UPDATE`): dois refresh simultâneos
+ * com o mesmo cookie se enfileiram, e o segundo já vê o `used_at` do primeiro. As comparações
+ * de tempo usam o relógio do banco (`now()`), o mesmo que grava `used_at`.
+ */
+export async function findRefreshTokenForUpdate(
+  tx: Tx,
+  tokenHash: Buffer,
+  graceSeconds: number,
+): Promise<RefreshTokenRow | undefined> {
+  const { rows } = await tx.query<RefreshTokenRow>(
+    `SELECT t.id, t.user_id, t.family_id, t.expires_at,
+            t.expires_at <= now()                                          AS expired,
+            t.revoked_at IS NOT NULL                                       AS revoked,
+            t.used_at IS NOT NULL                                          AS used,
+            coalesce(now() - t.used_at <= make_interval(secs => $2), false) AS used_within_grace,
+            u.deleted_at IS NULL                                           AS user_active
+       FROM refresh_tokens t JOIN users u ON u.id = t.user_id
+      WHERE t.token_hash = $1
+        FOR UPDATE OF t`,
+    [tokenHash, graceSeconds],
+  );
+  return rows[0];
+}
+
+/** Marca o refresh token como usado (rotação). */
+export async function markRefreshTokenUsed(tx: Tx, id: string): Promise<void> {
+  await tx.query('UPDATE refresh_tokens SET used_at = now() WHERE id = $1', [id]);
+}
+
+/** Revoga todos os refresh tokens ainda não revogados da família (reuso detectado). */
+export async function revokeRefreshFamily(tx: Tx, familyId: string): Promise<void> {
+  await tx.query(
+    'UPDATE refresh_tokens SET revoked_at = now() WHERE family_id = $1 AND revoked_at IS NULL',
+    [familyId],
+  );
+}

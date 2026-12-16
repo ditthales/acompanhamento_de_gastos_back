@@ -3,10 +3,11 @@ import type { FastifyPluginAsync } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { errorResponses } from '../../lib/schemas.js';
 import { AUTH_RATE_LIMIT } from '../../plugins/rate-limit.js';
+import { ApiError } from '../../lib/errors.js';
 import { dummyPasswordHash } from '../../lib/password.js';
-import { AuthSession, LoginBody, RegisterBody } from './schemas.js';
+import { AuthSession, FetchHeaders, LoginBody, RefreshSession, RegisterBody } from './schemas.js';
 import * as service from './service.js';
-import { setRefreshCookie } from './session.js';
+import { clearRefreshCookie, REFRESH_COOKIE, setRefreshCookie } from './session.js';
 
 /**
  * Rotas de `/v1/auth` (BE-011 a BE-014). Públicas, sem `withUserTx`: só tocam `users`,
@@ -73,6 +74,42 @@ export const authRoutes: FastifyPluginAsync = async (instance) => {
       );
       setRefreshCookie(reply, app.config, session.refreshToken, session.expiresAt);
       return reply.send(body);
+    },
+  );
+
+  app.post(
+    '/v1/auth/refresh',
+    {
+      config: { public: true },
+      schema: {
+        summary: 'Renovar a sessão',
+        description:
+          'Troca o refresh token do cookie `refresh_token` por um access token novo, sem pedir ' +
+          'senha, e grava no cookie o próximo refresh token (rotação). Corpo vazio; exige o ' +
+          'cabeçalho `X-Requested-With: fetch`. A sessão continua terminando 30 dias depois do ' +
+          'login, por mais que renove. Um refresh já usado que volta depois de 10 segundos é ' +
+          'tratado como roubo: a sessão inteira é revogada. Cookie ausente, desconhecido, ' +
+          'vencido ou revogado → `401 INVALID_REFRESH_TOKEN`, e o cookie é apagado.',
+        tags: ['auth'],
+        headers: FetchHeaders,
+        response: {
+          200: RefreshSession,
+          ...errorResponses(400, 401, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      const result = await service.refresh(
+        deps,
+        req.cookies[REFRESH_COOKIE],
+        req.headers['user-agent'],
+      );
+      if (result.kind === 'invalid') {
+        clearRefreshCookie(reply, app.config);
+        throw new ApiError(401, 'INVALID_REFRESH_TOKEN');
+      }
+      setRefreshCookie(reply, app.config, result.session.refreshToken, result.session.expiresAt);
+      return reply.send(result.body);
     },
   );
 };
