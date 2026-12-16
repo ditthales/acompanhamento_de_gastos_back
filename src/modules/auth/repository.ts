@@ -176,3 +176,29 @@ export async function revokeUserRefreshTokens(tx: Tx, userId: string): Promise<v
     [userId],
   );
 }
+
+/** Hash da senha do usuário (troca de senha, BE-016). */
+export async function findPasswordHash(tx: Tx, userId: string): Promise<string | undefined> {
+  const { rows } = await tx.query<{ password_hash: string }>(
+    'SELECT password_hash FROM auth_credentials WHERE user_id = $1',
+    [userId],
+  );
+  return rows[0]?.password_hash;
+}
+
+/**
+ * Revoga os refresh tokens ainda não revogados do usuário, menos os da família `keepFamilyId`
+ * (troca de senha, BE-016: derruba as outras sessões e mantém a atual). Sem `keepFamilyId`,
+ * revoga todos.
+ */
+export async function revokeOtherRefreshTokens(
+  tx: Tx,
+  userId: string,
+  keepFamilyId: string | undefined,
+): Promise<void> {
+  await tx.query(
+    `UPDATE refresh_tokens SET revoked_at = now()
+      WHERE user_id = $1 AND revoked_at IS NULL AND family_id IS DISTINCT FROM $2::uuid`,
+    [userId, keepFamilyId ?? null],
+  );
+}

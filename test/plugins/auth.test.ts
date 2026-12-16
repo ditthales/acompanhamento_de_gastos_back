@@ -13,6 +13,7 @@ interface TokenOptions {
   issuer?: string;
   expiresIn?: string;
   subject?: string | null;
+  claims?: Record<string, unknown>;
 }
 
 /** Monta um access token, com cada parte trocável para os casos de erro. */
@@ -21,8 +22,9 @@ function token({
   issuer = JWT_ISSUER,
   expiresIn = '15m',
   subject = USER_ID,
+  claims = {},
 }: TokenOptions = {}) {
-  const jwt = new SignJWT({})
+  const jwt = new SignJWT(claims)
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuer(issuer)
     .setIssuedAt()
@@ -45,6 +47,7 @@ describe('middleware de autenticação (BE-006)', () => {
     await resetDb();
     app = await buildTestApp();
     app.get('/__test/me', (req) => ({ id: req.user.id }));
+    app.get('/__test/session', (req) => req.user);
     app.get('/__test/public', { config: { public: true } }, () => ({ ok: true }));
     app.get('/__test/db', async (req) =>
       withUserTx(req.user.id, async (tx) => {
@@ -112,7 +115,7 @@ describe('middleware de autenticação (BE-006)', () => {
     expect(res.json()).toEqual({ id: USER_ID });
   });
 
-  it('6b. token emitido pela própria API é aceito e só leva sub, iat, exp e iss', async () => {
+  it('6b. token emitido pela própria API sem sessão só leva sub, iat, exp e iss', async () => {
     const jwt = await app.accessTokens.sign(USER_ID);
     const payload = JSON.parse(
       Buffer.from(jwt.split('.')[1] ?? '', 'base64url').toString(),
@@ -121,6 +124,22 @@ describe('middleware de autenticação (BE-006)', () => {
     expect((payload.exp as number) - (payload.iat as number)).toBe(15 * 60);
     const res = await get('/__test/me', { authorization: `Bearer ${jwt}` });
     expect(res.json()).toEqual({ id: USER_ID });
+  });
+
+  it('6c. com sessão, o token leva também o sid, que chega em request.user (BE-016)', async () => {
+    const sid = '00000000-0000-4000-8000-0000000000aa';
+    const jwt = await app.accessTokens.sign(USER_ID, sid);
+    const payload = JSON.parse(
+      Buffer.from(jwt.split('.')[1] ?? '', 'base64url').toString(),
+    ) as Record<string, unknown>;
+    expect(Object.keys(payload).sort()).toEqual(['exp', 'iat', 'iss', 'sid', 'sub']);
+    expect(payload.sid).toBe(sid);
+    const res = await get('/__test/session', { authorization: `Bearer ${jwt}` });
+    expect(res.json()).toEqual({ id: USER_ID, sessionId: sid });
+  });
+
+  it('6d. sid que não é texto → 401 UNAUTHENTICATED', async () => {
+    expectError(await get('/__test/me', await bearer({ claims: { sid: 123 } })), 'UNAUTHENTICATED');
   });
 
   it('7. rota pública sem cabeçalho → 200', async () => {

@@ -33,3 +33,41 @@ export async function listCurrentUserWorkspaces(tx: Tx): Promise<WorkspaceMember
   );
   return rows;
 }
+
+/**
+ * Atualiza nome, idioma e fuso do usuário da transação (só os campos dados) e devolve o perfil.
+ */
+export async function updateCurrentUser(
+  tx: Tx,
+  fields: {
+    display_name?: string | undefined;
+    locale?: string | undefined;
+    timezone?: string | undefined;
+  },
+): Promise<ProfileRow | undefined> {
+  const { rows } = await tx.query<ProfileRow>(
+    `UPDATE users
+        SET display_name = coalesce($1, display_name),
+            locale       = coalesce($2, locale),
+            timezone     = coalesce($3, timezone)
+      WHERE id = current_app_user()
+  RETURNING id, email::text AS email, display_name, locale, timezone`,
+    [fields.display_name ?? null, fields.locale ?? null, fields.timezone ?? null],
+  );
+  return rows[0];
+}
+
+/**
+ * Renomeia a pessoa "eu" (`is_self`) de cada workspace em que o usuário da transação é owner.
+ * Nome repetido com outra pessoa ativa do workspace lança `23505 people_name_per_ws`
+ * (`409 DUPLICATE_NAME`).
+ */
+export async function renameSelfPeople(tx: Tx, name: string): Promise<void> {
+  await tx.query(
+    `UPDATE people SET name = $1
+      WHERE is_self
+        AND workspace_id IN (SELECT workspace_id FROM workspace_members
+                              WHERE user_id = current_app_user() AND role = 'owner')`,
+    [name],
+  );
+}
