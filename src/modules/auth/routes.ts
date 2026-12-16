@@ -1,11 +1,19 @@
 // Registra as rotas no Fastify: papel mínimo, schemas e chamada ao serviço. Sem SQL.
 import type { FastifyPluginAsync } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { z } from 'zod';
 import { errorResponses } from '../../lib/schemas.js';
 import { AUTH_RATE_LIMIT } from '../../plugins/rate-limit.js';
 import { ApiError } from '../../lib/errors.js';
 import { dummyPasswordHash } from '../../lib/password.js';
-import { AuthSession, FetchHeaders, LoginBody, RefreshSession, RegisterBody } from './schemas.js';
+import {
+  AuthSession,
+  FetchHeaders,
+  LoginBody,
+  LogoutBody,
+  RefreshSession,
+  RegisterBody,
+} from './schemas.js';
 import * as service from './service.js';
 import { clearRefreshCookie, REFRESH_COOKIE, setRefreshCookie } from './session.js';
 
@@ -110,6 +118,34 @@ export const authRoutes: FastifyPluginAsync = async (instance) => {
       }
       setRefreshCookie(reply, app.config, result.session.refreshToken, result.session.expiresAt);
       return reply.send(result.body);
+    },
+  );
+
+  app.post(
+    '/v1/auth/logout',
+    {
+      config: { public: true },
+      schema: {
+        summary: 'Sair',
+        description:
+          'Encerra a sessão deste navegador: revoga o refresh token do cookie `refresh_token` ' +
+          '(e os outros da mesma sessão) e apaga o cookie. Com `{ "all_sessions": true }`, ' +
+          'encerra todas as sessões do usuário, em todos os dispositivos. Exige o cabeçalho ' +
+          '`X-Requested-With: fetch`. Sempre `204`, mesmo sem cookie ou com cookie inválido. ' +
+          'Access tokens já emitidos continuam válidos até vencer (até 15 minutos).',
+        tags: ['auth'],
+        headers: FetchHeaders,
+        body: LogoutBody,
+        response: {
+          204: z.null().describe('Sessão encerrada. `Set-Cookie` apaga o `refresh_token`.'),
+          ...errorResponses(400, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      await service.logout(req.cookies[REFRESH_COOKIE], req.body?.all_sessions ?? false);
+      clearRefreshCookie(reply, app.config);
+      return reply.code(204).send(null);
     },
   );
 };

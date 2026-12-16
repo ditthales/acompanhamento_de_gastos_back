@@ -134,3 +134,17 @@ export const RefreshSession = z
   });
 
 export type RefreshSessionBody = z.output<typeof RefreshSession>;
+
+/**
+ * Corpo opcional do logout (BE-014). `all_sessions: true` sai de todos os dispositivos.
+ * `nullish`: sem corpo, o Fastify entrega `null`.
+ */
+export const LogoutBody = z
+  .strictObject({
+    all_sessions: z
+      .boolean({ error: 'must be a boolean' })
+      .optional()
+      .describe('`true` encerra todas as sessões do usuário, não só a deste navegador.'),
+  })
+  .nullish()
+  .meta({ examples: [{ all_sessions: true }] });

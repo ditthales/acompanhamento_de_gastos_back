@@ -35,6 +35,35 @@ export interface RegisteredRoute {
   url: string;
 }
 
+/** O schema JSON aceita `null` (um corpo `.nullish()` do Zod vira `anyOf [..., null]`). */
+const acceptsNull = (schema: unknown): boolean => {
+  const s = schema as { type?: unknown; anyOf?: unknown[] } | undefined;
+  return s?.type === 'null' || (Array.isArray(s?.anyOf) && s.anyOf.some(acceptsNull));
+};
+
+interface RequestBody {
+  required?: boolean;
+  content?: Record<string, { schema?: unknown }>;
+}
+
+/**
+ * O `@fastify/swagger` marca todo `requestBody` como obrigatório. Corpo que aceita `null` (sem
+ * corpo, o Fastify entrega `null`) é opcional de fato: sai com `required: false`.
+ */
+const optionalBodies: typeof jsonSchemaTransformObject = (input) => {
+  const doc = jsonSchemaTransformObject(input) as {
+    paths?: Record<string, Record<string, { requestBody?: RequestBody }>>;
+  };
+  for (const ops of Object.values(doc.paths ?? {})) {
+    for (const { requestBody: body } of Object.values(ops)) {
+      if (body && Object.values(body.content ?? {}).some((m) => acceptsNull(m.schema))) {
+        body.required = false;
+      }
+    }
+  }
+  return doc;
+};
+
 const isDocsRoute = (url: string) => url === DOCS_PREFIX || url.startsWith(`${DOCS_PREFIX}/`);
 
 /**
@@ -45,6 +74,7 @@ const isDocsRoute = (url: string) => url === DOCS_PREFIX || url.startsWith(`${DO
  *   fora de produção). O `app.swagger()` funciona sempre, e é o que `npm run openapi` usa.
  * - Rotas públicas (`config.public`) saem no contrato com `security: []` (sem cadeado), sem
  *   precisar repetir isso no schema de cada rota.
+ * - Corpo que aceita `null` (opcional, como o do logout) sai com `requestBody.required: false`.
  * - `app.registeredRoutes` guarda toda rota registrada, para o teste de paridade com o
  *   `openapi.json` (`test/openapi.test.ts`).
  */
@@ -86,7 +116,7 @@ const openapiPlugin: FastifyPluginAsync<{ config: Config }> = async (app, { conf
       tags: OPENAPI_TAGS.map((tag) => ({ ...tag })),
     },
     transform: jsonSchemaTransform,
-    transformObject: jsonSchemaTransformObject,
+    transformObject: optionalBodies,
   });
 
   if (!config.docsEnabled) return;

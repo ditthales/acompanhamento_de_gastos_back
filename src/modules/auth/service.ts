@@ -13,9 +13,11 @@ import {
   findLoginByEmail,
   findUserById,
   findRefreshTokenForUpdate,
+  findRefreshTokenOwner,
   getDefaultWorkspaceId,
   markRefreshTokenUsed,
   revokeRefreshFamily,
+  revokeUserRefreshTokens,
   updatePasswordHash,
 } from './repository.js';
 import type { AuthSessionBody, LoginInput, RefreshSessionBody, RegisterInput } from './schemas.js';
@@ -171,5 +173,22 @@ export async function refresh(
         expires_in: deps.config.accessTokenTtlSeconds,
       },
     };
+  });
+}
+
+/**
+ * Logout (BE-014): revoga a família do refresh token do cookie ou, com `allSessions`, todos os
+ * refresh tokens do usuário dono dele. Nunca falha: sem cookie, ou com cookie desconhecido,
+ * vencido ou já revogado, não faz nada (revogar um token já inválido é inofensivo). Sem cookie
+ * que identifique o usuário, `allSessions` também não revoga nada.
+ */
+export async function logout(token: string | undefined, allSessions: boolean): Promise<void> {
+  if (!token) return;
+
+  await withAnonTx(async (tx) => {
+    const t = await findRefreshTokenOwner(tx, hashRefreshToken(token));
+    if (!t) return;
+    if (allSessions) await revokeUserRefreshTokens(tx, t.user_id);
+    else await revokeRefreshFamily(tx, t.family_id);
   });
 }

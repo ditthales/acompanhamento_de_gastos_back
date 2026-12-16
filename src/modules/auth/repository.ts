@@ -146,10 +146,33 @@ export async function markRefreshTokenUsed(tx: Tx, id: string): Promise<void> {
   await tx.query('UPDATE refresh_tokens SET used_at = now() WHERE id = $1', [id]);
 }
 
-/** Revoga todos os refresh tokens ainda não revogados da família (reuso detectado). */
+/**
+ * Revoga todos os refresh tokens ainda não revogados da família (reuso detectado no refresh,
+ * logout).
+ */
 export async function revokeRefreshFamily(tx: Tx, familyId: string): Promise<void> {
   await tx.query(
     'UPDATE refresh_tokens SET revoked_at = now() WHERE family_id = $1 AND revoked_at IS NULL',
     [familyId],
+  );
+}
+
+/** Dono e família de um refresh token pelo `sha256`, sem checar validade (logout, BE-014). */
+export async function findRefreshTokenOwner(
+  tx: Tx,
+  tokenHash: Buffer,
+): Promise<{ user_id: string; family_id: string } | undefined> {
+  const { rows } = await tx.query<{ user_id: string; family_id: string }>(
+    'SELECT user_id, family_id FROM refresh_tokens WHERE token_hash = $1',
+    [tokenHash],
+  );
+  return rows[0];
+}
+
+/** Revoga todos os refresh tokens ainda não revogados do usuário (sair de todos os dispositivos). */
+export async function revokeUserRefreshTokens(tx: Tx, userId: string): Promise<void> {
+  await tx.query(
+    'UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL',
+    [userId],
   );
 }
