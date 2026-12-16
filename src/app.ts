@@ -11,6 +11,7 @@ import { databasePlugin } from './db/lifecycle.js';
 import { AccessLogController, loggerOptions } from './lib/logging.js';
 import { authRoutes } from './modules/auth/routes.js';
 import { healthRoutes } from './modules/health/routes.js';
+import { meRoutes } from './modules/me/routes.js';
 import authPlugin from './plugins/auth.js';
 import openapiPlugin from './plugins/openapi.js';
 import { registerErrorHandlers } from './plugins/errors.js';
@@ -82,7 +83,10 @@ export async function buildApp(config: Config, options: BuildAppOptions = {}) {
   // BE-011 a BE-014: /v1/auth (públicas).
   await app.register(authRoutes);
 
-  // Rotas de /v1 (BE-015 em diante) são registradas aqui pelas próximas issues.
+  // BE-015: /v1/me.
+  await app.register(meRoutes);
+
+  // Rotas de /v1 (BE-016 em diante) são registradas aqui pelas próximas issues.
 
   await app.register(databasePlugin, { config });
 

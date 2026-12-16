@@ -3,7 +3,6 @@ import { hash } from '@node-rs/argon2';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp, type App } from '../../src/app.js';
 import { getPool } from '../../src/db/pool.js';
-import { withUserTx } from '../../src/db/tx.js';
 import { ARGON, needsRehash, verifyPassword } from '../../src/lib/password.js';
 import { hashRefreshToken } from '../../src/modules/auth/session.js';
 import { buildTestApp, testConfig } from '../helpers/app.js';
@@ -110,26 +109,14 @@ describe('POST /v1/auth/login (BE-012)', () => {
   });
 
   it('o access token devolvido autentica o usuário', async () => {
-    // GET /v1/me é do BE-015: até lá, uma rota protegida que lê o usuário via withUserTx.
-    await app.close();
-    app = await buildTestApp();
-    app.get('/v1/teste-me', { schema: { summary: 'teste', tags: ['me'] } }, (req) =>
-      withUserTx(req.user.id, async (tx) => {
-        const { rows } = await tx.query('SELECT id, email::text FROM users WHERE id = $1', [
-          req.user.id,
-        ]);
-        return rows[0] as unknown;
-      }),
-    );
-
     const body = (await loginAs({ email: EMAIL, password: TEST_PASSWORD })).json<SessionBody>();
     const me = await app.inject({
       method: 'GET',
-      url: '/v1/teste-me',
+      url: '/v1/me',
       headers: { authorization: `Bearer ${body.access_token}` },
     });
     expect(me.statusCode).toBe(200);
-    expect(me.json()).toEqual({ id: user.id, email: EMAIL });
+    expect(me.json()).toMatchObject({ id: user.id, email: EMAIL });
   });
 
   it('e-mail com espaços nas pontas e maiúsculas entra', async () => {

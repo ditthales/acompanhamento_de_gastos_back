@@ -1,7 +1,6 @@
 import { Writable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp, type App } from '../../src/app.js';
-import { withUserTx } from '../../src/db/tx.js';
 import { ARGON, needsRehash, verifyPassword } from '../../src/lib/password.js';
 import * as service from '../../src/modules/auth/service.js';
 import { hashRefreshToken } from '../../src/modules/auth/session.js';
@@ -168,27 +167,14 @@ describe('POST /v1/auth/register (BE-011)', () => {
   });
 
   it('o access token devolvido autentica o usuário criado', async () => {
-    // GET /v1/me é do BE-015: aqui, uma rota protegida que lê o usuário via withUserTx, que é o
-    // que o /v1/me vai fazer.
-    await app.close();
-    app = await buildTestApp();
-    app.get('/v1/teste-me', { schema: { summary: 'teste', tags: ['me'] } }, (req) =>
-      withUserTx(req.user.id, async (tx) => {
-        const { rows } = await tx.query('SELECT id, email::text FROM users WHERE id = $1', [
-          req.user.id,
-        ]);
-        return rows[0] as unknown;
-      }),
-    );
-
     const body = (await register()).json<SessionBody>();
     const me = await app.inject({
       method: 'GET',
-      url: '/v1/teste-me',
+      url: '/v1/me',
       headers: { authorization: `Bearer ${body.access_token}` },
     });
     expect(me.statusCode).toBe(200);
-    expect(me.json()).toEqual({ id: body.user.id, email: 'ana@exemplo.com' });
+    expect(me.json()).toMatchObject({ id: body.user.id, email: 'ana@exemplo.com' });
   });
 
   it('e-mail é normalizado: espaços nas pontas e maiúsculas', async () => {
