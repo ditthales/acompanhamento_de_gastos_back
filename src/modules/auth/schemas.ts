@@ -33,6 +33,26 @@ export const RegisterBody = z
 
 export type RegisterInput = z.output<typeof RegisterBody>;
 
+/**
+ * Login (BE-012). Sem validar o formato do e-mail nem o tamanho mínimo da senha: um e-mail
+ * malformado simplesmente não existe e uma senha curta simplesmente não confere (`401`).
+ */
+export const LoginBody = z
+  .strictObject({
+    email: str()
+      .trim()
+      .toLowerCase()
+      .max(254, 'must be at most 254 characters')
+      .meta({ example: 'ana@exemplo.com' }),
+    password: str()
+      .min(1, 'must be at least 1 character')
+      .max(128, 'must be at most 128 characters')
+      .meta({ example: 'uma-senha-longa' }),
+  })
+  .meta({ examples: [{ email: 'ana@exemplo.com', password: 'uma-senha-longa' }] });
+
+export type LoginInput = z.output<typeof LoginBody>;
+
 const USER_EXAMPLE = {
   id: '9b2f6c1e-3a4d-4e5f-8a6b-7c8d9e0f1a2b',
   email: 'ana@exemplo.com',
@@ -61,7 +81,11 @@ export const AuthSession = z
     user: User,
     default_workspace_id: z
       .uuid()
-      .describe('Primeiro workspace em que o usuário é owner (no MVP, o único).'),
+      .nullable()
+      .describe(
+        'Primeiro workspace não arquivado em que o usuário é owner (no MVP, o único). `null` ' +
+          'se não houver nenhum.',
+      ),
   })
   .meta({
     id: 'AuthSession',

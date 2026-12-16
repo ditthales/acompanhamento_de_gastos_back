@@ -33,3 +33,16 @@ export async function verifyPassword(passwordHash: string, password: string): Pr
 /** `true` se o hash não foi gerado com os parâmetros atuais (o login refaz o hash). */
 export const needsRehash = (passwordHash: string): boolean =>
   !passwordHash.startsWith(CURRENT_PREFIX);
+
+let dummyHash: Promise<string> | undefined;
+
+/**
+ * Hash de uma senha qualquer, com os parâmetros atuais, calculado uma vez só. O login (BE-012)
+ * verifica a senha contra ele quando o e-mail não existe, para gastar o mesmo tempo de uma senha
+ * errada e não revelar quem tem conta. As rotas de auth chamam no boot, para a primeira
+ * tentativa não pagar o hash.
+ */
+export function dummyPasswordHash(): Promise<string> {
+  dummyHash ??= hashPassword('dummy-password-for-timing');
+  return dummyHash;
+}

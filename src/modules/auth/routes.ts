@@ -1,9 +1,10 @@
 // Registra as rotas no Fastify: papel mínimo, schemas e chamada ao serviço. Sem SQL.
-import type { FastifyPluginCallback } from 'fastify';
+import type { FastifyPluginAsync } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { errorResponses } from '../../lib/schemas.js';
 import { AUTH_RATE_LIMIT } from '../../plugins/rate-limit.js';
-import { AuthSession, RegisterBody } from './schemas.js';
+import { dummyPasswordHash } from '../../lib/password.js';
+import { AuthSession, LoginBody, RegisterBody } from './schemas.js';
 import * as service from './service.js';
 import { setRefreshCookie } from './session.js';
 
@@ -11,9 +12,13 @@ import { setRefreshCookie } from './session.js';
  * Rotas de `/v1/auth` (BE-011 a BE-014). Públicas, sem `withUserTx`: só tocam `users`,
  * `auth_credentials` e `refresh_tokens` (sem RLS) e `bootstrap_user()`, via `withAnonTx`.
  */
-export const authRoutes: FastifyPluginCallback = (instance, _opts, done) => {
+export const authRoutes: FastifyPluginAsync = async (instance) => {
   const app = instance.withTypeProvider<ZodTypeProvider>();
   const deps = { config: app.config, accessTokens: app.accessTokens };
+
+  // Hash falso do login, calculado no boot: a primeira tentativa com e-mail inexistente não
+  // fica mais lenta que as outras (BE-012).
+  await dummyPasswordHash();
 
   app.post(
     '/v1/auth/register',
@@ -40,5 +45,34 @@ export const authRoutes: FastifyPluginCallback = (instance, _opts, done) => {
     },
   );
 
-  done();
+  app.post(
+    '/v1/auth/login',
+    {
+      config: { public: true, rateLimit: AUTH_RATE_LIMIT },
+      schema: {
+        summary: 'Entrar',
+        description:
+          'Entra com e-mail e senha. Devolve o access token e grava o refresh token no cookie ' +
+          '`refresh_token`; cada login abre uma sessão nova, sem derrubar as de outros ' +
+          'navegadores. E-mail inexistente e senha errada têm a mesma resposta ' +
+          '(`401 INVALID_CREDENTIALS`). Limites: 10 tentativas por minuto por IP e, depois de 5 ' +
+          'falhas seguidas do mesmo e-mail, 15 minutos de bloqueio (`429`).',
+        tags: ['auth'],
+        body: LoginBody,
+        response: {
+          200: AuthSession,
+          ...errorResponses(400, 401, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      const { body, session } = await service.login(
+        { ...deps, lockout: app.loginLockout },
+        req.body,
+        req.headers['user-agent'],
+      );
+      setRefreshCookie(reply, app.config, session.refreshToken, session.expiresAt);
+      return reply.send(body);
+    },
+  );
 };
