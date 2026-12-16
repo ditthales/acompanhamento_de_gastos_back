@@ -185,4 +185,15 @@ describe('GET /docs e /docs/openapi.json (BE-009)', () => {
     await app.ready();
     expect(spec(app).paths).toHaveProperty('/health');
   });
+
+  it('corpo que aceita null sai opcional; os outros continuam obrigatórios', async () => {
+    app = await buildTestApp();
+    await app.ready();
+    const paths = spec(app).paths as unknown as Record<
+      string,
+      Record<string, { requestBody?: { required?: boolean } }>
+    >;
+    expect(paths['/v1/auth/logout']?.post?.requestBody?.required).toBe(false);
+    expect(paths['/v1/auth/login']?.post?.requestBody?.required).toBe(true);
+  });
 });
