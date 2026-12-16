@@ -1,3 +1,4 @@
+import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
 import {
   serializerCompiler,
@@ -8,6 +9,7 @@ import type { DestinationStream } from 'pino';
 import type { Config } from './config.js';
 import { databasePlugin } from './db/lifecycle.js';
 import { AccessLogController, loggerOptions } from './lib/logging.js';
+import { authRoutes } from './modules/auth/routes.js';
 import { healthRoutes } from './modules/health/routes.js';
 import authPlugin from './plugins/auth.js';
 import openapiPlugin from './plugins/openapi.js';
@@ -53,6 +55,9 @@ export async function buildApp(config: Config, options: BuildAppOptions = {}) {
   // BE-005: formato único de erro e 404 em toda a API.
   registerErrorHandlers(app);
 
+  // BE-011: cookie do refresh token (`reply.setCookie`, `request.cookies`).
+  await app.register(cookie);
+
   // BE-010: X-Request-Id em toda resposta.
   await app.register(requestIdPlugin);
 
@@ -74,7 +79,10 @@ export async function buildApp(config: Config, options: BuildAppOptions = {}) {
   // BE-008: GET /health (público, fora de /v1).
   await app.register(healthRoutes);
 
-  // Rotas de /v1 (BE-011 em diante) são registradas aqui pelas próximas issues.
+  // BE-011 a BE-014: /v1/auth (públicas).
+  await app.register(authRoutes);
+
+  // Rotas de /v1 (BE-015 em diante) são registradas aqui pelas próximas issues.
 
   await app.register(databasePlugin, { config });
 

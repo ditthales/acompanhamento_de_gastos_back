@@ -1,2 +1,82 @@
 // Schemas Zod de entrada e saída: fonte única para validação, tipos e OpenAPI.
-export {};
+import { z } from 'zod';
+
+const str = (message = 'must be a string') =>
+  z.string({ error: (issue) => (issue.input === undefined ? 'required' : message) });
+
+/** E-mail: sem espaços nas pontas, em minúsculas, até 254 caracteres. */
+export const Email = str()
+  .trim()
+  .toLowerCase()
+  .max(254, 'must be at most 254 characters')
+  .pipe(z.email('must be a valid email'))
+  .meta({ example: 'ana@exemplo.com' });
+
+/** Senha nova: 10 a 128 caracteres (cadastro e troca de senha, BE-016). */
+export const NewPassword = str()
+  .min(10, 'must be at least 10 characters')
+  .max(128, 'must be at most 128 characters')
+  .meta({ example: 'uma-senha-longa' });
+
+/** Nome de exibição: 1 a 80 caracteres, sem espaços nas pontas. */
+export const DisplayName = str()
+  .min(1, 'must be at least 1 character')
+  .max(80, 'must be at most 80 characters')
+  .refine((s) => s === s.trim(), 'must not start or end with spaces')
+  .meta({ example: 'Ana' });
+
+export const RegisterBody = z
+  .strictObject({ email: Email, password: NewPassword, display_name: DisplayName })
+  .meta({
+    examples: [{ email: 'ana@exemplo.com', password: 'uma-senha-longa', display_name: 'Ana' }],
+  });
+
+export type RegisterInput = z.output<typeof RegisterBody>;
+
+const USER_EXAMPLE = {
+  id: '9b2f6c1e-3a4d-4e5f-8a6b-7c8d9e0f1a2b',
+  email: 'ana@exemplo.com',
+  display_name: 'Ana',
+  locale: 'pt-BR',
+  timezone: 'America/Sao_Paulo',
+};
+
+/** Perfil do usuário logado (também o corpo de `GET /v1/me`, BE-015). */
+export const User = z
+  .object({
+    id: z.uuid(),
+    email: z.string(),
+    display_name: z.string(),
+    locale: z.string(),
+    timezone: z.string(),
+  })
+  .meta({ id: 'User', description: 'Usuário logado.', examples: [USER_EXAMPLE] });
+
+/** Resposta de cadastro e login (BE-011, BE-012). O refresh token vai só no cookie. */
+export const AuthSession = z
+  .object({
+    access_token: z.string(),
+    token_type: z.literal('Bearer'),
+    expires_in: z.number().int().describe('Validade do access token, em segundos.'),
+    user: User,
+    default_workspace_id: z
+      .uuid()
+      .describe('Primeiro workspace em que o usuário é owner (no MVP, o único).'),
+  })
+  .meta({
+    id: 'AuthSession',
+    description:
+      'Sessão criada. O refresh token vem no cookie `refresh_token` (`HttpOnly; Secure; ' +
+      'SameSite=Strict; Path=/v1/auth`), nunca no corpo.',
+    examples: [
+      {
+        access_token: 'eyJhbGciOi…',
+        token_type: 'Bearer',
+        expires_in: 900,
+        user: USER_EXAMPLE,
+        default_workspace_id: '4c1d2e3f-5a6b-4c7d-8e9f-0a1b2c3d4e5f',
+      },
+    ],
+  });
+
+export type AuthSessionBody = z.output<typeof AuthSession>;
