@@ -4,10 +4,11 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { withUserTx } from '../../db/tx.js';
 import { errorResponses, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
-import { WorkspaceDetail, WorkspaceList } from './schemas.js';
+import { WorkspaceMembership } from '../me/schemas.js';
+import { UpdateWorkspaceBody, WorkspaceDetail, WorkspaceList } from './schemas.js';
 import * as service from './service.js';
 
-/** Rotas de `/v1/workspaces` (BE-020) e `{ws}` (BE-021). */
+/** Rotas de `/v1/workspaces` (BE-020) e `{ws}` (BE-021, BE-022). */
 export const workspaceRoutes: FastifyPluginCallback = (instance, _opts, done) => {
   const app = instance.withTypeProvider<ZodTypeProvider>();
 
@@ -48,6 +49,27 @@ export const workspaceRoutes: FastifyPluginCallback = (instance, _opts, done) =>
       },
     },
     (req) => withWorkspace(req, ({ tx, ws }) => service.getWorkspace(tx, ws)),
+  );
+
+  app.patch(
+    '/v1/workspaces/:workspaceId',
+    {
+      config: { minRole: 'owner' },
+      schema: {
+        summary: 'Renomear workspace',
+        description:
+          'Muda o nome do workspace. Só o owner pode (`editor` e `viewer` recebem ' +
+          '`403 FORBIDDEN`). A moeda fica fixa em BRL no MVP: mandar `currency` dá `400`.',
+        tags: ['workspaces'],
+        params: WsParams,
+        body: UpdateWorkspaceBody,
+        response: {
+          200: WorkspaceMembership,
+          ...errorResponses(400, 401, 403, 404, 429),
+        },
+      },
+    },
+    (req) => withWorkspace(req, ({ tx, ws }) => service.updateWorkspace(tx, ws, req.body)),
   );
 
   done();

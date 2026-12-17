@@ -37,3 +37,26 @@ export async function findWorkspaceDetail(
   );
   return rows[0];
 }
+
+export interface WorkspaceRow {
+  id: string;
+  name: string;
+  currency: string;
+}
+
+/**
+ * `PATCH {ws}` (BE-022): renomeia o workspace. `updated_at` muda pelo gatilho `set_updated_at`
+ * (BE-002) e a política `write_ws` só deixa o owner atualizar a linha.
+ */
+export async function renameWorkspace(
+  tx: Tx,
+  workspaceId: string,
+  name: string,
+): Promise<WorkspaceRow | undefined> {
+  const { rows } = await tx.query<WorkspaceRow>(
+    `UPDATE workspaces SET name = $2 WHERE id = $1
+     RETURNING id, name, currency::text AS currency`,
+    [workspaceId, name],
+  );
+  return rows[0];
+}
