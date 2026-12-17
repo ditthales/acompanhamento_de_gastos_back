@@ -34,3 +34,28 @@ export async function listPeople(
   );
   return rows;
 }
+
+export interface InsertPersonInput {
+  id?: string | undefined;
+  name: string;
+  notes?: string | null | undefined;
+}
+
+/**
+ * `POST {ws}/people` (BE-024): cria uma pessoa (nunca "eu": `is_self` fica no padrão `false`).
+ * Nome repetido entre as ativas, sem diferenciar maiúsculas, lança `23505 people_name_per_ws`
+ * (`409 DUPLICATE_NAME`); `id` repetido lança `people_pkey` (`409 DUPLICATE_ID`).
+ */
+export async function insertPerson(
+  tx: Tx,
+  workspaceId: string,
+  input: InsertPersonInput,
+): Promise<PersonRow> {
+  const { rows } = await tx.query<PersonRow>(
+    `INSERT INTO people (id, workspace_id, name, notes)
+     VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4)
+     RETURNING id, name, is_self, notes, archived_at`,
+    [input.id ?? null, workspaceId, input.name, input.notes ?? null],
+  );
+  return rows[0]!;
+}

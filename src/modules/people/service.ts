@@ -1,7 +1,7 @@
 // Regras de negócio. Recebe o `tx` da transação e chama o repositório.
 import type { Tx } from '../../db/tx.js';
-import { listPeople as listPeopleRows, type PersonRow } from './repository.js';
-import type { ListPeopleInput, PersonBody, PersonListBody } from './schemas.js';
+import { insertPerson, listPeople as listPeopleRows, type PersonRow } from './repository.js';
+import type { CreatePersonInput, ListPeopleInput, PersonBody, PersonListBody } from './schemas.js';
 
 /** Linha do banco → `Person` da API (`archived_at` em ISO 8601). Usado por todas as rotas. */
 export function toPerson(row: PersonRow): PersonBody {
@@ -22,4 +22,13 @@ export async function listPeople(
 ): Promise<PersonListBody> {
   const rows = await listPeopleRows(tx, workspaceId, query.include_archived);
   return { items: rows.map((row) => ({ ...toPerson(row), balance_cents: row.balance_cents })) };
+}
+
+/** `POST {ws}/people` (BE-024): cadastra uma pessoa (nunca "eu"). */
+export async function createPerson(
+  tx: Tx,
+  workspaceId: string,
+  input: CreatePersonInput,
+): Promise<PersonBody> {
+  return toPerson(await insertPerson(tx, workspaceId, input));
 }

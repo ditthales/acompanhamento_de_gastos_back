@@ -101,3 +101,34 @@ export const ListPeopleQuery = z.strictObject({
 });
 
 export type ListPeopleInput = z.output<typeof ListPeopleQuery>;
+
+/**
+ * Corpo de `POST {ws}/people` (BE-024). Objeto estrito: `is_self` (ou qualquer outro campo) dá
+ * `400`, porque "eu" só é criada no cadastro.
+ */
+export const CreatePersonBody = z
+  .strictObject({
+    id: uuid.optional().describe('Gerado pelo cliente (opcional). Repetido dá `409 DUPLICATE_ID`.'),
+    name: z
+      .string({ error: (issue) => (issue.input === undefined ? 'required' : 'must be a string') })
+      .trim()
+      .min(1, 'must be at least 1 character')
+      .max(60, 'must be at most 60 characters')
+      .describe(
+        'Nome da pessoa, sem espaços nas pontas (são removidos). Único entre as não arquivadas ' +
+          'do workspace, sem diferenciar maiúsculas.',
+      ),
+    notes: z
+      .string({ error: () => 'must be a string' })
+      .max(500, 'must be at most 500 characters')
+      .nullable()
+      .optional()
+      .describe('Observações livres, até 500 caracteres.'),
+  })
+  .meta({
+    id: 'CreatePerson',
+    description: 'Cadastra alguém com quem o dinheiro é dividido. `is_self` não é aceito.',
+    examples: [{ name: 'Parceira' }],
+  });
+
+export type CreatePersonInput = z.output<typeof CreatePersonBody>;
