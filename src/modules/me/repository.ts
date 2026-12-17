@@ -20,6 +20,7 @@ export async function findCurrentUser(tx: Tx): Promise<ProfileRow | undefined> {
 }
 
 /**
+ * `GET /v1/me` (BE-015) e `GET /v1/workspaces` (BE-020).
  * Workspaces não arquivados em que o usuário da transação é membro, com o papel dele, do mais
  * antigo ao mais novo. O RLS já esconde os workspaces de que ele não é membro; o filtro por
  * `m.user_id` tira as linhas dos outros membros desses workspaces.
