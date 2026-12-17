@@ -104,3 +104,46 @@ export async function updatePerson(
   );
   return rows[0];
 }
+
+/**
+ * `DELETE {ws}/people/{id}` (BE-026): ids das regras de divisão **ativas** (não arquivadas) em que
+ * a pessoa participa, em ordem estável. Bloqueiam o arquivamento (`used_in_split_rule`).
+ */
+export async function activeRulesUsingPerson(
+  tx: Tx,
+  workspaceId: string,
+  personId: string,
+): Promise<string[]> {
+  const { rows } = await tx.query<{ id: string }>(
+    `SELECT r.id
+       FROM split_rules r
+       JOIN split_rule_participants sp ON sp.split_rule_id = r.id
+      WHERE r.workspace_id = $1 AND sp.person_id = $2 AND r.archived_at IS NULL
+      ORDER BY r.created_at, r.id`,
+    [workspaceId, personId],
+  );
+  return rows.map((r) => r.id);
+}
+
+/**
+ * Saldo em aberto da pessoa: a **soma** de `balance_cents` em todos os ciclos
+ * (`person_cycle_balances`), o mesmo `total_balance_cents` de BE-103. +100 num ciclo e −100 em
+ * outro dá 0.
+ */
+export async function openBalance(tx: Tx, workspaceId: string, personId: string): Promise<number> {
+  const { rows } = await tx.query<{ open_balance_cents: number }>(
+    `SELECT COALESCE(SUM(balance_cents), 0)::bigint AS open_balance_cents
+       FROM person_cycle_balances WHERE workspace_id = $1 AND person_id = $2`,
+    [workspaceId, personId],
+  );
+  return rows[0]!.open_balance_cents;
+}
+
+/** Arquiva a pessoa. Idempotente: já arquivada, nada muda (mantém o `archived_at` original). */
+export async function archivePerson(tx: Tx, workspaceId: string, personId: string): Promise<void> {
+  await tx.query(
+    `UPDATE people SET archived_at = now()
+      WHERE workspace_id = $1 AND id = $2 AND archived_at IS NULL`,
+    [workspaceId, personId],
+  );
+}

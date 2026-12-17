@@ -1,13 +1,18 @@
 // Regras de negócio. Recebe o `tx` da transação e chama o repositório.
 import type { Tx } from '../../db/tx.js';
-import { notFound } from '../../lib/errors.js';
+import { businessRule, notFound } from '../../lib/errors.js';
 import {
+  activeRulesUsingPerson,
+  archivePerson as archivePersonRow,
+  findPerson,
   insertPerson,
   listPeople as listPeopleRows,
+  openBalance,
   updatePerson as updatePersonRow,
   type PersonRow,
 } from './repository.js';
 import type {
+  ArchivePersonPreviewBody,
   CreatePersonInput,
   ListPeopleInput,
   PersonBody,
@@ -62,4 +67,33 @@ export async function updatePerson(
   });
   if (!row) throw notFound();
   return toPerson(row);
+}
+
+/**
+ * `DELETE {ws}/people/{id}` (BE-026): arquiva a pessoa. Com `dryRun`, não arquiva e devolve o
+ * saldo em aberto e as regras ativas que a usam, para o frontend confirmar antes (inclusive para
+ * "eu": quem recusa é o `DELETE` real). Sem `dryRun`, devolve `undefined` depois de arquivar.
+ *
+ * Erros: inexistente ou de outro workspace → `404 NOT_FOUND`; "eu" → `422 self_person`; em regra
+ * ativa → `422 used_in_split_rule` com `split_rule_ids`. Saldo em aberto não impede.
+ */
+export async function archivePerson(
+  tx: Tx,
+  workspaceId: string,
+  personId: string,
+  dryRun: boolean,
+): Promise<ArchivePersonPreviewBody | undefined> {
+  const person = await findPerson(tx, workspaceId, personId);
+  if (!person) throw notFound();
+  const rules = await activeRulesUsingPerson(tx, workspaceId, personId);
+  if (dryRun) {
+    return {
+      open_balance_cents: await openBalance(tx, workspaceId, personId),
+      split_rules: rules,
+    };
+  }
+  if (person.is_self) throw businessRule('self_person');
+  if (rules.length) throw businessRule('used_in_split_rule', { split_rule_ids: rules });
+  await archivePersonRow(tx, workspaceId, personId);
+  return undefined;
 }
