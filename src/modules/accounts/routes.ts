@@ -4,7 +4,13 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { created } from '../../lib/http.js';
 import { errorResponses, WsIdParams, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
-import { Account, AccountList, CreateAccountBody, ListAccountsQuery } from './schemas.js';
+import {
+  Account,
+  AccountList,
+  CreateAccountBody,
+  ListAccountsQuery,
+  UpdateAccountBody,
+} from './schemas.js';
 import * as service from './service.js';
 
 /** Rotas de `{ws}/accounts` (BE-030 a BE-034). */
@@ -87,6 +93,36 @@ export const accountRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       },
     },
     (req) => withWorkspace(req, ({ tx, ws }) => service.getAccount(tx, ws.id, req.params.id)),
+  );
+
+  app.patch(
+    '/v1/workspaces/:workspaceId/accounts/:id',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Editar conta',
+        description:
+          'Edita uma conta, cartão ou credor, ou a desarquiva (`"archived": false`). Só os campos ' +
+          'enviados mudam (`null` apaga um opcional); `{}` devolve a conta como está. Cartão ' +
+          'precisa de `due_day` no resultado (`400 VALIDATION_ERROR`). Trocar `kind` de ou para ' +
+          '`credit_card` só é permitido se a conta não tiver lançamentos (`422 BUSINESS_RULE`, ' +
+          '`issue: "account_has_transactions"`); a conta que vira cartão ganha fatura nos ciclos ' +
+          '`open`/`planned`, e a que deixa de ser perde as faturas dos ciclos não fechados. ' +
+          'Mudar `closing_day`/`due_day` de um cartão recalcula `closing_date`/`due_date` das ' +
+          'faturas não pagas de ciclos não fechados. Nome repetido entre as ativas, ao renomear ' +
+          'ou ao desarquivar, dá `409 DUPLICATE_NAME`. Arquivar é pelo `DELETE` ' +
+          '(`archived: true` dá `400`).',
+        tags: ['accounts'],
+        params: WsIdParams,
+        body: UpdateAccountBody,
+        response: {
+          200: Account,
+          ...errorResponses(400, 401, 403, 404, 409, 422, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) => service.updateAccount(tx, ws.id, req.params.id, req.body)),
   );
 
   done();
