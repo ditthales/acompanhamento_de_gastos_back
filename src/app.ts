@@ -11,6 +11,7 @@ import { databasePlugin } from './db/lifecycle.js';
 import { AccessLogController, loggerOptions } from './lib/logging.js';
 import { accountRoutes } from './modules/accounts/routes.js';
 import { authRoutes } from './modules/auth/routes.js';
+import { categoryRoutes } from './modules/categories/routes.js';
 import { healthRoutes } from './modules/health/routes.js';
 import { meRoutes } from './modules/me/routes.js';
 import { peopleRoutes } from './modules/people/routes.js';
@@ -97,6 +98,9 @@ export async function buildApp(config: Config, options: BuildAppOptions = {}) {
 
   // BE-030: {ws}/accounts.
   await app.register(accountRoutes);
+
+  // BE-035: {ws}/categories.
+  await app.register(categoryRoutes);
 
   // Rotas de /v1 (BE-022 em diante) são registradas aqui pelas próximas issues.
 

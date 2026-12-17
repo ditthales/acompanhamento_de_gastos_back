@@ -6,7 +6,7 @@ import { asOwner } from './db.js';
  * Fábricas de dados para os testes. As próximas issues vão preenchendo:
  *   - makeUser, makeWorkspace, addMember (BE-007)
  *   - makePerson (BE-023 em diante)
- *   - makeAccount, makeCategory (BE-030 em diante)
+ *   - makeAccount (BE-030 em diante), makeCategory (BE-035 em diante)
  *   - makeCycle (BE-031 em diante), makeTransaction (BE-033 em diante)
  * Todas gravam com asOwner() (test/helpers/db.ts) e devolvem a linha criada.
  */
@@ -112,6 +112,46 @@ export async function makeAccount(
       overrides.closing_day ?? null,
       dueDay,
       overrides.credit_limit_cents ?? null,
+      overrides.color ?? null,
+      overrides.sort_order ?? 0,
+      overrides.archived ?? false,
+    ],
+  );
+  return rows[0]!;
+}
+
+export interface TestCategory {
+  id: string;
+  name: string;
+}
+
+/**
+ * Categoria no workspace (BE-035 em diante). Padrão: `expense`, sem código nem cor, `sort_order` 0,
+ * ativa. `parent_id` cria uma subcategoria.
+ */
+export async function makeCategory(
+  ws: { id: string },
+  overrides: {
+    name?: string;
+    code?: string | null;
+    parent_id?: string | null;
+    scope?: 'expense' | 'income' | 'both';
+    color?: string | null;
+    sort_order?: number;
+    archived?: boolean;
+  } = {},
+): Promise<TestCategory> {
+  const { rows } = await asOwner<TestCategory>(
+    `INSERT INTO categories (workspace_id, parent_id, code, name, scope, color, sort_order,
+                             archived_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, CASE WHEN $8 THEN now() END)
+     RETURNING id, name`,
+    [
+      ws.id,
+      overrides.parent_id ?? null,
+      overrides.code ?? null,
+      overrides.name ?? `Categoria ${randomUUID().slice(0, 8)}`,
+      overrides.scope ?? 'expense',
       overrides.color ?? null,
       overrides.sort_order ?? 0,
       overrides.archived ?? false,
