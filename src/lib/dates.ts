@@ -1,2 +1,91 @@
-/** TODO: meses de referência e dia do mês com limite (BE-050 em diante). */
-export {};
+/**
+ * Datas de calendário como strings `YYYY-MM-DD`, com aritmética em UTC (sem fuso), para não errar
+ * por horário de verão. Funções puras, cobertas por `test/unit/dates.test.ts`.
+ *
+ * BE-031 criou as funções que a fatura usa (`clampDay`, `addMonths`, `statementClosingDate`,
+ * `statementDueDate`); BE-052 completa com as de ciclo (datas padrão e mês de referência).
+ */
+
+/** Data `YYYY-MM-DD` (o `date` do PostgreSQL, que o pool devolve como string). */
+export type IsoDate = string;
+
+interface Ymd {
+  year: number;
+  /** 1 a 12. */
+  month: number;
+  day: number;
+}
+
+function parse(date: IsoDate): Ymd {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!m) throw new RangeError(`invalid date: ${date}`);
+  return { year: Number(m[1]), month: Number(m[2]), day: Number(m[3]) };
+}
+
+function format({ year, month, day }: Ymd): IsoDate {
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+/** Quantos dias tem o mês (`month` de 1 a 12). */
+export function daysInMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+/** `day` limitado ao último dia do mês: `clampDay(2027, 2, 31)` = 28. */
+export function clampDay(year: number, month: number, day: number): number {
+  return Math.min(day, daysInMonth(year, month));
+}
+
+/** Mês seguinte (ou anterior) `n` vezes, mantendo o ano certo. */
+function shiftMonth(year: number, month: number, n: number): { year: number; month: number } {
+  const index = year * 12 + (month - 1) + n;
+  return { year: Math.floor(index / 12), month: (index % 12) + 1 };
+}
+
+/**
+ * Soma `n` meses (pode ser negativo) com o dia limitado ao fim do mês:
+ * `addMonths('2027-01-31', 1)` = `'2027-02-28'`.
+ */
+export function addMonths(date: IsoDate, n: number): IsoDate {
+  const d = parse(date);
+  const { year, month } = shiftMonth(d.year, d.month, n);
+  return format({ year, month, day: clampDay(year, month, d.day) });
+}
+
+/** O dia `day` (limitado ao fim do mês) no mesmo mês e ano de `date`. */
+function onDay(date: IsoDate, day: number): IsoDate {
+  const d = parse(date);
+  return format({ year: d.year, month: d.month, day: clampDay(d.year, d.month, day) });
+}
+
+/**
+ * Data de fechamento da fatura de um cartão num ciclo: o último dia `D ≤ end_date` cujo dia é
+ * `clampDay(closing_day)`, desde que `D ≥ start_date`; senão, `end_date`. Sem `closing_day`,
+ * `end_date`. Ex.: ciclo 2026-12-05 → 2027-01-04, fechamento dia 3 → `2027-01-03`.
+ */
+export function statementClosingDate(
+  cycle: { start_date: IsoDate; end_date: IsoDate },
+  account: { closing_day: number | null },
+): IsoDate {
+  if (account.closing_day == null) return cycle.end_date;
+  let candidate = onDay(cycle.end_date, account.closing_day);
+  if (candidate > cycle.end_date)
+    candidate = onDay(addMonths(cycle.end_date, -1), account.closing_day);
+  return candidate >= cycle.start_date ? candidate : cycle.end_date;
+}
+
+/**
+ * Data de vencimento a partir do fechamento: o primeiro dia **depois** do fechamento cujo dia é
+ * `clampDay(due_day)`, ou seja, no mesmo mês se cair depois, senão no mês seguinte. Ex.: fechamento
+ * `2027-01-03` com vencimento dia 10 → `2027-01-10`; fechamento dia 28 com vencimento dia 5 → dia 5
+ * do mês seguinte. Sem `due_day` (conta que não é cartão), `null`.
+ */
+export function statementDueDate(
+  closing: IsoDate,
+  account: { due_day: number | null },
+): IsoDate | null {
+  if (account.due_day == null) return null;
+  const sameMonth = onDay(closing, account.due_day);
+  if (sameMonth > closing) return sameMonth;
+  return onDay(addMonths(onDay(closing, 1), 1), account.due_day);
+}

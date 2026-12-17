@@ -1,9 +1,10 @@
 // Registra as rotas no Fastify: papel mínimo, schemas e chamada ao serviço. Sem SQL.
 import type { FastifyPluginCallback } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { created } from '../../lib/http.js';
 import { errorResponses, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
-import { AccountList, ListAccountsQuery } from './schemas.js';
+import { Account, AccountList, CreateAccountBody, ListAccountsQuery } from './schemas.js';
 import * as service from './service.js';
 
 /** Rotas de `{ws}/accounts` (BE-030 a BE-034). */
@@ -31,6 +32,40 @@ export const accountRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       },
     },
     (req) => withWorkspace(req, ({ tx, ws }) => service.listAccounts(tx, ws.id, req.query)),
+  );
+
+  app.post(
+    '/v1/workspaces/:workspaceId/accounts',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Cadastrar conta',
+        description:
+          'Cadastra um cartão, conta ou credor. O nome é único entre as contas não arquivadas, ' +
+          'sem diferenciar maiúsculas (`409 DUPLICATE_NAME`). Cartão (`credit_card`) exige ' +
+          '`due_day` (`400 VALIDATION_ERROR`). Se for cartão e houver ciclo `open` ou `planned`, ' +
+          'cria a fatura dele em cada um (fechamento pelo `closing_day`, vencimento pelo ' +
+          '`due_day`), para que o cartão já apareça no checklist do ciclo com valor 0. ' +
+          'Devolve `201` com o cabeçalho `Location`.',
+        tags: ['accounts'],
+        params: WsParams,
+        body: CreateAccountBody,
+        response: {
+          201: Account,
+          ...errorResponses(400, 401, 403, 404, 409, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      const account = await withWorkspace(req, ({ tx, ws }) =>
+        service.createAccount(tx, ws.id, req.body),
+      );
+      return created(
+        reply,
+        `/v1/workspaces/${req.params.workspaceId}/accounts/${account.id}`,
+        account,
+      );
+    },
   );
 
   done();

@@ -119,3 +119,40 @@ export async function makeAccount(
   );
   return rows[0]!;
 }
+
+export interface TestCycle {
+  id: string;
+  start_date: string;
+  end_date: string;
+  status: string;
+}
+
+/**
+ * Ciclo no workspace (BE-031 em diante). `reference_month` é o dia 1 do mês de `start_date` e
+ * `label` padrão é o próprio mês; `status` padrão `planned`.
+ */
+export async function makeCycle(
+  ws: { id: string },
+  cycle: {
+    start_date: string;
+    end_date: string;
+    status?: 'planned' | 'open' | 'closed';
+    label?: string;
+  },
+): Promise<TestCycle> {
+  const { rows } = await asOwner<TestCycle>(
+    `INSERT INTO cycles (workspace_id, label, reference_month, start_date, end_date, status,
+                         closed_at)
+     VALUES ($1, $2, date_trunc('month', $3::date)::date, $3, $4, $5::cycle_status,
+             CASE WHEN $5::cycle_status = 'closed' THEN now() END)
+     RETURNING id, start_date::text, end_date::text, status::text`,
+    [
+      ws.id,
+      cycle.label ?? cycle.start_date.slice(0, 7),
+      cycle.start_date,
+      cycle.end_date,
+      cycle.status ?? 'planned',
+    ],
+  );
+  return rows[0]!;
+}
