@@ -102,6 +102,19 @@ ou sem `summary`/`tags`.
   para **uma** instância da API e zeram a cada reinício. Para rodar mais de uma instância, trocar
   o store do `@fastify/rate-limit` e o `LoginLockout` por Redis.
 
+## Decisões de projeto
+
+Decisões tomadas na implementação que mudam ou completam a especificação. A lista completa, com o
+contexto de cada uma, fica no registro de decisões da especificação do backend
+(`backend/README.md`, seção 8).
+
+- **D-001 · Claim `sid` no access token (BE-016).** O access token leva `sid` = `family_id` do
+  refresh token que o emitiu, e `request.user` ganha `sessionId`. Serve para a troca de senha
+  (`PATCH /v1/me`) derrubar as outras sessões e manter a atual, já que o cookie do refresh
+  (`Path=/v1/auth`) não chega em `/v1/me`. Token sem `sid` continua aceito, e aí a troca derruba
+  todas as sessões. Código: `src/lib/jwt.ts`, `src/plugins/auth.ts`,
+  `src/modules/auth/session.ts`.
+
 ## Testes
 
 `npm test` sobe **um** container `postgres:16` por execução, cria os papéis, roda as migrações e
