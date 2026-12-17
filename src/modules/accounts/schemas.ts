@@ -156,45 +156,53 @@ const day = (what: string) =>
     .describe(what);
 
 /**
+ * Campos editáveis de uma conta, comuns ao `POST` (BE-031) e ao `PATCH` (BE-033). No `POST`,
+ * `name` e `kind` são obrigatórios; no `PATCH`, tudo é opcional.
+ */
+const accountFields = {
+  name: z
+    .string({ error: (issue) => (issue.input === undefined ? 'required' : 'must be a string') })
+    .trim()
+    .min(1, 'must be at least 1 character')
+    .max(60, 'must be at most 60 characters')
+    .describe(
+      'Nome da conta, sem espaços nas pontas (são removidos). Único entre as não arquivadas do ' +
+        'workspace, sem diferenciar maiúsculas.',
+    ),
+  kind: AccountKind,
+  institution: z
+    .string({ error: () => 'must be a string' })
+    .max(80, 'must be at most 80 characters')
+    .nullable()
+    .optional()
+    .describe('Banco ou loja emissora, até 80 caracteres.'),
+  closing_day: day(
+    'Dia de fechamento da fatura (1 a 31), opcional. Em mês mais curto vale o último dia.',
+  ),
+  due_day: day('Dia de vencimento (1 a 31). **Obrigatório** quando `kind = credit_card`.'),
+  credit_limit_cents: z
+    .number({ error: () => 'must be an integer' })
+    .int('must be an integer')
+    .min(0, 'must be greater than or equal to 0')
+    .nullable()
+    .optional()
+    .describe('Limite de crédito em centavos, ≥ 0.'),
+  color: color.nullable().optional().describe('Cor `#RRGGBB` usada na interface.'),
+  sort_order: z
+    .number({ error: () => 'must be an integer' })
+    .int('must be an integer')
+    .optional()
+    .describe('Posição nas listas e seletores (menor primeiro). Padrão 0.'),
+};
+
+/**
  * Corpo de `POST {ws}/accounts` (BE-031): os campos de `Account` menos `archived_at`, com `name` e
  * `kind` obrigatórios. Cartão (`credit_card`) exige `due_day`; o banco também recusa, por `CHECK`.
  */
 export const CreateAccountBody = z
   .strictObject({
     id: uuid.optional().describe('Gerado pelo cliente (opcional). Repetido dá `409 DUPLICATE_ID`.'),
-    name: z
-      .string({ error: (issue) => (issue.input === undefined ? 'required' : 'must be a string') })
-      .trim()
-      .min(1, 'must be at least 1 character')
-      .max(60, 'must be at most 60 characters')
-      .describe(
-        'Nome da conta, sem espaços nas pontas (são removidos). Único entre as não arquivadas do ' +
-          'workspace, sem diferenciar maiúsculas.',
-      ),
-    kind: AccountKind,
-    institution: z
-      .string({ error: () => 'must be a string' })
-      .max(80, 'must be at most 80 characters')
-      .nullable()
-      .optional()
-      .describe('Banco ou loja emissora, até 80 caracteres.'),
-    closing_day: day(
-      'Dia de fechamento da fatura (1 a 31), opcional. Em mês mais curto vale o último dia.',
-    ),
-    due_day: day('Dia de vencimento (1 a 31). **Obrigatório** quando `kind = credit_card`.'),
-    credit_limit_cents: z
-      .number({ error: () => 'must be an integer' })
-      .int('must be an integer')
-      .min(0, 'must be greater than or equal to 0')
-      .nullable()
-      .optional()
-      .describe('Limite de crédito em centavos, ≥ 0.'),
-    color: color.nullable().optional().describe('Cor `#RRGGBB` usada na interface.'),
-    sort_order: z
-      .number({ error: () => 'must be an integer' })
-      .int('must be an integer')
-      .optional()
-      .describe('Posição nas listas e seletores (menor primeiro). Padrão 0.'),
+    ...accountFields,
   })
   .refine((a) => a.kind !== 'credit_card' || a.due_day != null, {
     path: ['due_day'],
@@ -218,3 +226,33 @@ export const CreateAccountBody = z
   });
 
 export type CreateAccountInput = z.output<typeof CreateAccountBody>;
+
+/**
+ * Corpo de `PATCH {ws}/accounts/{id}` (BE-033). Todos os campos de `CreateAccount` opcionais (sem
+ * `id`); `{}` devolve a conta como está. `archived` só aceita `false` (desarquivar): arquivar é pelo
+ * `DELETE` (BE-034). A exigência de `due_day` para cartão vale para o **resultado** (conta atual +
+ * mudanças) e é conferida no serviço.
+ */
+export const UpdateAccountBody = z
+  .strictObject({
+    ...accountFields,
+    name: accountFields.name.optional(),
+    kind: AccountKind.optional(),
+    archived: z
+      .literal(false, { error: () => 'must be false (use DELETE to archive)' })
+      .optional()
+      .describe(
+        '`false` desarquiva a conta. Arquivar é pelo `DELETE`. Desarquivar com outra conta ativa ' +
+          'de mesmo nome dá `409 DUPLICATE_NAME`.',
+      ),
+  })
+  .meta({
+    id: 'UpdateAccount',
+    description:
+      'Edita uma conta, cartão ou credor, ou a desarquiva. Só os campos enviados mudam. Mudar ' +
+      '`closing_day`/`due_day` de um cartão recalcula as faturas não pagas dos ciclos não ' +
+      'fechados.',
+    examples: [{ color: '#00A868' }, { due_day: 15 }, { kind: 'checking' }, { archived: false }],
+  });
+
+export type UpdateAccountInput = z.output<typeof UpdateAccountBody>;

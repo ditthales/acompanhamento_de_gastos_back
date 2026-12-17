@@ -7,7 +7,7 @@ import { asOwner } from './db.js';
  *   - makeUser, makeWorkspace, addMember (BE-007)
  *   - makePerson (BE-023 em diante)
  *   - makeAccount, makeCategory (BE-030 em diante)
- *   - makeCycle, makeTransaction (BE-050 em diante)
+ *   - makeCycle (BE-031 em diante), makeTransaction (BE-033 em diante)
  * Todas gravam com asOwner() (test/helpers/db.ts) e devolvem a linha criada.
  */
 export interface TestUser {
@@ -152,6 +152,38 @@ export async function makeCycle(
       cycle.start_date,
       cycle.end_date,
       cycle.status ?? 'planned',
+    ],
+  );
+  return rows[0]!;
+}
+
+/**
+ * Lançamento mínimo (BE-033 em diante): despesa de R$ 10,00 no ciclo, na conta dada, com
+ * `occurred_on` = início do ciclo. `deleted` grava como excluído de forma suave.
+ */
+export async function makeTransaction(
+  ws: { id: string },
+  tx: {
+    cycle: { id: string; start_date: string };
+    account_id?: string | null;
+    description?: string;
+    amount_cents?: number;
+    deleted?: boolean;
+  },
+): Promise<{ id: string }> {
+  const { rows } = await asOwner<{ id: string }>(
+    `INSERT INTO transactions (workspace_id, cycle_id, type, account_id, description, amount_cents,
+                               occurred_on, deleted_at)
+     VALUES ($1, $2, 'expense', $3, $4, $5, $6, CASE WHEN $7 THEN now() END)
+     RETURNING id`,
+    [
+      ws.id,
+      tx.cycle.id,
+      tx.account_id ?? null,
+      tx.description ?? 'Compra',
+      tx.amount_cents ?? 1000,
+      tx.cycle.start_date,
+      tx.deleted ?? false,
     ],
   );
   return rows[0]!;

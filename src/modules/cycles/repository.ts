@@ -1,5 +1,7 @@
 // Só SQL. Funções pequenas, nomeadas pelo que fazem.
-// BE-031 criou o mínimo que a criação de cartão precisa (`listWritableCycles`, `insertStatement`);
+// BE-031 criou o mínimo que a criação de cartão precisa (`listWritableCycles`, `insertStatement`)
+// e BE-033 o que a edição precisa (`listRecalculableStatements`, `updateStatementDates`,
+// `deleteWritableStatements`);
 // o módulo de ciclos (M4, BE-050 em diante) completa o resto.
 import type { Tx } from '../../db/tx.js';
 import type { IsoDate } from '../../lib/dates.js';
@@ -49,4 +51,65 @@ export async function insertStatement(
     [workspaceId, input.accountId, input.cycleId, input.closingDate, input.dueDate],
   );
   return rowCount === 1;
+}
+
+/** Fatura que pode ter as datas recalculadas, com as datas do ciclo dela. */
+export interface RecalculableStatementRow {
+  id: string;
+  start_date: IsoDate;
+  end_date: IsoDate;
+}
+
+/**
+ * Faturas de um cartão que acompanham a mudança de `closing_day`/`due_day` (BE-033): as **não
+ * pagas** (`settled_at IS NULL`) de ciclos **não fechados**. Faturas pagas e de ciclos `closed`
+ * ficam como estão.
+ */
+export async function listRecalculableStatements(
+  tx: Tx,
+  workspaceId: string,
+  accountId: string,
+): Promise<RecalculableStatementRow[]> {
+  const { rows } = await tx.query<RecalculableStatementRow>(
+    `SELECT s.id, c.start_date, c.end_date
+       FROM account_statements s
+       JOIN cycles c ON c.workspace_id = s.workspace_id AND c.id = s.cycle_id
+      WHERE s.workspace_id = $1 AND s.account_id = $2
+        AND s.settled_at IS NULL AND c.status <> 'closed'
+      ORDER BY c.start_date, s.id`,
+    [workspaceId, accountId],
+  );
+  return rows;
+}
+
+/** Grava as novas datas de fechamento e vencimento de uma fatura. */
+export async function updateStatementDates(
+  tx: Tx,
+  workspaceId: string,
+  statementId: string,
+  dates: { closingDate: IsoDate; dueDate: IsoDate | null },
+): Promise<void> {
+  await tx.query(
+    `UPDATE account_statements SET closing_date = $3, due_date = $4
+      WHERE workspace_id = $1 AND id = $2`,
+    [workspaceId, statementId, dates.closingDate, dates.dueDate],
+  );
+}
+
+/**
+ * Apaga as faturas de uma conta nos ciclos não fechados (BE-033: o cartão deixou de ser cartão; sem
+ * lançamentos, essas faturas estão vazias). As de ciclos `closed` ficam, como histórico.
+ */
+export async function deleteWritableStatements(
+  tx: Tx,
+  workspaceId: string,
+  accountId: string,
+): Promise<void> {
+  await tx.query(
+    `DELETE FROM account_statements s
+      USING cycles c
+      WHERE s.workspace_id = $1 AND s.account_id = $2
+        AND c.workspace_id = s.workspace_id AND c.id = s.cycle_id AND c.status <> 'closed'`,
+    [workspaceId, accountId],
+  );
 }

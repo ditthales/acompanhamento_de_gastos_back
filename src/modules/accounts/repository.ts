@@ -1,4 +1,5 @@
 // Só SQL. Funções pequenas, nomeadas pelo que fazem.
+import { buildPatch } from '../../db/patch.js';
 import type { Tx } from '../../db/tx.js';
 import type { AccountKindValue, CreateAccountInput } from './schemas.js';
 
@@ -84,4 +85,56 @@ export async function insertAccount(
     ],
   );
   return rows[0]!;
+}
+
+/** Colunas que o `PATCH` (BE-033) pode mudar. `archived_at: null` desarquiva. */
+export interface UpdateAccountFields {
+  name?: string | undefined;
+  kind?: AccountKindValue | undefined;
+  institution?: string | null | undefined;
+  closing_day?: number | null | undefined;
+  due_day?: number | null | undefined;
+  credit_limit_cents?: number | null | undefined;
+  color?: string | null | undefined;
+  sort_order?: number | undefined;
+  archived_at?: null | undefined;
+}
+
+/**
+ * `PATCH {ws}/accounts/{id}` (BE-033): atualiza só as colunas enviadas (`buildPatch`). Sem nenhum
+ * campo, devolve a linha atual sem `UPDATE`. `undefined` se a conta não existe no workspace. Nome
+ * repetido entre as ativas (ao renomear ou ao desarquivar) lança `23505 accounts_name_per_ws`
+ * (`409 DUPLICATE_NAME`).
+ */
+export async function updateAccount(
+  tx: Tx,
+  workspaceId: string,
+  accountId: string,
+  fields: UpdateAccountFields,
+): Promise<AccountRow | undefined> {
+  const patch = buildPatch({ ...fields }, 3);
+  if (!patch) return findAccount(tx, workspaceId, accountId);
+  const { rows } = await tx.query<AccountRow>(
+    `UPDATE accounts SET ${patch.set}
+      WHERE workspace_id = $1 AND id = $2
+  RETURNING ${ACCOUNT_COLUMNS}`,
+    [workspaceId, accountId, ...patch.values],
+  );
+  return rows[0];
+}
+
+/**
+ * A conta tem algum lançamento, contando os excluídos (o histórico existe)? Bloqueia a troca de
+ * `kind` de/para `credit_card` (BE-033).
+ */
+export async function hasTransactions(
+  tx: Tx,
+  workspaceId: string,
+  accountId: string,
+): Promise<boolean> {
+  const { rows } = await tx.query<{ exists: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM transactions WHERE workspace_id = $1 AND account_id = $2)`,
+    [workspaceId, accountId],
+  );
+  return rows[0]!.exists;
 }
