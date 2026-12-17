@@ -3,6 +3,8 @@ import type { Tx } from '../../db/tx.js';
 import { ApiError, businessRule, notFound } from '../../lib/errors.js';
 import { statementClosingDate, statementDueDate } from '../../lib/dates.js';
 import {
+  currentReferenceMonth,
+  deleteEmptyPlannedStatements,
   deleteWritableStatements,
   insertStatement,
   listRecalculableStatements,
@@ -10,6 +12,9 @@ import {
   updateStatementDates,
 } from '../cycles/repository.js';
 import {
+  activeInstallmentPlanIds,
+  activeRecurringTemplateIds,
+  archiveAccount as archiveAccountRow,
   findAccount,
   hasTransactions,
   insertAccount,
@@ -165,4 +170,39 @@ export async function updateAccount(
     await recalcStatementDates(tx, workspaceId, row);
   }
   return toAccount(row);
+}
+
+/**
+ * `DELETE {ws}/accounts/{id}` (BE-034): arquiva a conta. Lançamentos antigos continuam apontando
+ * para ela; o que impede é algo **futuro** depender dela, a partir do mês atual
+ * (`currentReferenceMonth`):
+ *
+ * - parcelamento não cancelado com parcelas futuras → `422 account_has_active_installments`, com
+ *   `installment_plan_ids`;
+ * - recorrente ativo → `422 account_has_active_recurring`, com `recurring_template_ids`.
+ *
+ * Ao arquivar, apaga as faturas vazias da conta nos ciclos `planned`. Já arquivada: nada muda
+ * (idempotente). Inexistente ou de outro workspace → `404 NOT_FOUND`.
+ */
+export async function archiveAccount(
+  tx: Tx,
+  workspaceId: string,
+  accountId: string,
+): Promise<void> {
+  const account = await findAccount(tx, workspaceId, accountId);
+  if (!account) throw notFound();
+  if (account.archived_at) return;
+
+  const month = await currentReferenceMonth(tx, workspaceId);
+  const plans = await activeInstallmentPlanIds(tx, workspaceId, accountId, month);
+  if (plans.length) {
+    throw businessRule('account_has_active_installments', { installment_plan_ids: plans });
+  }
+  const recurring = await activeRecurringTemplateIds(tx, workspaceId, accountId, month);
+  if (recurring.length) {
+    throw businessRule('account_has_active_recurring', { recurring_template_ids: recurring });
+  }
+
+  await deleteEmptyPlannedStatements(tx, workspaceId, accountId);
+  await archiveAccountRow(tx, workspaceId, accountId);
 }

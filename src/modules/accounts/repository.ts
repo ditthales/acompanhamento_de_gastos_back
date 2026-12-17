@@ -138,3 +138,52 @@ export async function hasTransactions(
   );
   return rows[0]!.exists;
 }
+
+/**
+ * Parcelamentos **não cancelados** da conta com parcela no mês `month` ou depois (último mês =
+ * `first_reference_month + installments_count - 1`). Bloqueiam o arquivamento (BE-034).
+ */
+export async function activeInstallmentPlanIds(
+  tx: Tx,
+  workspaceId: string,
+  accountId: string,
+  month: string,
+): Promise<string[]> {
+  const { rows } = await tx.query<{ id: string }>(
+    `SELECT id FROM installment_plans
+      WHERE workspace_id = $1 AND account_id = $2 AND cancelled_at IS NULL
+        AND (first_reference_month + (installments_count - 1) * interval '1 month')::date >= $3
+      ORDER BY first_reference_month, id`,
+    [workspaceId, accountId, month],
+  );
+  return rows.map((r) => r.id);
+}
+
+/**
+ * Recorrentes **ativos** da conta: não arquivados e sem fim, ou com fim no mês `month` ou depois.
+ * Bloqueiam o arquivamento (BE-034).
+ */
+export async function activeRecurringTemplateIds(
+  tx: Tx,
+  workspaceId: string,
+  accountId: string,
+  month: string,
+): Promise<string[]> {
+  const { rows } = await tx.query<{ id: string }>(
+    `SELECT id FROM recurring_templates
+      WHERE workspace_id = $1 AND account_id = $2 AND archived_at IS NULL
+        AND (ends_on_month IS NULL OR ends_on_month >= $3)
+      ORDER BY starts_on_month, id`,
+    [workspaceId, accountId, month],
+  );
+  return rows.map((r) => r.id);
+}
+
+/** Arquiva a conta. Idempotente: já arquivada, nada muda (mantém o `archived_at` original). */
+export async function archiveAccount(tx: Tx, workspaceId: string, accountId: string) {
+  await tx.query(
+    `UPDATE accounts SET archived_at = now()
+      WHERE workspace_id = $1 AND id = $2 AND archived_at IS NULL`,
+    [workspaceId, accountId],
+  );
+}
