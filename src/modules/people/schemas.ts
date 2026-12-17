@@ -132,3 +132,42 @@ export const CreatePersonBody = z
   });
 
 export type CreatePersonInput = z.output<typeof CreatePersonBody>;
+
+/**
+ * Corpo de `PATCH {ws}/people/{id}` (BE-025). Todos os campos são opcionais; `{}` devolve a pessoa
+ * como está. `archived` só aceita `false` (desarquivar): arquivar é pelo `DELETE` (BE-026), que
+ * tem as validações. `is_self` (ou qualquer outro campo) dá `400`.
+ */
+export const UpdatePersonBody = z
+  .strictObject({
+    name: z
+      .string({ error: () => 'must be a string' })
+      .trim()
+      .min(1, 'must be at least 1 character')
+      .max(60, 'must be at most 60 characters')
+      .optional()
+      .describe(
+        'Nome novo, sem espaços nas pontas (são removidos). Único entre as não arquivadas do ' +
+          'workspace, sem diferenciar maiúsculas. Renomear "eu" é permitido.',
+      ),
+    notes: z
+      .string({ error: () => 'must be a string' })
+      .max(500, 'must be at most 500 characters')
+      .nullable()
+      .optional()
+      .describe('Observações livres, até 500 caracteres. `null` apaga.'),
+    archived: z
+      .literal(false, { error: () => 'must be false (use DELETE to archive)' })
+      .optional()
+      .describe(
+        '`false` desarquiva a pessoa. Arquivar é pelo `DELETE`. Desarquivar com outra pessoa ' +
+          'ativa de mesmo nome dá `409 DUPLICATE_NAME`.',
+      ),
+  })
+  .meta({
+    id: 'UpdatePerson',
+    description: 'Edita nome e notas de uma pessoa, ou a desarquiva. Só os campos enviados mudam.',
+    examples: [{ notes: 'reembolsa até dia 10' }, { archived: false }],
+  });
+
+export type UpdatePersonInput = z.output<typeof UpdatePersonBody>;
