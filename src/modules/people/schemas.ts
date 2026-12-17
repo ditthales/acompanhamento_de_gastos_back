@@ -1,2 +1,103 @@
 // Schemas Zod de entrada e saída: fonte única para validação, tipos e OpenAPI.
-export {};
+import { z } from 'zod';
+import { boolQuery, uuid } from '../../lib/schemas.js';
+
+/**
+ * Pessoa do workspace: alguém com quem o dinheiro é dividido ou trocado (parceira, mãe, pai), ou a
+ * própria pessoa "eu" (`is_self`). Reusado pelas rotas de pessoas (BE-023 a BE-026).
+ */
+export const Person = z
+  .object({
+    id: uuid,
+    name: z.string().describe('Nome da pessoa, único entre as não arquivadas do workspace.'),
+    is_self: z
+      .boolean()
+      .describe('`true` só para a pessoa "eu", criada no cadastro. Não pode ser arquivada.'),
+    notes: z.string().nullable().describe('Observações livres.'),
+    archived_at: z.iso
+      .datetime({ offset: true })
+      .nullable()
+      .describe('Quando a pessoa foi arquivada; `null` se está ativa.'),
+  })
+  .meta({
+    id: 'Person',
+    description: 'Pessoa com quem o dinheiro é dividido ou trocado.',
+    examples: [
+      {
+        id: 'a1000000-0000-4000-8000-000000000002',
+        name: 'Parceira',
+        is_self: false,
+        notes: null,
+        archived_at: null,
+      },
+    ],
+  });
+
+export type PersonBody = z.output<typeof Person>;
+
+/** Item de `GET {ws}/people` (BE-023): a pessoa e o saldo dela somando todos os ciclos. */
+export const PersonListItem = Person.extend({
+  balance_cents: z
+    .number()
+    .int()
+    .describe(
+      'Saldo total da pessoa em todos os ciclos, em centavos (o mesmo `total_balance_cents` de ' +
+        '`GET {ws}/people/{id}/balances`): positivo, ela me deve; negativo, eu devo a ela. ' +
+        'Para "eu" é sempre 0.',
+    ),
+}).meta({ id: 'PersonListItem', description: 'Pessoa com o saldo total.' });
+
+export type PersonListItemBody = z.output<typeof PersonListItem>;
+
+/** Resposta de `GET {ws}/people` (BE-023). */
+export const PersonList = z
+  .object({
+    items: z
+      .array(PersonListItem)
+      .describe('"Eu" primeiro; as demais em ordem alfabética, sem diferenciar maiúsculas.'),
+  })
+  .meta({
+    id: 'PersonList',
+    description: 'Pessoas do workspace, incluindo "eu".',
+    examples: [
+      {
+        items: [
+          {
+            id: 'a1000000-0000-4000-8000-000000000001',
+            name: 'Ana',
+            is_self: true,
+            notes: null,
+            archived_at: null,
+            balance_cents: 0,
+          },
+          {
+            id: 'a1000000-0000-4000-8000-000000000003',
+            name: 'Mãe',
+            is_self: false,
+            notes: null,
+            archived_at: null,
+            balance_cents: 45000,
+          },
+          {
+            id: 'a1000000-0000-4000-8000-000000000002',
+            name: 'Parceira',
+            is_self: false,
+            notes: null,
+            archived_at: null,
+            balance_cents: 68210,
+          },
+        ],
+      },
+    ],
+  });
+
+export type PersonListBody = z.output<typeof PersonList>;
+
+/** Query de `GET {ws}/people` (BE-023). */
+export const ListPeopleQuery = z.strictObject({
+  include_archived: boolQuery
+    .default(false)
+    .describe('`true` inclui as pessoas arquivadas. Padrão `false`.'),
+});
+
+export type ListPeopleInput = z.output<typeof ListPeopleQuery>;
