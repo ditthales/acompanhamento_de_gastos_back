@@ -1,2 +1,146 @@
 // Schemas Zod de entrada e saída: fonte única para validação, tipos e OpenAPI.
-export {};
+import { z } from 'zod';
+import { boolQuery, multi, uuid } from '../../lib/schemas.js';
+
+/** Tipos de conta (enum `account_kind` do banco). */
+export const AccountKind = z
+  .enum(['credit_card', 'checking', 'cash', 'loan', 'other'], {
+    error: () => "must be one of 'credit_card', 'checking', 'cash', 'loan', 'other'",
+  })
+  .describe(
+    'Tipo da conta: `credit_card` (inclui cartões de loja), `checking`, `cash`, `loan` ' +
+      '(empréstimos e credores) ou `other`.',
+  );
+
+export type AccountKindValue = z.output<typeof AccountKind>;
+
+/**
+ * Conta, cartão ou credor do workspace. Substitui os blocos de cartão da aba mensal e a coluna
+ * "local" das prestações. Reusado pelas rotas de contas (BE-030 a BE-034).
+ */
+export const Account = z
+  .object({
+    id: uuid,
+    name: z.string().describe('Nome da conta, único entre as não arquivadas do workspace.'),
+    kind: AccountKind,
+    institution: z.string().nullable().describe('Banco ou loja emissora.'),
+    closing_day: z
+      .number()
+      .int()
+      .nullable()
+      .describe('Dia de fechamento da fatura (1 a 31). Usado para sugerir o ciclo de uma compra.'),
+    due_day: z
+      .number()
+      .int()
+      .nullable()
+      .describe('Dia de vencimento (1 a 31). Sempre preenchido quando `kind = credit_card`.'),
+    credit_limit_cents: z.number().int().nullable().describe('Limite de crédito em centavos.'),
+    color: z.string().nullable().describe('Cor `#RRGGBB` usada na interface.'),
+    sort_order: z.number().int().describe('Posição nas listas e seletores (menor primeiro).'),
+    archived_at: z.iso
+      .datetime({ offset: true })
+      .nullable()
+      .describe('Quando a conta foi arquivada; `null` se está ativa.'),
+  })
+  .meta({
+    id: 'Account',
+    description: 'Conta, cartão ou credor.',
+    examples: [
+      {
+        id: 'c2000000-0000-4000-8000-000000000001',
+        name: 'Inter',
+        kind: 'credit_card',
+        institution: 'Banco Inter',
+        closing_day: 3,
+        due_day: 10,
+        credit_limit_cents: 800000,
+        color: '#FF7A00',
+        sort_order: 1,
+        archived_at: null,
+      },
+    ],
+  });
+
+export type AccountBody = z.output<typeof Account>;
+
+/** Resposta de `GET {ws}/accounts` (BE-030). */
+export const AccountList = z
+  .object({
+    items: z
+      .array(Account)
+      .describe('Em ordem de `sort_order` e depois por nome, sem diferenciar maiúsculas.'),
+  })
+  .meta({
+    id: 'AccountList',
+    description: 'Contas, cartões e credores do workspace.',
+    examples: [
+      {
+        items: [
+          {
+            id: 'c2000000-0000-4000-8000-000000000001',
+            name: 'Inter',
+            kind: 'credit_card',
+            institution: 'Banco Inter',
+            closing_day: 3,
+            due_day: 10,
+            credit_limit_cents: 800000,
+            color: '#FF7A00',
+            sort_order: 1,
+            archived_at: null,
+          },
+          {
+            id: 'c2000000-0000-4000-8000-000000000002',
+            name: 'Nubank',
+            kind: 'credit_card',
+            institution: 'Nubank',
+            closing_day: 1,
+            due_day: 8,
+            credit_limit_cents: null,
+            color: '#820AD1',
+            sort_order: 2,
+            archived_at: null,
+          },
+          {
+            id: 'c2000000-0000-4000-8000-000000000003',
+            name: 'Conta corrente',
+            kind: 'checking',
+            institution: 'Banco Inter',
+            closing_day: null,
+            due_day: null,
+            credit_limit_cents: null,
+            color: null,
+            sort_order: 3,
+            archived_at: null,
+          },
+          {
+            id: 'c2000000-0000-4000-8000-000000000004',
+            name: 'Nu empréstimo',
+            kind: 'loan',
+            institution: 'Nubank',
+            closing_day: null,
+            due_day: 15,
+            credit_limit_cents: null,
+            color: null,
+            sort_order: 4,
+            archived_at: null,
+          },
+        ],
+      },
+    ],
+  });
+
+export type AccountListBody = z.output<typeof AccountList>;
+
+/** Query de `GET {ws}/accounts` (BE-030). */
+export const ListAccountsQuery = z.strictObject({
+  include_archived: boolQuery
+    .default(false)
+    .describe('`true` inclui as contas arquivadas. Padrão `false`.'),
+  kind: multi(AccountKind)
+    .optional()
+    .describe(
+      'Filtra pelo tipo. Aceita vários: `kind=credit_card&kind=loan`. Sem o parâmetro, todos.',
+    ),
+});
+
+export type ListAccountsInput = z.output<typeof ListAccountsQuery>;
