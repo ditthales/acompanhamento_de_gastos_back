@@ -1,6 +1,7 @@
 // Registra as rotas no Fastify: papel mínimo, schemas e chamada ao serviço. Sem SQL.
 import type { FastifyPluginCallback } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { z } from 'zod';
 import { created } from '../../lib/http.js';
 import { errorResponses, WsIdParams, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
@@ -123,6 +124,36 @@ export const accountRoutes: FastifyPluginCallback = (instance, _opts, done) => {
     },
     (req) =>
       withWorkspace(req, ({ tx, ws }) => service.updateAccount(tx, ws.id, req.params.id, req.body)),
+  );
+
+  app.delete(
+    '/v1/workspaces/:workspaceId/accounts/:id',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Arquivar conta',
+        description:
+          'Arquiva a conta: ela some das listas e dos seletores, mas os lançamentos antigos ' +
+          'continuam apontando para ela. Devolve `204`; arquivar de novo também dá `204`. Não ' +
+          'arquiva se algo futuro depende da conta, a partir do mês do ciclo aberto (ou do mês ' +
+          'corrente, sem ciclo aberto): parcelamento não cancelado com parcelas futuras ' +
+          '(`422 BUSINESS_RULE`, `issue: "account_has_active_installments"`, com ' +
+          '`installment_plan_ids`) ou recorrente ativo (`422`, ' +
+          '`issue: "account_has_active_recurring"`, com `recurring_template_ids`). As faturas ' +
+          'sem lançamentos da conta em ciclos `planned` são apagadas. Desarquivar é pelo ' +
+          '`PATCH` (`"archived": false`).',
+        tags: ['accounts'],
+        params: WsIdParams,
+        response: {
+          204: z.null().describe('Conta arquivada.'),
+          ...errorResponses(400, 401, 403, 404, 422, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      await withWorkspace(req, ({ tx, ws }) => service.archiveAccount(tx, ws.id, req.params.id));
+      return reply.code(204).send(null);
+    },
   );
 
   done();

@@ -1,7 +1,8 @@
 // Só SQL. Funções pequenas, nomeadas pelo que fazem.
 // BE-031 criou o mínimo que a criação de cartão precisa (`listWritableCycles`, `insertStatement`)
 // e BE-033 o que a edição precisa (`listRecalculableStatements`, `updateStatementDates`,
-// `deleteWritableStatements`);
+// `deleteWritableStatements`) e BE-034 o que o arquivamento precisa (`currentReferenceMonth`,
+// `deleteEmptyPlannedStatements`);
 // o módulo de ciclos (M4, BE-050 em diante) completa o resto.
 import type { Tx } from '../../db/tx.js';
 import type { IsoDate } from '../../lib/dates.js';
@@ -110,6 +111,46 @@ export async function deleteWritableStatements(
       USING cycles c
       WHERE s.workspace_id = $1 AND s.account_id = $2
         AND c.workspace_id = s.workspace_id AND c.id = s.cycle_id AND c.status <> 'closed'`,
+    [workspaceId, accountId],
+  );
+}
+
+/**
+ * Mês de referência "atual" do workspace (BE-034): o `reference_month` do ciclo `open`; sem ciclo
+ * aberto, o dia 1 do mês corrente no fuso do usuário da requisição (`users.timezone`, padrão
+ * `America/Sao_Paulo`).
+ */
+export async function currentReferenceMonth(tx: Tx, workspaceId: string): Promise<IsoDate> {
+  const { rows } = await tx.query<{ month: IsoDate }>(
+    `SELECT COALESCE(
+              (SELECT reference_month FROM cycles WHERE workspace_id = $1 AND status = 'open'),
+              date_trunc('month', now() AT TIME ZONE COALESCE(
+                (SELECT timezone FROM users WHERE id = current_app_user()),
+                'America/Sao_Paulo'))::date
+            ) AS month`,
+    [workspaceId],
+  );
+  return rows[0]!.month;
+}
+
+/**
+ * Apaga as faturas da conta em ciclos `planned` que não têm lançamento (não excluído) dela
+ * (BE-034: a conta foi arquivada e não deve aparecer no checklist dos próximos ciclos). Faturas
+ * de ciclos `open`/`closed`, ou com lançamento, ficam.
+ */
+export async function deleteEmptyPlannedStatements(
+  tx: Tx,
+  workspaceId: string,
+  accountId: string,
+): Promise<void> {
+  await tx.query(
+    `DELETE FROM account_statements s
+      USING cycles c
+      WHERE s.workspace_id = $1 AND s.account_id = $2
+        AND c.workspace_id = s.workspace_id AND c.id = s.cycle_id AND c.status = 'planned'
+        AND NOT EXISTS (SELECT 1 FROM transactions t
+                         WHERE t.workspace_id = s.workspace_id AND t.account_id = s.account_id
+                           AND t.cycle_id = s.cycle_id AND t.deleted_at IS NULL)`,
     [workspaceId, accountId],
   );
 }
