@@ -64,3 +64,22 @@ export const WorkspaceDetail = WorkspaceMembership.extend({
 });
 
 export type WorkspaceDetailBody = z.output<typeof WorkspaceDetail>;
+
+/** Corpo de `PATCH {ws}` (BE-022). Objeto estrito: `currency` (ou qualquer outro campo) dá `400`. */
+export const UpdateWorkspaceBody = z
+  .strictObject({
+    name: z
+      .string({ error: (issue) => (issue.input === undefined ? 'required' : 'must be a string') })
+      .trim()
+      .min(1, 'must be at least 1 character')
+      .max(80, 'must be at most 80 characters')
+      .describe('Nome novo do workspace, sem espaços nas pontas (são removidos).'),
+  })
+  .meta({
+    id: 'UpdateWorkspace',
+    description:
+      'Renomeia o workspace. A moeda (`currency`) não é editável no MVP: mandar o campo dá `400`.',
+    examples: [{ name: 'Finanças da casa' }],
+  });
+
+export type UpdateWorkspaceInput = z.output<typeof UpdateWorkspaceBody>;
