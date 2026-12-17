@@ -1,6 +1,6 @@
 // Só SQL. Funções pequenas, nomeadas pelo que fazem.
 import type { Tx } from '../../db/tx.js';
-import type { AccountKindValue } from './schemas.js';
+import type { AccountKindValue, CreateAccountInput } from './schemas.js';
 
 export interface AccountRow {
   id: string;
@@ -40,4 +40,31 @@ export async function listAccounts(
     [workspaceId, includeArchived, kinds?.length ? kinds : null],
   );
   return rows;
+}
+
+/** Grava a conta (`id` do cliente ou gerado pelo banco) e devolve a linha criada. */
+export async function insertAccount(
+  tx: Tx,
+  workspaceId: string,
+  input: CreateAccountInput,
+): Promise<AccountRow> {
+  const { rows } = await tx.query<AccountRow>(
+    `INSERT INTO accounts (id, workspace_id, name, kind, institution, closing_day, due_day,
+                           credit_limit_cents, color, sort_order)
+     VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8, $9, $10)
+     RETURNING ${ACCOUNT_COLUMNS}`,
+    [
+      input.id ?? null,
+      workspaceId,
+      input.name,
+      input.kind,
+      input.institution ?? null,
+      input.closing_day ?? null,
+      input.due_day ?? null,
+      input.credit_limit_cents ?? null,
+      input.color ?? null,
+      input.sort_order ?? 0,
+    ],
+  );
+  return rows[0]!;
 }

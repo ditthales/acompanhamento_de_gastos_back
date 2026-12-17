@@ -1,6 +1,6 @@
 // Schemas Zod de entrada e saída: fonte única para validação, tipos e OpenAPI.
 import { z } from 'zod';
-import { boolQuery, multi, uuid } from '../../lib/schemas.js';
+import { boolQuery, color, multi, uuid } from '../../lib/schemas.js';
 
 /** Tipos de conta (enum `account_kind` do banco). */
 export const AccountKind = z
@@ -144,3 +144,77 @@ export const ListAccountsQuery = z.strictObject({
 });
 
 export type ListAccountsInput = z.output<typeof ListAccountsQuery>;
+
+const day = (what: string) =>
+  z
+    .number({ error: () => 'must be an integer between 1 and 31' })
+    .int('must be an integer between 1 and 31')
+    .min(1, 'must be an integer between 1 and 31')
+    .max(31, 'must be an integer between 1 and 31')
+    .nullable()
+    .optional()
+    .describe(what);
+
+/**
+ * Corpo de `POST {ws}/accounts` (BE-031): os campos de `Account` menos `archived_at`, com `name` e
+ * `kind` obrigatórios. Cartão (`credit_card`) exige `due_day`; o banco também recusa, por `CHECK`.
+ */
+export const CreateAccountBody = z
+  .strictObject({
+    id: uuid.optional().describe('Gerado pelo cliente (opcional). Repetido dá `409 DUPLICATE_ID`.'),
+    name: z
+      .string({ error: (issue) => (issue.input === undefined ? 'required' : 'must be a string') })
+      .trim()
+      .min(1, 'must be at least 1 character')
+      .max(60, 'must be at most 60 characters')
+      .describe(
+        'Nome da conta, sem espaços nas pontas (são removidos). Único entre as não arquivadas do ' +
+          'workspace, sem diferenciar maiúsculas.',
+      ),
+    kind: AccountKind,
+    institution: z
+      .string({ error: () => 'must be a string' })
+      .max(80, 'must be at most 80 characters')
+      .nullable()
+      .optional()
+      .describe('Banco ou loja emissora, até 80 caracteres.'),
+    closing_day: day(
+      'Dia de fechamento da fatura (1 a 31), opcional. Em mês mais curto vale o último dia.',
+    ),
+    due_day: day('Dia de vencimento (1 a 31). **Obrigatório** quando `kind = credit_card`.'),
+    credit_limit_cents: z
+      .number({ error: () => 'must be an integer' })
+      .int('must be an integer')
+      .min(0, 'must be greater than or equal to 0')
+      .nullable()
+      .optional()
+      .describe('Limite de crédito em centavos, ≥ 0.'),
+    color: color.nullable().optional().describe('Cor `#RRGGBB` usada na interface.'),
+    sort_order: z
+      .number({ error: () => 'must be an integer' })
+      .int('must be an integer')
+      .optional()
+      .describe('Posição nas listas e seletores (menor primeiro). Padrão 0.'),
+  })
+  .refine((a) => a.kind !== 'credit_card' || a.due_day != null, {
+    path: ['due_day'],
+    message: 'required for credit_card',
+  })
+  .meta({
+    id: 'CreateAccount',
+    description:
+      'Cadastra um cartão, conta ou credor. Cartão novo ganha fatura em cada ciclo `open` ou ' +
+      '`planned`.',
+    examples: [
+      {
+        name: 'Inter',
+        kind: 'credit_card',
+        institution: 'Banco Inter',
+        closing_day: 3,
+        due_day: 10,
+        color: '#FF7A00',
+      },
+    ],
+  });
+
+export type CreateAccountInput = z.output<typeof CreateAccountBody>;

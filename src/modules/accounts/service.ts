@@ -1,7 +1,14 @@
 // Regras de negócio. Recebe o `tx` da transação e chama o repositório.
 import type { Tx } from '../../db/tx.js';
-import { listAccounts as listAccountRows, type AccountRow } from './repository.js';
-import type { AccountBody, AccountListBody, ListAccountsInput } from './schemas.js';
+import { statementClosingDate, statementDueDate } from '../../lib/dates.js';
+import { insertStatement, listWritableCycles } from '../cycles/repository.js';
+import { insertAccount, listAccounts as listAccountRows, type AccountRow } from './repository.js';
+import type {
+  AccountBody,
+  AccountListBody,
+  CreateAccountInput,
+  ListAccountsInput,
+} from './schemas.js';
 
 /** Linha do banco → `Account` da API (`archived_at` em ISO 8601). Usado por todas as rotas. */
 export function toAccount(row: AccountRow): AccountBody {
@@ -27,4 +34,29 @@ export async function listAccounts(
 ): Promise<AccountListBody> {
   const rows = await listAccountRows(tx, workspaceId, query.include_archived, query.kind);
   return { items: rows.map(toAccount) };
+}
+
+/**
+ * `POST {ws}/accounts` (BE-031): cadastra a conta. Se for cartão, cria a fatura dele em cada ciclo
+ * `open` ou `planned` (com `closing_date` e `due_date` de `lib/dates.ts`), para que ele já apareça
+ * no checklist do ciclo atual com valor 0. Ciclos `closed` não ganham fatura.
+ */
+export async function createAccount(
+  tx: Tx,
+  workspaceId: string,
+  input: CreateAccountInput,
+): Promise<AccountBody> {
+  const row = await insertAccount(tx, workspaceId, input);
+  if (row.kind === 'credit_card') {
+    for (const cycle of await listWritableCycles(tx, workspaceId)) {
+      const closingDate = statementClosingDate(cycle, row);
+      await insertStatement(tx, workspaceId, {
+        accountId: row.id,
+        cycleId: cycle.id,
+        closingDate,
+        dueDate: statementDueDate(closingDate, row),
+      });
+    }
+  }
+  return toAccount(row);
 }
