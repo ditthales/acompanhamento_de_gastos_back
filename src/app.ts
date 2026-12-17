@@ -9,6 +9,7 @@ import type { DestinationStream } from 'pino';
 import type { Config } from './config.js';
 import { databasePlugin } from './db/lifecycle.js';
 import { AccessLogController, loggerOptions } from './lib/logging.js';
+import { accountRoutes } from './modules/accounts/routes.js';
 import { authRoutes } from './modules/auth/routes.js';
 import { healthRoutes } from './modules/health/routes.js';
 import { meRoutes } from './modules/me/routes.js';
@@ -93,6 +94,9 @@ export async function buildApp(config: Config, options: BuildAppOptions = {}) {
 
   // BE-023: {ws}/people.
   await app.register(peopleRoutes);
+
+  // BE-030: {ws}/accounts.
+  await app.register(accountRoutes);
 
   // Rotas de /v1 (BE-022 em diante) são registradas aqui pelas próximas issues.
 

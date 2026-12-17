@@ -72,3 +72,50 @@ export async function makeRegisteredUser(
   );
   return { id: rows[0]!.user_id, email, password, workspaceId: rows[0]!.workspace_id };
 }
+
+export interface TestAccount {
+  id: string;
+  name: string;
+  kind: string;
+}
+
+/**
+ * Conta no workspace (BE-030 em diante). Padrão: `checking`, `sort_order` 0, ativa. Cartão
+ * (`credit_card`) sem `due_day` ganha `due_day: 10`, porque o banco exige vencimento.
+ */
+export async function makeAccount(
+  ws: { id: string },
+  overrides: {
+    name?: string;
+    kind?: 'credit_card' | 'checking' | 'cash' | 'loan' | 'other';
+    institution?: string | null;
+    closing_day?: number | null;
+    due_day?: number | null;
+    credit_limit_cents?: number | null;
+    color?: string | null;
+    sort_order?: number;
+    archived?: boolean;
+  } = {},
+): Promise<TestAccount> {
+  const kind = overrides.kind ?? 'checking';
+  const dueDay = overrides.due_day ?? (kind === 'credit_card' ? 10 : null);
+  const { rows } = await asOwner<TestAccount>(
+    `INSERT INTO accounts (workspace_id, name, kind, institution, closing_day, due_day,
+                           credit_limit_cents, color, sort_order, archived_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CASE WHEN $10 THEN now() END)
+     RETURNING id, name, kind::text`,
+    [
+      ws.id,
+      overrides.name ?? `Conta ${randomUUID().slice(0, 8)}`,
+      kind,
+      overrides.institution ?? null,
+      overrides.closing_day ?? null,
+      dueDay,
+      overrides.credit_limit_cents ?? null,
+      overrides.color ?? null,
+      overrides.sort_order ?? 0,
+      overrides.archived ?? false,
+    ],
+  );
+  return rows[0]!;
+}

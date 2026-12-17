@@ -1,2 +1,43 @@
 // Só SQL. Funções pequenas, nomeadas pelo que fazem.
-export {};
+import type { Tx } from '../../db/tx.js';
+import type { AccountKindValue } from './schemas.js';
+
+export interface AccountRow {
+  id: string;
+  name: string;
+  kind: AccountKindValue;
+  institution: string | null;
+  closing_day: number | null;
+  due_day: number | null;
+  credit_limit_cents: number | null;
+  color: string | null;
+  sort_order: number;
+  archived_at: Date | null;
+}
+
+/** Colunas devolvidas em toda leitura de conta. */
+export const ACCOUNT_COLUMNS =
+  'id, name, kind, institution, closing_day, due_day, credit_limit_cents, color, sort_order, archived_at';
+
+/**
+ * `GET {ws}/accounts` (BE-030): contas do workspace por `sort_order`, depois por nome sem
+ * diferenciar maiúsculas e por `id` para desempate estável. `kinds` vazio ou ausente = todos os
+ * tipos. O `bigint` de `credit_limit_cents` volta como `number` pelo parser de `int8` (BE-004).
+ */
+export async function listAccounts(
+  tx: Tx,
+  workspaceId: string,
+  includeArchived: boolean,
+  kinds: AccountKindValue[] | undefined,
+): Promise<AccountRow[]> {
+  const { rows } = await tx.query<AccountRow>(
+    `SELECT ${ACCOUNT_COLUMNS}
+       FROM accounts
+      WHERE workspace_id = $1
+        AND ($2::boolean OR archived_at IS NULL)
+        AND ($3::account_kind[] IS NULL OR kind = ANY($3::account_kind[]))
+      ORDER BY sort_order, lower(name), id`,
+    [workspaceId, includeArchived, kinds?.length ? kinds : null],
+  );
+  return rows;
+}
