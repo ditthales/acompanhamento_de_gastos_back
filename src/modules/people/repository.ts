@@ -1,4 +1,5 @@
 // Só SQL. Funções pequenas, nomeadas pelo que fazem.
+import { buildPatch } from '../../db/patch.js';
 import type { Tx } from '../../db/tx.js';
 
 export interface PersonRow {
@@ -58,4 +59,48 @@ export async function insertPerson(
     [input.id ?? null, workspaceId, input.name, input.notes ?? null],
   );
   return rows[0]!;
+}
+
+/** Uma pessoa do workspace pelo `id` (arquivada ou não); `undefined` se não existe ou é de outro. */
+export async function findPerson(
+  tx: Tx,
+  workspaceId: string,
+  personId: string,
+): Promise<PersonRow | undefined> {
+  const { rows } = await tx.query<PersonRow>(
+    `SELECT id, name, is_self, notes, archived_at
+       FROM people WHERE workspace_id = $1 AND id = $2`,
+    [workspaceId, personId],
+  );
+  return rows[0];
+}
+
+export interface UpdatePersonFields {
+  name?: string | undefined;
+  notes?: string | null | undefined;
+  /** `null` desarquiva. */
+  archived_at?: null | undefined;
+}
+
+/**
+ * `PATCH {ws}/people/{id}` (BE-025): atualiza só as colunas enviadas (`buildPatch`). Sem nenhum
+ * campo, devolve a linha atual sem `UPDATE`. `undefined` se a pessoa não existe no workspace.
+ * Nome repetido entre as ativas (ao renomear ou ao desarquivar) lança `23505 people_name_per_ws`
+ * (`409 DUPLICATE_NAME`).
+ */
+export async function updatePerson(
+  tx: Tx,
+  workspaceId: string,
+  personId: string,
+  fields: UpdatePersonFields,
+): Promise<PersonRow | undefined> {
+  const patch = buildPatch({ ...fields }, 3);
+  if (!patch) return findPerson(tx, workspaceId, personId);
+  const { rows } = await tx.query<PersonRow>(
+    `UPDATE people SET ${patch.set}
+      WHERE workspace_id = $1 AND id = $2
+  RETURNING id, name, is_self, notes, archived_at`,
+    [workspaceId, personId, ...patch.values],
+  );
+  return rows[0];
 }

@@ -1,7 +1,19 @@
 // Regras de negócio. Recebe o `tx` da transação e chama o repositório.
 import type { Tx } from '../../db/tx.js';
-import { insertPerson, listPeople as listPeopleRows, type PersonRow } from './repository.js';
-import type { CreatePersonInput, ListPeopleInput, PersonBody, PersonListBody } from './schemas.js';
+import { notFound } from '../../lib/errors.js';
+import {
+  insertPerson,
+  listPeople as listPeopleRows,
+  updatePerson as updatePersonRow,
+  type PersonRow,
+} from './repository.js';
+import type {
+  CreatePersonInput,
+  ListPeopleInput,
+  PersonBody,
+  PersonListBody,
+  UpdatePersonInput,
+} from './schemas.js';
 
 /** Linha do banco → `Person` da API (`archived_at` em ISO 8601). Usado por todas as rotas. */
 export function toPerson(row: PersonRow): PersonBody {
@@ -31,4 +43,23 @@ export async function createPerson(
   input: CreatePersonInput,
 ): Promise<PersonBody> {
   return toPerson(await insertPerson(tx, workspaceId, input));
+}
+
+/**
+ * `PATCH {ws}/people/{id}` (BE-025): renomeia, edita notas ou desarquiva (`archived: false`).
+ * Pessoa inexistente ou de outro workspace → `404 NOT_FOUND`.
+ */
+export async function updatePerson(
+  tx: Tx,
+  workspaceId: string,
+  personId: string,
+  input: UpdatePersonInput,
+): Promise<PersonBody> {
+  const row = await updatePersonRow(tx, workspaceId, personId, {
+    name: input.name,
+    notes: input.notes,
+    archived_at: input.archived === false ? null : undefined,
+  });
+  if (!row) throw notFound();
+  return toPerson(row);
 }
