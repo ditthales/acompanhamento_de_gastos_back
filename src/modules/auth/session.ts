@@ -61,7 +61,12 @@ export async function createSession(
     expiresAt,
   });
 
-  return { accessToken: await deps.accessTokens.sign(userId), refreshToken, familyId, expiresAt };
+  return {
+    accessToken: await deps.accessTokens.sign(userId, familyId),
+    refreshToken,
+    familyId,
+    expiresAt,
+  };
 }
 
 /**

@@ -1,6 +1,6 @@
 // Schemas Zod de entrada e saída: fonte única para validação, tipos e OpenAPI.
 import { z } from 'zod';
-import { User } from '../auth/schemas.js';
+import { DisplayName, LOCALES, NewPassword, TimeZone, User } from '../auth/schemas.js';
 
 const WORKSPACE_EXAMPLE = {
   id: '4c1d2e3f-5a6b-4c7d-8e9f-0a1b2c3d4e5f',
@@ -57,3 +57,46 @@ export const Me = User.extend({
 });
 
 export type MeBody = z.output<typeof Me>;
+
+/**
+ * Corpo de `PATCH /v1/me` (BE-016). Todos os campos são opcionais; `current_password` e
+ * `new_password` vão juntos. O e-mail não muda por aqui (campo desconhecido → `400`).
+ */
+export const UpdateMeBody = z
+  .strictObject({
+    display_name: DisplayName.optional().describe(
+      'Também muda o nome da pessoa "eu" de cada workspace em que o usuário é owner.',
+    ),
+    locale: z
+      .enum(LOCALES, { error: `must be one of: ${LOCALES.join(', ')}` })
+      .optional()
+      .describe('Idioma da interface.'),
+    timezone: TimeZone.optional().describe('Fuso horário IANA.'),
+    current_password: z
+      .string({ error: 'must be a string' })
+      .min(1, 'must be at least 1 character')
+      .max(128, 'must be at most 128 characters')
+      .optional()
+      .describe('Senha atual. Obrigatória junto com `new_password`.'),
+    new_password: NewPassword.optional().describe(
+      'Senha nova, 10 a 128 caracteres. Derruba as outras sessões; a atual continua.',
+    ),
+  })
+  .superRefine((body, ctx) => {
+    const hasCurrent = body.current_password !== undefined;
+    const hasNew = body.new_password !== undefined;
+    if (hasCurrent && !hasNew) {
+      ctx.addIssue({ code: 'custom', path: ['new_password'], message: 'required' });
+    }
+    if (hasNew && !hasCurrent) {
+      ctx.addIssue({ code: 'custom', path: ['current_password'], message: 'required' });
+    }
+  })
+  .meta({
+    examples: [
+      { display_name: 'Ana Souza' },
+      { current_password: 'uma-senha-longa', new_password: 'outra-senha-longa' },
+    ],
+  });
+
+export type UpdateMeInput = z.output<typeof UpdateMeBody>;

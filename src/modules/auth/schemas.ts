@@ -25,6 +25,31 @@ export const DisplayName = str()
   .refine((s) => s === s.trim(), 'must not start or end with spaces')
   .meta({ example: 'Ana' });
 
+/** Idiomas aceitos no MVP. */
+export const LOCALES = ['pt-BR', 'en-US'] as const;
+
+/**
+ * Fuso horário: nome IANA válido (`America/Sao_Paulo`), devolvido na grafia canônica
+ * (`america/sao_paulo` → `America/Sao_Paulo`). Recusa deslocamentos fixos (`+03:00`), que o
+ * `Intl` aceita mas não são nomes IANA.
+ */
+export const TimeZone = str()
+  .max(64, 'must be at most 64 characters')
+  .transform((tz, ctx) => {
+    let resolved: string | undefined;
+    try {
+      resolved = new Intl.DateTimeFormat('en-US', { timeZone: tz }).resolvedOptions().timeZone;
+    } catch {
+      resolved = undefined;
+    }
+    if (!resolved || /^[+-]/.test(resolved)) {
+      ctx.addIssue({ code: 'custom', message: 'must be a valid IANA time zone' });
+      return z.NEVER;
+    }
+    return resolved;
+  })
+  .meta({ example: 'America/Sao_Paulo' });
+
 export const RegisterBody = z
   .strictObject({ email: Email, password: NewPassword, display_name: DisplayName })
   .meta({

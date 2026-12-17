@@ -33,7 +33,8 @@ export async function buildTestApp(overrides: Record<string, string | undefined>
 
 /**
  * Cabeçalho `Authorization` com um access token válido para o usuário.
- * Formato do token conforme BE-006: `{ sub, iat, exp, iss: 'gastos-api' }`.
+ * Formato do token conforme BE-006: `{ sub, iat, exp, iss: 'gastos-api' }`, sem `sid` (sem
+ * sessão: num `PATCH /v1/me` com troca de senha, derruba todas as sessões; ver D-001).
  */
 export async function login(user: { id: string }): Promise<{ authorization: string }> {
   const token = await new SignJWT({})
