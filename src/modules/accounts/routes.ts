@@ -2,7 +2,7 @@
 import type { FastifyPluginCallback } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { created } from '../../lib/http.js';
-import { errorResponses, WsParams } from '../../lib/schemas.js';
+import { errorResponses, WsIdParams, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
 import { Account, AccountList, CreateAccountBody, ListAccountsQuery } from './schemas.js';
 import * as service from './service.js';
@@ -66,6 +66,27 @@ export const accountRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         account,
       );
     },
+  );
+
+  app.get(
+    '/v1/workspaces/:workspaceId/accounts/:id',
+    {
+      config: { minRole: 'viewer' },
+      schema: {
+        summary: 'Detalhar conta',
+        description:
+          'Uma conta, cartão ou credor do workspace, usado na tela de edição. Contas arquivadas ' +
+          'também são devolvidas, com `archived_at` preenchido. Conta inexistente ou de outro ' +
+          'workspace → `404 NOT_FOUND`.',
+        tags: ['accounts'],
+        params: WsIdParams,
+        response: {
+          200: Account,
+          ...errorResponses(400, 401, 404, 429),
+        },
+      },
+    },
+    (req) => withWorkspace(req, ({ tx, ws }) => service.getAccount(tx, ws.id, req.params.id)),
   );
 
   done();

@@ -42,6 +42,23 @@ export async function listAccounts(
   return rows;
 }
 
+/**
+ * `GET {ws}/accounts/{id}` (BE-032): uma conta do workspace pelo `id`, arquivada ou não (o detalhe
+ * de uma conta arquivada ainda serve ao histórico). `undefined` se não existe ou é de outro
+ * workspace.
+ */
+export async function findAccount(
+  tx: Tx,
+  workspaceId: string,
+  accountId: string,
+): Promise<AccountRow | undefined> {
+  const { rows } = await tx.query<AccountRow>(
+    `SELECT ${ACCOUNT_COLUMNS} FROM accounts WHERE workspace_id = $1 AND id = $2`,
+    [workspaceId, accountId],
+  );
+  return rows[0];
+}
+
 /** Grava a conta (`id` do cliente ou gerado pelo banco) e devolve a linha criada. */
 export async function insertAccount(
   tx: Tx,

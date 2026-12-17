@@ -1,8 +1,14 @@
 // Regras de negócio. Recebe o `tx` da transação e chama o repositório.
 import type { Tx } from '../../db/tx.js';
+import { notFound } from '../../lib/errors.js';
 import { statementClosingDate, statementDueDate } from '../../lib/dates.js';
 import { insertStatement, listWritableCycles } from '../cycles/repository.js';
-import { insertAccount, listAccounts as listAccountRows, type AccountRow } from './repository.js';
+import {
+  findAccount,
+  insertAccount,
+  listAccounts as listAccountRows,
+  type AccountRow,
+} from './repository.js';
 import type {
   AccountBody,
   AccountListBody,
@@ -34,6 +40,20 @@ export async function listAccounts(
 ): Promise<AccountListBody> {
   const rows = await listAccountRows(tx, workspaceId, query.include_archived, query.kind);
   return { items: rows.map(toAccount) };
+}
+
+/**
+ * `GET {ws}/accounts/{id}` (BE-032): detalhe de uma conta, arquivada ou não. Inexistente ou de outro
+ * workspace → `404 NOT_FOUND`.
+ */
+export async function getAccount(
+  tx: Tx,
+  workspaceId: string,
+  accountId: string,
+): Promise<AccountBody> {
+  const row = await findAccount(tx, workspaceId, accountId);
+  if (!row) throw notFound();
+  return toAccount(row);
 }
 
 /**
