@@ -1,10 +1,13 @@
 // Registra as rotas no Fastify: papel mínimo, schemas e chamada ao serviço. Sem SQL.
 import type { FastifyPluginCallback } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { z } from 'zod';
 import { created } from '../../lib/http.js';
 import { errorResponses, WsIdParams, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
 import {
+  ArchivePersonPreview,
+  ArchivePersonQuery,
   CreatePersonBody,
   ListPeopleQuery,
   Person,
@@ -13,7 +16,7 @@ import {
 } from './schemas.js';
 import * as service from './service.js';
 
-/** Rotas de `{ws}/people` (BE-023 a BE-025). */
+/** Rotas de `{ws}/people` (BE-023 a BE-026). */
 export const peopleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
   const app = instance.withTypeProvider<ZodTypeProvider>();
 
@@ -89,6 +92,39 @@ export const peopleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
     },
     (req) =>
       withWorkspace(req, ({ tx, ws }) => service.updatePerson(tx, ws.id, req.params.id, req.body)),
+  );
+
+  app.delete(
+    '/v1/workspaces/:workspaceId/people/:id',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Arquivar pessoa',
+        description:
+          'Arquiva a pessoa: ela some das listas e dos seletores, mas o histórico (partes e ' +
+          'acertos antigos) continua. Devolve `204`; arquivar de novo também dá `204`. "Eu" não ' +
+          'pode ser arquivada (`422 BUSINESS_RULE`, `issue: "self_person"`), nem quem participa ' +
+          'de uma regra de divisão ativa (`422`, `issue: "used_in_split_rule"`, com ' +
+          '`split_rule_ids`). Saldo em aberto não impede: com `dry_run=true` a rota não arquiva ' +
+          'e devolve `200` com `open_balance_cents` e as regras, para o frontend confirmar antes. ' +
+          'Desarquivar é pelo `PATCH` (`"archived": false`).',
+        tags: ['people'],
+        params: WsIdParams,
+        querystring: ArchivePersonQuery,
+        response: {
+          200: ArchivePersonPreview,
+          204: z.null().describe('Pessoa arquivada.'),
+          ...errorResponses(400, 401, 403, 404, 422, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      const preview = await withWorkspace(req, ({ tx, ws }) =>
+        service.archivePerson(tx, ws.id, req.params.id, req.query.dry_run),
+      );
+      if (preview) return reply.code(200).send(preview);
+      return reply.code(204).send(null);
+    },
   );
 
   done();

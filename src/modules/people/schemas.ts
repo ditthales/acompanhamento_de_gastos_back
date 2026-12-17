@@ -171,3 +171,40 @@ export const UpdatePersonBody = z
   });
 
 export type UpdatePersonInput = z.output<typeof UpdatePersonBody>;
+
+/** Query de `DELETE {ws}/people/{id}` (BE-026). */
+export const ArchivePersonQuery = z.strictObject({
+  dry_run: boolQuery
+    .default(false)
+    .describe(
+      '`true` não arquiva: devolve `200` com o saldo em aberto e as regras ativas que usam a ' +
+        'pessoa, para o frontend confirmar antes. Padrão `false`.',
+    ),
+});
+
+export type ArchivePersonQueryInput = z.output<typeof ArchivePersonQuery>;
+
+/** Resposta de `DELETE {ws}/people/{id}?dry_run=true` (BE-026). */
+export const ArchivePersonPreview = z
+  .object({
+    open_balance_cents: z
+      .number()
+      .int()
+      .describe(
+        'Saldo da pessoa somando todos os ciclos, em centavos (o mesmo `balance_cents` de ' +
+          '`GET {ws}/people`). Diferente de 0 não impede o arquivamento, mas o frontend avisa.',
+      ),
+    split_rules: z
+      .array(uuid)
+      .describe(
+        'Ids das regras de divisão ativas em que a pessoa participa. Se não estiver vazia, o ' +
+          '`DELETE` real dá `422 used_in_split_rule`.',
+      ),
+  })
+  .meta({
+    id: 'ArchivePersonPreview',
+    description: 'O que o arquivamento da pessoa implica, sem arquivar (`dry_run=true`).',
+    examples: [{ open_balance_cents: 15000, split_rules: [] }],
+  });
+
+export type ArchivePersonPreviewBody = z.output<typeof ArchivePersonPreview>;
