@@ -87,10 +87,10 @@ export async function buildApp(config: Config, options: BuildAppOptions = {}) {
   // BE-015: /v1/me.
   await app.register(meRoutes);
 
-  // BE-020: /v1/workspaces.
+  // BE-020 e BE-021: /v1/workspaces e {ws}.
   await app.register(workspaceRoutes);
 
-  // Rotas de /v1 (BE-021 em diante) são registradas aqui pelas próximas issues.
+  // Rotas de /v1 (BE-022 em diante) são registradas aqui pelas próximas issues.
 
   await app.register(databasePlugin, { config });
 
