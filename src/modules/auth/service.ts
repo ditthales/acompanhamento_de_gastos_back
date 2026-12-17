@@ -1,2 +1,194 @@
 // Regras de negócio. Recebe o `tx` da transação e chama o repositório.
-export {};
+import { withAnonTx } from '../../db/tx.js';
+import { ApiError } from '../../lib/errors.js';
+import {
+  dummyPasswordHash,
+  hashPassword,
+  needsRehash,
+  verifyPassword,
+} from '../../lib/password.js';
+import type { LoginLockout } from './lockout.js';
+import {
+  bootstrapUser,
+  findLoginByEmail,
+  findUserById,
+  findRefreshTokenForUpdate,
+  findRefreshTokenOwner,
+  getDefaultWorkspaceId,
+  markRefreshTokenUsed,
+  revokeRefreshFamily,
+  revokeUserRefreshTokens,
+  updatePasswordHash,
+} from './repository.js';
+import type { AuthSessionBody, LoginInput, RefreshSessionBody, RegisterInput } from './schemas.js';
+import { createSession, hashRefreshToken, type Session, type SessionDeps } from './session.js';
+
+export interface AuthServiceDeps extends SessionDeps {
+  config: SessionDeps['config'] & { accessTokenTtlSeconds: number };
+}
+
+/**
+ * Cadastro (BE-011). O hash da senha é feito antes da transação (é lento e não precisa de
+ * conexão). Depois, numa transação só: `bootstrap_user()`, refresh token e leitura do perfil.
+ * Se qualquer passo falhar, nada fica gravado (nem o usuário).
+ */
+export async function register(
+  deps: AuthServiceDeps,
+  input: RegisterInput,
+  userAgent: string | undefined,
+): Promise<{ body: AuthSessionBody; session: Session }> {
+  const passwordHash = await hashPassword(input.password);
+
+  return withAnonTx(async (tx) => {
+    const { user_id, workspace_id } = await bootstrapUser(
+      tx,
+      input.email,
+      input.display_name,
+      passwordHash,
+    );
+    const session = await createSession(tx, deps, user_id, { userAgent });
+    const user = await findUserById(tx, user_id);
+    if (!user) throw new Error(`Usuário ${user_id} sumiu durante o cadastro.`);
+
+    return {
+      session,
+      body: {
+        access_token: session.accessToken,
+        token_type: 'Bearer' as const,
+        expires_in: deps.config.accessTokenTtlSeconds,
+        user,
+        default_workspace_id: workspace_id,
+      },
+    };
+  });
+}
+
+export interface LoginDeps extends AuthServiceDeps {
+  lockout: Pick<LoginLockout, 'assertNotLocked' | 'registerFailure' | 'registerSuccess'>;
+}
+
+/**
+ * Login (BE-012), com o e-mail já normalizado pelo schema.
+ *
+ * - E-mail bloqueado por falhas seguidas (BE-010) → `429` antes de tocar no banco.
+ * - E-mail inexistente (ou usuário excluído) verifica a senha contra um hash falso: mesmo tempo
+ *   e mesma resposta (`401 INVALID_CREDENTIALS`) de uma senha errada. As duas contam como falha.
+ * - Hash com parâmetros antigos é refeito com os atuais.
+ * - Cada login abre uma família nova de refresh token: entrar em outro navegador não derruba
+ *   a sessão deste.
+ */
+export async function login(
+  deps: LoginDeps,
+  input: LoginInput,
+  userAgent: string | undefined,
+): Promise<{ body: AuthSessionBody; session: Session }> {
+  deps.lockout.assertNotLocked(input.email);
+
+  return withAnonTx(async (tx) => {
+    const row = await findLoginByEmail(tx, input.email);
+    const ok = await verifyPassword(
+      row?.password_hash ?? (await dummyPasswordHash()),
+      input.password,
+    );
+    if (!row || !ok) {
+      deps.lockout.registerFailure(input.email);
+      throw new ApiError(401, 'INVALID_CREDENTIALS');
+    }
+    deps.lockout.registerSuccess(input.email);
+
+    if (needsRehash(row.password_hash)) {
+      await updatePasswordHash(tx, row.id, await hashPassword(input.password));
+    }
+
+    const session = await createSession(tx, deps, row.id, { userAgent });
+    const { id, email, display_name, locale, timezone } = row;
+
+    return {
+      session,
+      body: {
+        access_token: session.accessToken,
+        token_type: 'Bearer' as const,
+        expires_in: deps.config.accessTokenTtlSeconds,
+        user: { id, email, display_name, locale, timezone },
+        default_workspace_id: await getDefaultWorkspaceId(tx, row.id),
+      },
+    };
+  });
+}
+
+/**
+ * Tolerância de reuso do refresh (BE-013): um refresh já usado que volta em até 10 s (duas abas
+ * renovando ao mesmo tempo) recebe um token "irmão" em vez de derrubar a sessão.
+ */
+export const REFRESH_REUSE_GRACE_SECONDS = 10;
+
+export type RefreshResult =
+  | { kind: 'ok'; body: RefreshSessionBody; session: Session }
+  /** Cookie ausente, desconhecido, vencido, revogado, de usuário excluído ou reusado. */
+  | { kind: 'invalid' };
+
+/**
+ * Refresh (BE-013): troca o refresh token do cookie por um access token e um refresh novos.
+ *
+ * - Não existe, vencido, revogado ou de usuário excluído → `invalid`.
+ * - Já usado há mais de 10 s (reuso: sinal de roubo) → revoga **toda a família** e `invalid`.
+ *   A revogação é gravada: o serviço devolve o resultado e a transação faz COMMIT; quem chama
+ *   responde o `401` depois.
+ * - Já usado há até 10 s → emite um irmão (mesma família e vencimento), sem mexer no `used_at`.
+ * - Senão marca `used_at` e emite o próximo da mesma família, com o mesmo `expires_at`: a sessão
+ *   termina 30 dias depois do login, por mais que renove.
+ */
+export async function refresh(
+  deps: AuthServiceDeps,
+  token: string | undefined,
+  userAgent: string | undefined,
+): Promise<RefreshResult> {
+  if (!token) return { kind: 'invalid' };
+
+  return withAnonTx(async (tx): Promise<RefreshResult> => {
+    const t = await findRefreshTokenForUpdate(
+      tx,
+      hashRefreshToken(token),
+      REFRESH_REUSE_GRACE_SECONDS,
+    );
+    if (!t || t.expired || t.revoked || !t.user_active) return { kind: 'invalid' };
+
+    if (t.used && !t.used_within_grace) {
+      await revokeRefreshFamily(tx, t.family_id);
+      return { kind: 'invalid' };
+    }
+    if (!t.used) await markRefreshTokenUsed(tx, t.id);
+
+    const session = await createSession(tx, deps, t.user_id, {
+      userAgent,
+      familyId: t.family_id,
+      expiresAt: t.expires_at,
+    });
+    return {
+      kind: 'ok',
+      session,
+      body: {
+        access_token: session.accessToken,
+        token_type: 'Bearer' as const,
+        expires_in: deps.config.accessTokenTtlSeconds,
+      },
+    };
+  });
+}
+
+/**
+ * Logout (BE-014): revoga a família do refresh token do cookie ou, com `allSessions`, todos os
+ * refresh tokens do usuário dono dele. Nunca falha: sem cookie, ou com cookie desconhecido,
+ * vencido ou já revogado, não faz nada (revogar um token já inválido é inofensivo). Sem cookie
+ * que identifique o usuário, `allSessions` também não revoga nada.
+ */
+export async function logout(token: string | undefined, allSessions: boolean): Promise<void> {
+  if (!token) return;
+
+  await withAnonTx(async (tx) => {
+    const t = await findRefreshTokenOwner(tx, hashRefreshToken(token));
+    if (!t) return;
+    if (allSessions) await revokeUserRefreshTokens(tx, t.user_id);
+    else await revokeRefreshFamily(tx, t.family_id);
+  });
+}

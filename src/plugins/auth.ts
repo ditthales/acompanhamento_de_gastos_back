@@ -14,7 +14,7 @@ const BEARER = /^Bearer +(\S+) *$/i;
  * contrário. Rotas públicas: `GET /health`, `POST /v1/auth/{register,login,refresh,logout}` e
  * `/docs*`.
  *
- * Coloca `request.user = { id }` para as camadas seguintes. Usuário excluído continua com
+ * Coloca `request.user = { id, sessionId }` para as camadas seguintes. Usuário excluído continua com
  * token assinado: a recusa (`401 UNAUTHENTICATED`) acontece em `withUserTx`, na primeira
  * consulta ao banco.
  */
@@ -32,7 +32,8 @@ const authPlugin: FastifyPluginCallback<{ config: Config }> = (app, { config }, 
     const match = BEARER.exec(req.headers.authorization ?? '');
     if (!match?.[1]) throw new ApiError(401, 'UNAUTHENTICATED');
 
-    req.user = { id: await tokens.verify(match[1]) };
+    const { userId, sessionId } = await tokens.verify(match[1]);
+    req.user = sessionId === undefined ? { id: userId } : { id: userId, sessionId };
   });
 
   done();
@@ -46,8 +47,11 @@ declare module 'fastify' {
     accessTokens: AccessTokens;
   }
   interface FastifyRequest {
-    /** Quem está chamando. Preenchido em toda rota protegida (BE-006). */
-    user: { id: string };
+    /**
+     * Quem está chamando. Preenchido em toda rota protegida (BE-006). `sessionId` é a família
+     * de refresh token da sessão que emitiu o access token (`sid`), quando ele tem uma.
+     */
+    user: { id: string; sessionId?: string };
   }
   interface FastifyContextConfig {
     /** Rota sem autenticação. Sem esta marcação, a rota é protegida (BE-006). */
