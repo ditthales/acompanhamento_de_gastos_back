@@ -2,9 +2,15 @@
 import type { FastifyPluginCallback } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { created } from '../../lib/http.js';
-import { errorResponses, WsParams } from '../../lib/schemas.js';
+import { errorResponses, WsIdParams, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
-import { Category, CategoryList, CreateCategoryBody, ListCategoriesQuery } from './schemas.js';
+import {
+  Category,
+  CategoryList,
+  CreateCategoryBody,
+  ListCategoriesQuery,
+  UpdateCategoryBody,
+} from './schemas.js';
 import * as service from './service.js';
 
 /** Rotas de `{ws}/categories` (BE-035 a BE-038). */
@@ -68,6 +74,40 @@ export const categoryRoutes: FastifyPluginCallback = (instance, _opts, done) => 
         category,
       );
     },
+  );
+
+  app.patch(
+    '/v1/workspaces/:workspaceId/categories/:id',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Editar categoria',
+        description:
+          'Edita uma categoria: renomeia, troca código, cor, ordem ou escopo, move para baixo de ' +
+          'outra (`parent_id`) ou para a raiz (`parent_id: null`), ou a desarquiva ' +
+          '(`"archived": false`). Só os campos enviados mudam; `{}` devolve a categoria como ' +
+          'está. Código repetido entre as ativas, ao trocar ou ao desarquivar, dá ' +
+          '`409 DUPLICATE_CODE`. O novo pai precisa existir no workspace ' +
+          '(`422 INVALID_REFERENCE`), estar ativo (`422 BUSINESS_RULE`, ' +
+          '`issue: "archived_reference"`) e ser raiz; a própria categoria, um pai que é ' +
+          'subcategoria ou uma categoria que tem subcategorias dão `422 BUSINESS_RULE` ' +
+          '(`issue: "max_depth"`). Trocar `scope` para `income` com despesas na categoria, ou ' +
+          'para `expense` com receitas, dá `422 BUSINESS_RULE` (`issue: "scope_in_use"`); ' +
+          '`both` sempre pode. Desarquivar uma subcategoria cujo pai está arquivado dá ' +
+          '`422 archived_reference`. Arquivar é pelo `DELETE` (`archived: true` dá `400`).',
+        tags: ['categories'],
+        params: WsIdParams,
+        body: UpdateCategoryBody,
+        response: {
+          200: Category,
+          ...errorResponses(400, 401, 403, 404, 409, 422, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) =>
+        service.updateCategory(tx, ws.id, req.params.id, req.body),
+      ),
   );
 
   done();

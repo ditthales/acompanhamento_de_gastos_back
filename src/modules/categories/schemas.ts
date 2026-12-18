@@ -123,6 +123,46 @@ export const ListCategoriesQuery = z.strictObject({
 export type ListCategoriesInput = z.output<typeof ListCategoriesQuery>;
 
 /**
+ * Campos editáveis de uma categoria, comuns ao `POST` (BE-036) e ao `PATCH` (BE-037). No `POST`,
+ * `name` é obrigatório e `scope` tem padrão `expense`; no `PATCH`, tudo é opcional.
+ */
+const categoryFields = {
+  name: z
+    .string({ error: (issue) => (issue.input === undefined ? 'required' : 'must be a string') })
+    .trim()
+    .min(1, 'must be at least 1 character')
+    .max(40, 'must be at most 40 characters')
+    .describe('Nome da categoria, 1 a 40 caracteres, sem espaços nas pontas (são removidos).'),
+  code: z
+    .string({ error: () => 'must be a string' })
+    .regex(/^[A-Za-z0-9]{1,8}$/, 'must be 1 to 8 letters or digits')
+    .transform((s) => s.toUpperCase())
+    .nullable()
+    .optional()
+    .describe(
+      'Código curto para lançar rápido (`LK`), 1 a 8 letras ou dígitos, gravado em maiúsculas. ' +
+        'Único entre as não arquivadas do workspace (`409 DUPLICATE_CODE`).',
+    ),
+  color: color
+    .nullable()
+    .optional()
+    .describe('Cor `#RRGGBB`. Subcategoria sem cor devolve a do pai na resposta.'),
+  parent_id: uuid
+    .nullable()
+    .optional()
+    .describe(
+      'Categoria pai, do mesmo workspace, ativa e **sem pai** (só dois níveis). Inexistente dá ' +
+        '`422 INVALID_REFERENCE`; arquivada, `422 archived_reference`; subcategoria, ' +
+        '`422 max_depth`.',
+    ),
+  sort_order: z
+    .number({ error: () => 'must be an integer' })
+    .int('must be an integer')
+    .optional()
+    .describe('Posição nas listas e seletores (menor primeiro). Padrão 0.'),
+};
+
+/**
  * Corpo de `POST {ws}/categories` (BE-036). `code` é gravado em maiúsculas e é único entre as não
  * arquivadas (`409 DUPLICATE_CODE`). `parent_id` aponta para uma categoria **raiz** do mesmo
  * workspace: só dois níveis no MVP (`422 BUSINESS_RULE`, `issue: "max_depth"`).
@@ -130,40 +170,8 @@ export type ListCategoriesInput = z.output<typeof ListCategoriesQuery>;
 export const CreateCategoryBody = z
   .strictObject({
     id: uuid.optional().describe('Gerado pelo cliente (opcional). Repetido dá `409 DUPLICATE_ID`.'),
-    name: z
-      .string({ error: (issue) => (issue.input === undefined ? 'required' : 'must be a string') })
-      .trim()
-      .min(1, 'must be at least 1 character')
-      .max(40, 'must be at most 40 characters')
-      .describe('Nome da categoria, 1 a 40 caracteres, sem espaços nas pontas (são removidos).'),
-    code: z
-      .string({ error: () => 'must be a string' })
-      .regex(/^[A-Za-z0-9]{1,8}$/, 'must be 1 to 8 letters or digits')
-      .transform((s) => s.toUpperCase())
-      .nullable()
-      .optional()
-      .describe(
-        'Código curto para lançar rápido (`LK`), 1 a 8 letras ou dígitos, gravado em maiúsculas. ' +
-          'Único entre as não arquivadas do workspace (`409 DUPLICATE_CODE`).',
-      ),
+    ...categoryFields,
     scope: CategoryScope.default('expense'),
-    color: color
-      .nullable()
-      .optional()
-      .describe('Cor `#RRGGBB`. Subcategoria sem cor devolve a do pai na resposta.'),
-    parent_id: uuid
-      .nullable()
-      .optional()
-      .describe(
-        'Categoria pai, do mesmo workspace, ativa e **sem pai** (só dois níveis). Inexistente dá ' +
-          '`422 INVALID_REFERENCE`; arquivada, `422 archived_reference`; subcategoria, ' +
-          '`422 max_depth`.',
-      ),
-    sort_order: z
-      .number({ error: () => 'must be an integer' })
-      .int('must be an integer')
-      .optional()
-      .describe('Posição nas listas e seletores (menor primeiro). Padrão 0.'),
   })
   .meta({
     id: 'CreateCategory',
@@ -175,3 +183,44 @@ export const CreateCategoryBody = z
   });
 
 export type CreateCategoryInput = z.output<typeof CreateCategoryBody>;
+
+/**
+ * Corpo de `PATCH {ws}/categories/{id}` (BE-037). Todos os campos de `CreateCategory` opcionais
+ * (sem `id`); `{}` devolve a categoria como está. `archived` só aceita `false` (desarquivar):
+ * arquivar é pelo `DELETE` (BE-038). `parent_id: null` promove a subcategoria a raiz.
+ */
+export const UpdateCategoryBody = z
+  .strictObject({
+    ...categoryFields,
+    name: categoryFields.name.optional(),
+    scope: CategoryScope.optional(),
+    parent_id: categoryFields.parent_id.describe(
+      'Move a categoria para baixo de outra, do mesmo workspace, ativa e **sem pai**; `null` a ' +
+        'torna raiz. Inexistente dá `422 INVALID_REFERENCE`; arquivada, ' +
+        '`422 archived_reference`; pai que é subcategoria, a própria categoria ou categoria que ' +
+        'tem subcategorias, `422 max_depth`.',
+    ),
+    archived: z
+      .literal(false, { error: () => 'must be false (use DELETE to archive)' })
+      .optional()
+      .describe(
+        '`false` desarquiva a categoria. Arquivar é pelo `DELETE`. Desarquivar com outra ativa ' +
+          'de mesmo código dá `409 DUPLICATE_CODE`; subcategoria de pai arquivado, ' +
+          '`422 archived_reference`.',
+      ),
+  })
+  .meta({
+    id: 'UpdateCategory',
+    description:
+      'Edita uma categoria ou a desarquiva. Só os campos enviados mudam (`null` apaga um ' +
+      'opcional).',
+    examples: [
+      { name: 'Restaurantes' },
+      { code: 'RS', color: '#CC0000' },
+      { scope: 'both' },
+      { parent_id: 'd3000000-0000-4000-8000-000000000003' },
+      { archived: false },
+    ],
+  });
+
+export type UpdateCategoryInput = z.output<typeof UpdateCategoryBody>;

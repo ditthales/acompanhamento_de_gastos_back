@@ -1,4 +1,5 @@
 // Só SQL. Funções pequenas, nomeadas pelo que fazem.
+import { buildPatch } from '../../db/patch.js';
 import type { Tx } from '../../db/tx.js';
 import type { CategoryScopeValue, CreateCategoryInput } from './schemas.js';
 
@@ -102,4 +103,105 @@ export async function insertCategory(
     ],
   );
   return rows[0]!;
+}
+
+/** Estado atual de uma categoria, como o `PATCH` (BE-037) precisa para validar as mudanças. */
+export interface CurrentCategoryRow {
+  id: string;
+  parent_id: string | null;
+  scope: CategoryScopeValue;
+  archived_at: Date | null;
+}
+
+/**
+ * Categoria do workspace travada com `FOR UPDATE` até o fim da transação: ninguém cria uma
+ * subcategoria embaixo dela (o `POST` trava o pai com `FOR SHARE`) nem a move enquanto o `PATCH`
+ * valida. `undefined` se não existe ou é de outro workspace.
+ */
+export async function findCategoryForUpdate(
+  tx: Tx,
+  workspaceId: string,
+  categoryId: string,
+): Promise<CurrentCategoryRow | undefined> {
+  const { rows } = await tx.query<CurrentCategoryRow>(
+    `SELECT id, parent_id, scope, archived_at FROM categories
+      WHERE workspace_id = $1 AND id = $2
+        FOR UPDATE`,
+    [workspaceId, categoryId],
+  );
+  return rows[0];
+}
+
+/**
+ * A categoria tem subcategorias, contando as arquivadas? Uma arquivada pode ser desarquivada
+ * depois, e aí ficaria no terceiro nível: por isso conta (BE-037, `max_depth`).
+ */
+export async function hasChildren(
+  tx: Tx,
+  workspaceId: string,
+  categoryId: string,
+): Promise<boolean> {
+  const { rows } = await tx.query<{ exists: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM categories WHERE workspace_id = $1 AND parent_id = $2)`,
+    [workspaceId, categoryId],
+  );
+  return rows[0]!.exists;
+}
+
+/**
+ * Há lançamentos não excluídos do tipo `type` nesta categoria? Bloqueia a troca de `scope` que os
+ * deixaria fora do escopo (BE-037, `scope_in_use`).
+ */
+export async function hasTransactionsOfType(
+  tx: Tx,
+  workspaceId: string,
+  categoryId: string,
+  type: 'expense' | 'income',
+): Promise<boolean> {
+  const { rows } = await tx.query<{ exists: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM transactions
+        WHERE workspace_id = $1 AND category_id = $2 AND type = $3::entry_type
+          AND deleted_at IS NULL
+     )`,
+    [workspaceId, categoryId, type],
+  );
+  return rows[0]!.exists;
+}
+
+/** Colunas que o `PATCH` (BE-037) pode mudar. `archived_at: null` desarquiva. */
+export interface UpdateCategoryFields {
+  name?: string | undefined;
+  code?: string | null | undefined;
+  scope?: CategoryScopeValue | undefined;
+  color?: string | null | undefined;
+  parent_id?: string | null | undefined;
+  sort_order?: number | undefined;
+  archived_at?: null | undefined;
+}
+
+/**
+ * `PATCH {ws}/categories/{id}` (BE-037): atualiza só as colunas enviadas (`buildPatch`) e devolve
+ * a categoria com `categoryColumns` (cor herdada do pai). Sem nenhum campo, só lê. `undefined` se
+ * não existe no workspace. Código repetido entre as ativas (ao trocar ou ao desarquivar) lança
+ * `23505 categories_code_per_ws` (`409 DUPLICATE_CODE`).
+ */
+export async function updateCategory(
+  tx: Tx,
+  workspaceId: string,
+  categoryId: string,
+  fields: UpdateCategoryFields,
+): Promise<CategoryRow | undefined> {
+  const patch = buildPatch({ ...fields }, 3);
+  const target = patch
+    ? `UPDATE categories SET ${patch.set} WHERE workspace_id = $1 AND id = $2 RETURNING *`
+    : `SELECT * FROM categories WHERE workspace_id = $1 AND id = $2`;
+  const { rows } = await tx.query<CategoryRow>(
+    `WITH c AS (${target})
+     SELECT ${categoryColumns()}
+       FROM c
+       LEFT JOIN categories p ON p.workspace_id = c.workspace_id AND p.id = c.parent_id`,
+    [workspaceId, categoryId, ...(patch?.values ?? [])],
+  );
+  return rows[0];
 }
