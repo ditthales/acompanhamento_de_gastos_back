@@ -1,10 +1,16 @@
 // Registra as rotas no Fastify: papel mínimo, schemas e chamada ao serviço. Sem SQL.
 import type { FastifyPluginCallback } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
-import { errorResponses, WsParams } from '../../lib/schemas.js';
-import { withWorkspace } from '../../plugins/workspace.js';
 import { created } from '../../lib/http.js';
-import { CreateSplitRuleBody, ListSplitRulesQuery, SplitRule, SplitRuleList } from './schemas.js';
+import { errorResponses, WsIdParams, WsParams } from '../../lib/schemas.js';
+import { withWorkspace } from '../../plugins/workspace.js';
+import {
+  CreateSplitRuleBody,
+  ListSplitRulesQuery,
+  SplitRule,
+  SplitRuleDetail,
+  SplitRuleList,
+} from './schemas.js';
 import * as service from './service.js';
 
 /** Rotas de `{ws}/split-rules` (BE-040 a BE-045). */
@@ -32,6 +38,30 @@ export const splitRuleRoutes: FastifyPluginCallback = (instance, _opts, done) =>
       },
     },
     (req) => withWorkspace(req, ({ tx, ws }) => service.listSplitRules(tx, ws.id, req.query)),
+  );
+
+  app.get(
+    '/v1/workspaces/:workspaceId/split-rules/:id',
+    {
+      config: { minRole: 'viewer' },
+      schema: {
+        summary: 'Detalhar regra de divisão',
+        description:
+          'Uma regra de divisão (arquivada também), com participantes e proporções, mais ' +
+          '`usage`: quantos parcelamentos e recorrentes **ativos** a usam. Ativo é o mesmo ' +
+          'critério do arquivamento de contas, a partir do mês atual (o do ciclo aberto, ou o mês ' +
+          'corrente): parcelamento não cancelado com parcelas desse mês em diante, recorrente não ' +
+          'arquivado sem fim ou com fim desse mês em diante. O frontend avisa antes de editar a ' +
+          'regra. Inexistente ou de outro workspace dá `404 NOT_FOUND`.',
+        tags: ['split-rules'],
+        params: WsIdParams,
+        response: {
+          200: SplitRuleDetail,
+          ...errorResponses(400, 401, 404, 429),
+        },
+      },
+    },
+    (req) => withWorkspace(req, ({ tx, ws }) => service.getSplitRule(tx, ws.id, req.params.id)),
   );
 
   app.post(

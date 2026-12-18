@@ -1,6 +1,7 @@
 // Só SQL. Funções pequenas, nomeadas pelo que fazem.
 import { buildPatch } from '../../db/patch.js';
 import type { Tx } from '../../db/tx.js';
+import { activeInstallmentPlansWhere, activeRecurringWhere } from '../shared/active.js';
 import type { AccountKindValue, CreateAccountInput } from './schemas.js';
 
 export interface AccountRow {
@@ -151,8 +152,7 @@ export async function activeInstallmentPlanIds(
 ): Promise<string[]> {
   const { rows } = await tx.query<{ id: string }>(
     `SELECT id FROM installment_plans
-      WHERE workspace_id = $1 AND account_id = $2 AND cancelled_at IS NULL
-        AND (first_reference_month + (installments_count - 1) * interval '1 month')::date >= $3
+      WHERE workspace_id = $1 AND account_id = $2 AND ${activeInstallmentPlansWhere('$3')}
       ORDER BY first_reference_month, id`,
     [workspaceId, accountId, month],
   );
@@ -171,8 +171,7 @@ export async function activeRecurringTemplateIds(
 ): Promise<string[]> {
   const { rows } = await tx.query<{ id: string }>(
     `SELECT id FROM recurring_templates
-      WHERE workspace_id = $1 AND account_id = $2 AND archived_at IS NULL
-        AND (ends_on_month IS NULL OR ends_on_month >= $3)
+      WHERE workspace_id = $1 AND account_id = $2 AND ${activeRecurringWhere('$3')}
       ORDER BY starts_on_month, id`,
     [workspaceId, accountId, month],
   );

@@ -1,12 +1,14 @@
 // Regras de negócio. Recebe o `tx` da transação e chama o repositório.
 import type { Tx } from '../../db/tx.js';
-import { ApiError, type ErrorDetail } from '../../lib/errors.js';
+import { ApiError, notFound, type ErrorDetail } from '../../lib/errors.js';
+import { currentReferenceMonth } from '../cycles/repository.js';
 import {
   findPeople,
   findRule,
   insertParticipants,
   insertRule,
   listRules,
+  ruleUsage,
   type ParticipantToSave,
   type PersonRefRow,
   type SplitRuleRow,
@@ -17,6 +19,7 @@ import type {
   ParticipantInput,
   SplitMethodValue,
   SplitRuleBody,
+  SplitRuleDetailBody,
   SplitRuleListBody,
 } from './schemas.js';
 
@@ -160,4 +163,20 @@ export async function createSplitRule(
     toParticipantsToSave(input.method, input.participants),
   );
   return toSplitRule((await findRule(tx, workspaceId, ruleId))!);
+}
+
+/**
+ * `GET {ws}/split-rules/{id}` (BE-042): a regra (arquivada também) mais `usage`, quantos
+ * parcelamentos e recorrentes ativos no mês atual (`currentReferenceMonth`) a usam. Inexistente ou
+ * de outro workspace → `404 NOT_FOUND`.
+ */
+export async function getSplitRule(
+  tx: Tx,
+  workspaceId: string,
+  ruleId: string,
+): Promise<SplitRuleDetailBody> {
+  const row = await findRule(tx, workspaceId, ruleId);
+  if (!row) throw notFound();
+  const month = await currentReferenceMonth(tx, workspaceId);
+  return { ...toSplitRule(row), usage: await ruleUsage(tx, workspaceId, ruleId, month) };
 }
