@@ -205,3 +205,19 @@ export async function updateCategory(
   );
   return rows[0];
 }
+
+/**
+ * `DELETE {ws}/categories/{id}` (BE-038): arquiva a categoria e as subcategorias dela numa só
+ * instrução. Idempotente: as já arquivadas ficam com o `archived_at` original.
+ */
+export async function archiveCategoryTree(
+  tx: Tx,
+  workspaceId: string,
+  categoryId: string,
+): Promise<void> {
+  await tx.query(
+    `UPDATE categories SET archived_at = now()
+      WHERE workspace_id = $1 AND (id = $2 OR parent_id = $2) AND archived_at IS NULL`,
+    [workspaceId, categoryId],
+  );
+}
