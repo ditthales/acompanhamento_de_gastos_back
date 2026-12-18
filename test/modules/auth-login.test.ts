@@ -156,27 +156,47 @@ describe('POST /v1/auth/login (BE-012)', () => {
     'tempo: e-mail inexistente e senha errada levam tempo parecido (diferença < 30%)',
     { timeout: 60_000 },
     async () => {
-      // Teste lento: garante que o hash falso (DUMMY_HASH) não seja removido por engano.
+      // Teste lento: garante que o hash falso (DUMMY_HASH) não seja removido por engano. Sem ele,
+      // o e-mail inexistente responde em ~1 ms e a diferença passa de 90%.
+      //
+      // Tempo de parede oscila no CI (GC, runner com outros processos): com 5 amostras e média,
+      // um pico isolado bastava para passar de 30% (issue #105). Por isso: 9 amostras de cada
+      // tipo, ordem alternada a cada par (nenhum tipo sempre "primeiro") e mediana, que ignora
+      // os picos.
+      const SAMPLES = 9;
       const measure = async (email: string) => {
         const start = process.hrtime.bigint();
         const res = await loginAs({ email, password: 'senha-errada-123' });
         expect(res.statusCode).toBe(401);
         return Number(process.hrtime.bigint() - start) / 1e6;
       };
-      const avg = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+      const median = (xs: number[]) => {
+        const sorted = [...xs].sort((x, y) => x - y);
+        return sorted[Math.floor(sorted.length / 2)]!;
+      };
 
       // E-mails diferentes a cada tentativa: o bloqueio por e-mail (5 falhas) não entra.
       const others = await Promise.all(
-        [1, 2, 3, 4, 5].map((i) => makeRegisteredUser({ email: `u${i}@exemplo.com` })),
+        Array.from({ length: SAMPLES }, (_, i) =>
+          makeRegisteredUser({ email: `u${i}@exemplo.com` }),
+        ),
       );
+      // Aquece os dois caminhos (JIT, pool de conexões, hash falso).
       await measure('aquecimento@exemplo.com');
+      await measure(EMAIL);
       const missing: number[] = [];
       const wrong: number[] = [];
-      for (let i = 0; i < 5; i++) {
-        missing.push(await measure(`ninguem-${i}@exemplo.com`));
-        wrong.push(await measure(others[i]!.email));
+      for (let i = 0; i < SAMPLES; i++) {
+        const missingEmail = `ninguem-${i}@exemplo.com`;
+        if (i % 2 === 0) {
+          missing.push(await measure(missingEmail));
+          wrong.push(await measure(others[i]!.email));
+        } else {
+          wrong.push(await measure(others[i]!.email));
+          missing.push(await measure(missingEmail));
+        }
       }
-      const [a, b] = [avg(missing), avg(wrong)];
+      const [a, b] = [median(missing), median(wrong)];
       expect(Math.abs(a - b) / Math.max(a, b)).toBeLessThan(0.3);
     },
   );
