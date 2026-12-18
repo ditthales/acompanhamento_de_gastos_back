@@ -169,16 +169,17 @@ export async function ruleUsage(
 }
 
 /**
- * Trava a regra com `FOR UPDATE` até o fim da transação (BE-043): dois `PATCH` na mesma regra não
- * se intercalam. Devolve o método atual, ou `undefined` se não existe no workspace.
+ * Trava a regra com `FOR UPDATE` até o fim da transação (BE-043, BE-044): dois `PATCH`/`DELETE`
+ * na mesma regra não se intercalam. Devolve o método e o `archived_at` atuais, ou `undefined` se
+ * não existe no workspace.
  */
 export async function lockRule(
   tx: Tx,
   workspaceId: string,
   ruleId: string,
-): Promise<{ method: SplitMethodValue } | undefined> {
-  const { rows } = await tx.query<{ method: SplitMethodValue }>(
-    `SELECT method FROM split_rules WHERE workspace_id = $1 AND id = $2 FOR UPDATE`,
+): Promise<{ method: SplitMethodValue; archived_at: Date | null } | undefined> {
+  const { rows } = await tx.query<{ method: SplitMethodValue; archived_at: Date | null }>(
+    `SELECT method, archived_at FROM split_rules WHERE workspace_id = $1 AND id = $2 FOR UPDATE`,
     [workspaceId, ruleId],
   );
   return rows[0];
@@ -239,4 +240,51 @@ export async function transactionsToReapply(
     [workspaceId, ruleId],
   );
   return rows.map((r) => ({ id: r.id, amount_cents: Number(r.amount_cents) }));
+}
+
+/**
+ * Ids dos parcelamentos **ativos** no mês `month` que usam a regra (critério de
+ * `shared/active.ts`). Bloqueiam o arquivamento (BE-044).
+ */
+export async function activeInstallmentPlanIdsByRule(
+  tx: Tx,
+  workspaceId: string,
+  ruleId: string,
+  month: string,
+): Promise<string[]> {
+  const { rows } = await tx.query<{ id: string }>(
+    `SELECT id FROM installment_plans
+      WHERE workspace_id = $1 AND split_rule_id = $2 AND ${activeInstallmentPlansWhere('$3')}
+      ORDER BY first_reference_month, id`,
+    [workspaceId, ruleId, month],
+  );
+  return rows.map((r) => r.id);
+}
+
+/**
+ * Ids dos recorrentes **ativos** no mês `month` que usam a regra (critério de `shared/active.ts`).
+ * Bloqueiam o arquivamento (BE-044).
+ */
+export async function activeRecurringIdsByRule(
+  tx: Tx,
+  workspaceId: string,
+  ruleId: string,
+  month: string,
+): Promise<string[]> {
+  const { rows } = await tx.query<{ id: string }>(
+    `SELECT id FROM recurring_templates
+      WHERE workspace_id = $1 AND split_rule_id = $2 AND ${activeRecurringWhere('$3')}
+      ORDER BY starts_on_month, id`,
+    [workspaceId, ruleId, month],
+  );
+  return rows.map((r) => r.id);
+}
+
+/** Arquiva a regra (BE-044). Os lançamentos mantêm o `split_rule_id`. */
+export async function archiveRule(tx: Tx, workspaceId: string, ruleId: string): Promise<void> {
+  await tx.query(
+    `UPDATE split_rules SET archived_at = now()
+      WHERE workspace_id = $1 AND id = $2 AND archived_at IS NULL`,
+    [workspaceId, ruleId],
+  );
 }
