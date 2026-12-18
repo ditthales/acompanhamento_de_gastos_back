@@ -239,3 +239,63 @@ export const CreateSplitRuleBody = z
   });
 
 export type CreateSplitRuleInput = z.output<typeof CreateSplitRuleBody>;
+
+/** Query de `GET {ws}/split-rules/{id}/preview` (BE-045). */
+export const PreviewSplitQuery = z.strictObject({
+  amount_cents: z.coerce
+    .number({ error: (issue) => (issue.input === undefined ? 'required' : 'must be an integer') })
+    .int('must be an integer')
+    .refine((v) => v !== 0, 'must not be 0')
+    .describe('Valor a dividir, em centavos. Negativo é estorno/crédito; 0 não é aceito.'),
+});
+
+export type PreviewSplitInput = z.output<typeof PreviewSplitQuery>;
+
+/** Resposta de `GET {ws}/split-rules/{id}/preview` (BE-045). */
+export const SplitPreview = z
+  .object({
+    amount_cents: z.number().int().describe('O valor pedido.'),
+    shares: z
+      .array(
+        z.object({
+          person_id: uuid,
+          person_name: z.string(),
+          is_self: z.boolean(),
+          amount_cents: z
+            .number()
+            .int()
+            .describe('Parte da pessoa. A de "eu" é o resto (fica com o arredondamento).'),
+        }),
+      )
+      .describe('Todas as pessoas da regra, "eu" primeiro, inclusive as de parte 0.'),
+    my_amount_cents: z
+      .number()
+      .int()
+      .describe('Parte de "eu": o valor menos as partes dos outros (0 se "eu" não participa).'),
+  })
+  .meta({
+    id: 'SplitPreview',
+    description: 'Como um valor seria dividido pela regra.',
+    examples: [
+      {
+        amount_cents: 10001,
+        shares: [
+          {
+            person_id: 'a1000000-0000-4000-8000-000000000001',
+            person_name: 'Ana',
+            is_self: true,
+            amount_cents: 6001,
+          },
+          {
+            person_id: 'a1000000-0000-4000-8000-000000000002',
+            person_name: 'Parceira',
+            is_self: false,
+            amount_cents: 4000,
+          },
+        ],
+        my_amount_cents: 6001,
+      },
+    ],
+  });
+
+export type SplitPreviewBody = z.output<typeof SplitPreview>;

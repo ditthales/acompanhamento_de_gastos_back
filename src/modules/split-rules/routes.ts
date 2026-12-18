@@ -7,9 +7,11 @@ import { withWorkspace } from '../../plugins/workspace.js';
 import {
   CreateSplitRuleBody,
   ListSplitRulesQuery,
+  PreviewSplitQuery,
   SplitRule,
   SplitRuleDetail,
   SplitRuleList,
+  SplitPreview,
 } from './schemas.js';
 import * as service from './service.js';
 
@@ -62,6 +64,34 @@ export const splitRuleRoutes: FastifyPluginCallback = (instance, _opts, done) =>
       },
     },
     (req) => withWorkspace(req, ({ tx, ws }) => service.getSplitRule(tx, ws.id, req.params.id)),
+  );
+
+  app.get(
+    '/v1/workspaces/:workspaceId/split-rules/:id/preview',
+    {
+      config: { minRole: 'viewer' },
+      schema: {
+        summary: 'Pré-visualizar divisão',
+        description:
+          'Mostra como `amount_cents` seria dividido pela regra, com o mesmo cálculo usado ao ' +
+          'gravar lançamentos, parcelas e recorrentes. A parte de cada pessoa que não é "eu" é ' +
+          '`valor × proporção` arredondado "meio para longe do zero" (vale igual para estornos ' +
+          'negativos); "eu" fica com o resto, então a soma sempre bate ao centavo. Lista todas ' +
+          'as pessoas da regra, inclusive as de parte 0. `amount_cents` ausente, 0 ou não inteiro ' +
+          'dá `400`; regra inexistente ou de outro workspace, `404 NOT_FOUND`.',
+        tags: ['split-rules'],
+        params: WsIdParams,
+        querystring: PreviewSplitQuery,
+        response: {
+          200: SplitPreview,
+          ...errorResponses(400, 401, 404, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) =>
+        service.previewSplitRule(tx, ws.id, req.params.id, req.query),
+      ),
   );
 
   app.post(
