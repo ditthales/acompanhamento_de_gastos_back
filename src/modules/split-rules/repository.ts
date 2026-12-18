@@ -1,5 +1,6 @@
 // Só SQL. Funções pequenas, nomeadas pelo que fazem.
 import type { Tx } from '../../db/tx.js';
+import { activeInstallmentPlansWhere, activeRecurringWhere } from '../shared/active.js';
 import type { SplitMethodValue } from './schemas.js';
 
 /** Participante como sai do `json_agg` (`numeric` vira número JSON). */
@@ -135,4 +136,33 @@ export async function insertParticipants(
        FROM jsonb_to_recordset($3::jsonb) AS x(person_id uuid, percent numeric, income_cents bigint)`,
     [workspaceId, ruleId, JSON.stringify(participants)],
   );
+}
+
+/** Quantos parcelamentos e recorrentes **ativos** usam a regra (BE-042). */
+export interface RuleUsageRow {
+  installment_plans: number;
+  recurring_templates: number;
+}
+
+/**
+ * Uso da regra no mês `month` (o de `currentReferenceMonth`), com o mesmo critério de "ativo" do
+ * arquivamento de contas (BE-034): `src/modules/shared/active.ts`.
+ */
+export async function ruleUsage(
+  tx: Tx,
+  workspaceId: string,
+  ruleId: string,
+  month: string,
+): Promise<RuleUsageRow> {
+  const { rows } = await tx.query<RuleUsageRow>(
+    `SELECT
+       (SELECT count(*)::int FROM installment_plans p
+         WHERE p.workspace_id = $1 AND p.split_rule_id = $2
+           AND ${activeInstallmentPlansWhere('$3', 'p')}) AS installment_plans,
+       (SELECT count(*)::int FROM recurring_templates t
+         WHERE t.workspace_id = $1 AND t.split_rule_id = $2
+           AND ${activeRecurringWhere('$3', 't')}) AS recurring_templates`,
+    [workspaceId, ruleId, month],
+  );
+  return rows[0]!;
 }

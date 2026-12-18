@@ -111,6 +111,33 @@ export const SplitRule = z
 
 export type SplitRuleBody = z.output<typeof SplitRule>;
 
+/** Resposta de `GET {ws}/split-rules/{id}` (BE-042): a regra mais o uso dela. */
+export const SplitRuleDetail = SplitRule.extend({
+  usage: z
+    .object({
+      installment_plans: z
+        .number()
+        .int()
+        .describe('Parcelamentos ativos (não cancelados, com parcelas a partir do mês atual).'),
+      recurring_templates: z
+        .number()
+        .int()
+        .describe(
+          'Recorrentes ativos (não arquivados, sem fim ou com fim no mês atual ou depois).',
+        ),
+    })
+    .describe(
+      'Quantos parcelamentos e recorrentes ativos usam a regra. O frontend avisa antes de ' +
+        'editá-la: as próximas gerações usam a regra nova.',
+    ),
+}).meta({
+  id: 'SplitRuleDetail',
+  description: 'Regra de divisão com o uso dela.',
+  examples: [{ ...ruleExample, usage: { installment_plans: 3, recurring_templates: 1 } }],
+});
+
+export type SplitRuleDetailBody = z.output<typeof SplitRuleDetail>;
+
 /** Resposta de `GET {ws}/split-rules` (BE-040). */
 export const SplitRuleList = z
   .object({
