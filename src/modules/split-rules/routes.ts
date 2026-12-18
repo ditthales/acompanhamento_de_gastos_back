@@ -1,6 +1,7 @@
 // Registra as rotas no Fastify: papel mínimo, schemas e chamada ao serviço. Sem SQL.
 import type { FastifyPluginCallback } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { z } from 'zod';
 import { created } from '../../lib/http.js';
 import { errorResponses, WsIdParams, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
@@ -163,6 +164,34 @@ export const splitRuleRoutes: FastifyPluginCallback = (instance, _opts, done) =>
       withWorkspace(req, ({ tx, ws }) =>
         service.updateSplitRule(tx, ws.id, req.params.id, req.body),
       ),
+  );
+
+  app.delete(
+    '/v1/workspaces/:workspaceId/split-rules/:id',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Arquivar regra de divisão',
+        description:
+          'Arquiva a regra: ela some da lista e do seletor "como dividir", mas os lançamentos ' +
+          'antigos mantêm a referência. Regra usada por parcelamento ou recorrente **ativo** ' +
+          '(mesmo critério do detalhe da regra: a partir do mês atual) dá `422 BUSINESS_RULE` ' +
+          'com `issue: "rule_in_use"`, `installment_plan_ids` e `recurring_template_ids`. ' +
+          'Parcelamentos cancelados ou terminados e recorrentes arquivados ou encerrados não ' +
+          'impedem. Já arquivada devolve `204` sem mudar nada. Inexistente ou de outro ' +
+          'workspace dá `404 NOT_FOUND`. Desarquivar é pelo `PATCH` (`"archived": false`).',
+        tags: ['split-rules'],
+        params: WsIdParams,
+        response: {
+          204: z.null().describe('Arquivada.'),
+          ...errorResponses(400, 401, 403, 404, 422, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      await withWorkspace(req, ({ tx, ws }) => service.archiveSplitRule(tx, ws.id, req.params.id));
+      return reply.code(204).send(null);
+    },
   );
 
   done();

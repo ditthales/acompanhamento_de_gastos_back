@@ -1,10 +1,13 @@
 // Regras de negócio. Recebe o `tx` da transação e chama o repositório.
 import type { Tx } from '../../db/tx.js';
-import { ApiError, notFound, type ErrorDetail } from '../../lib/errors.js';
+import { ApiError, businessRule, notFound, type ErrorDetail } from '../../lib/errors.js';
 import { splitAmount, weightsFromRule } from '../../lib/money.js';
 import { currentReferenceMonth } from '../cycles/repository.js';
 import { replaceShares } from './shares.js';
 import {
+  activeInstallmentPlanIdsByRule,
+  activeRecurringIdsByRule,
+  archiveRule,
   deleteParticipants,
   findPeople,
   findRule,
@@ -278,4 +281,28 @@ export async function updateSplitRule(
 
   const rule = toSplitRule((await findRule(tx, workspaceId, ruleId))!);
   return reapplied === undefined ? rule : { ...rule, reapplied_transactions: reapplied };
+}
+
+/**
+ * `DELETE {ws}/split-rules/{id}` (BE-044): arquiva a regra. Usada por parcelamento ou recorrente
+ * **ativo** no mês atual (`currentReferenceMonth`, critério de `shared/active.ts`) →
+ * `422 BUSINESS_RULE` (`issue: "rule_in_use"`, com `installment_plan_ids` e
+ * `recurring_template_ids`). Lançamentos antigos mantêm a referência. Já arquivada: nada muda
+ * (idempotente). Inexistente ou de outro workspace → `404 NOT_FOUND`.
+ */
+export async function archiveSplitRule(tx: Tx, workspaceId: string, ruleId: string): Promise<void> {
+  const rule = await lockRule(tx, workspaceId, ruleId);
+  if (!rule) throw notFound();
+  if (rule.archived_at) return;
+
+  const month = await currentReferenceMonth(tx, workspaceId);
+  const plans = await activeInstallmentPlanIdsByRule(tx, workspaceId, ruleId, month);
+  const recurring = await activeRecurringIdsByRule(tx, workspaceId, ruleId, month);
+  if (plans.length || recurring.length) {
+    throw businessRule('rule_in_use', {
+      installment_plan_ids: plans,
+      recurring_template_ids: recurring,
+    });
+  }
+  await archiveRule(tx, workspaceId, ruleId);
 }
