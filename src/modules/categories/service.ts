@@ -2,6 +2,7 @@
 import type { Tx } from '../../db/tx.js';
 import { ApiError, businessRule, notFound } from '../../lib/errors.js';
 import {
+  archiveCategoryTree,
   findCategoryForUpdate,
   findParentCandidate,
   hasChildren,
@@ -122,4 +123,24 @@ export async function updateCategory(
   });
   if (!row) throw notFound();
   return toCategory(row);
+}
+
+/**
+ * `DELETE {ws}/categories/{id}` (BE-038): arquiva a categoria. Categoria-pai leva as subcategorias
+ * junto. Lançamentos antigos continuam apontando para ela (os gráficos de ciclos antigos ainda a
+ * mostram); ela só some dos seletores. Parcelamento ou recorrente ativo **não** bloqueia: as
+ * próximas parcelas e itens continuam com a categoria arquivada.
+ *
+ * Trava a categoria com `FOR UPDATE`, então nenhum `POST` cria uma subcategoria nela no meio do
+ * arquivamento (o `POST` trava o pai com `FOR SHARE` e confere se está ativo). Já arquivada: nada
+ * muda (idempotente). Inexistente ou de outro workspace → `404 NOT_FOUND`.
+ */
+export async function archiveCategory(
+  tx: Tx,
+  workspaceId: string,
+  categoryId: string,
+): Promise<void> {
+  const cur = await findCategoryForUpdate(tx, workspaceId, categoryId);
+  if (!cur) throw notFound();
+  await archiveCategoryTree(tx, workspaceId, categoryId);
 }

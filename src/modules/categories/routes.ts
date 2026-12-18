@@ -1,6 +1,7 @@
 // Registra as rotas no Fastify: papel mínimo, schemas e chamada ao serviço. Sem SQL.
 import type { FastifyPluginCallback } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { z } from 'zod';
 import { created } from '../../lib/http.js';
 import { errorResponses, WsIdParams, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
@@ -108,6 +109,33 @@ export const categoryRoutes: FastifyPluginCallback = (instance, _opts, done) => 
       withWorkspace(req, ({ tx, ws }) =>
         service.updateCategory(tx, ws.id, req.params.id, req.body),
       ),
+  );
+
+  app.delete(
+    '/v1/workspaces/:workspaceId/categories/:id',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Arquivar categoria',
+        description:
+          'Arquiva a categoria: ela some das listas e dos seletores, mas os lançamentos antigos ' +
+          'continuam apontando para ela, e os gráficos de ciclos antigos ainda a mostram. ' +
+          'Arquivar uma categoria-pai arquiva as subcategorias junto; arquivar uma subcategoria ' +
+          'não mexe no pai. Parcelamentos e recorrentes ativos não impedem: as próximas parcelas ' +
+          'continuam com a categoria (troque no plano, se quiser). Devolve `204`; arquivar de ' +
+          'novo também dá `204`. Desarquivar é pelo `PATCH` (`"archived": false`).',
+        tags: ['categories'],
+        params: WsIdParams,
+        response: {
+          204: z.null().describe('Categoria arquivada.'),
+          ...errorResponses(400, 401, 403, 404, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      await withWorkspace(req, ({ tx, ws }) => service.archiveCategory(tx, ws.id, req.params.id));
+      return reply.code(204).send(null);
+    },
   );
 
   done();
