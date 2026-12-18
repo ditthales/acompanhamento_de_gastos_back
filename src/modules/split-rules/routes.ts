@@ -12,6 +12,8 @@ import {
   SplitRuleDetail,
   SplitRuleList,
   SplitPreview,
+  UpdateSplitRuleBody,
+  UpdatedSplitRule,
 } from './schemas.js';
 import * as service from './service.js';
 
@@ -130,6 +132,37 @@ export const splitRuleRoutes: FastifyPluginCallback = (instance, _opts, done) =>
         rule,
       );
     },
+  );
+
+  app.patch(
+    '/v1/workspaces/:workspaceId/split-rules/:id',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Editar regra de divisão',
+        description:
+          'Edita nome, método e participantes, ou desarquiva (`"archived": false`). Caso típico: ' +
+          'atualizar as rendas (`income_cents`) quando um salário muda. `participants` é a lista ' +
+          '**completa** e substitui a anterior, com as mesmas validações do `POST` ' +
+          '(`422 INVALID_REFERENCE` e `422 BUSINESS_RULE`). Trocar `method` exige mandar ' +
+          '`participants` (`400`). Lançamentos já gravados **não mudam**: as partes são valores. ' +
+          'Com `reapply_to_open_cycles: true`, as partes dos lançamentos desta regra em ciclos ' +
+          '`open` e `planned` são recalculadas (os de ciclos `closed`, nunca) e a resposta traz ' +
+          '`reapplied_transactions`. Inexistente ou de outro workspace dá `404 NOT_FOUND`. ' +
+          'Arquivar é pelo `DELETE` (`archived: true` dá `400`).',
+        tags: ['split-rules'],
+        params: WsIdParams,
+        body: UpdateSplitRuleBody,
+        response: {
+          200: UpdatedSplitRule,
+          ...errorResponses(400, 401, 403, 404, 422, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) =>
+        service.updateSplitRule(tx, ws.id, req.params.id, req.body),
+      ),
   );
 
   done();

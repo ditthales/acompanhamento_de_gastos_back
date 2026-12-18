@@ -1,4 +1,5 @@
 // Só SQL. Funções pequenas, nomeadas pelo que fazem.
+import { buildPatch } from '../../db/patch.js';
 import type { Tx } from '../../db/tx.js';
 import { activeInstallmentPlansWhere, activeRecurringWhere } from '../shared/active.js';
 import type { SplitMethodValue } from './schemas.js';
@@ -165,4 +166,77 @@ export async function ruleUsage(
     [workspaceId, ruleId, month],
   );
   return rows[0]!;
+}
+
+/**
+ * Trava a regra com `FOR UPDATE` até o fim da transação (BE-043): dois `PATCH` na mesma regra não
+ * se intercalam. Devolve o método atual, ou `undefined` se não existe no workspace.
+ */
+export async function lockRule(
+  tx: Tx,
+  workspaceId: string,
+  ruleId: string,
+): Promise<{ method: SplitMethodValue } | undefined> {
+  const { rows } = await tx.query<{ method: SplitMethodValue }>(
+    `SELECT method FROM split_rules WHERE workspace_id = $1 AND id = $2 FOR UPDATE`,
+    [workspaceId, ruleId],
+  );
+  return rows[0];
+}
+
+/** Troca nome e método e desarquiva, conforme o que vier (BE-043). Nada enviado, nada muda. */
+export async function updateRule(
+  tx: Tx,
+  workspaceId: string,
+  ruleId: string,
+  fields: { name?: string | undefined; method?: SplitMethodValue | undefined; unarchive: boolean },
+): Promise<void> {
+  const patch = buildPatch(
+    {
+      name: fields.name,
+      method: fields.method,
+      archived_at: fields.unarchive ? null : undefined,
+    },
+    3,
+  );
+  if (!patch) return;
+  await tx.query(`UPDATE split_rules SET ${patch.set} WHERE workspace_id = $1 AND id = $2`, [
+    workspaceId,
+    ruleId,
+    ...patch.values,
+  ]);
+}
+
+/** Apaga os participantes da regra, antes de gravar a lista nova (BE-043). */
+export async function deleteParticipants(
+  tx: Tx,
+  workspaceId: string,
+  ruleId: string,
+): Promise<void> {
+  await tx.query(
+    `DELETE FROM split_rule_participants WHERE workspace_id = $1 AND split_rule_id = $2`,
+    [workspaceId, ruleId],
+  );
+}
+
+/**
+ * Lançamentos não excluídos da regra em ciclos `open` e `planned`, travados com `FOR UPDATE`, para
+ * recalcular as partes (BE-043). Os de ciclos `closed` ficam de fora: o histórico não muda.
+ */
+export async function transactionsToReapply(
+  tx: Tx,
+  workspaceId: string,
+  ruleId: string,
+): Promise<{ id: string; amount_cents: number }[]> {
+  const { rows } = await tx.query<{ id: string; amount_cents: string }>(
+    `SELECT t.id, t.amount_cents
+       FROM transactions t
+       JOIN cycles c ON c.workspace_id = t.workspace_id AND c.id = t.cycle_id
+      WHERE t.workspace_id = $1 AND t.split_rule_id = $2 AND t.deleted_at IS NULL
+        AND c.status IN ('open', 'planned')
+      ORDER BY t.id
+        FOR UPDATE OF t`,
+    [workspaceId, ruleId],
+  );
+  return rows.map((r) => ({ id: r.id, amount_cents: Number(r.amount_cents) }));
 }
