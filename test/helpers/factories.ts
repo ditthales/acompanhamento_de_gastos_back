@@ -201,7 +201,8 @@ export async function makeCycle(
 /**
  * Lançamento mínimo (BE-033 em diante): despesa de R$ 10,00 no ciclo, na conta dada, com
  * `occurred_on` = início do ciclo. `deleted` grava como excluído de forma suave. `type` e
- * `category_id` (BE-037) trocam o tipo e põem categoria.
+ * `category_id` (BE-037) trocam o tipo e põem categoria; `split_rule_id` (BE-045) põe a regra (as
+ * partes não são gravadas: use `replaceShares` ou grave à mão).
  */
 export async function makeTransaction(
   ws: { id: string },
@@ -213,12 +214,13 @@ export async function makeTransaction(
     description?: string;
     amount_cents?: number;
     deleted?: boolean;
+    split_rule_id?: string | null;
   },
 ): Promise<{ id: string }> {
   const { rows } = await asOwner<{ id: string }>(
     `INSERT INTO transactions (workspace_id, cycle_id, type, account_id, description, amount_cents,
-                               occurred_on, deleted_at, category_id)
-     VALUES ($1, $2, $8::entry_type, $3, $4, $5, $6, CASE WHEN $7 THEN now() END, $9)
+                               occurred_on, deleted_at, category_id, split_rule_id)
+     VALUES ($1, $2, $8::entry_type, $3, $4, $5, $6, CASE WHEN $7 THEN now() END, $9, $10)
      RETURNING id`,
     [
       ws.id,
@@ -230,6 +232,7 @@ export async function makeTransaction(
       tx.deleted ?? false,
       tx.type ?? 'expense',
       tx.category_id ?? null,
+      tx.split_rule_id ?? null,
     ],
   );
   return rows[0]!;

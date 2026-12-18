@@ -1,6 +1,7 @@
 // Regras de negócio. Recebe o `tx` da transação e chama o repositório.
 import type { Tx } from '../../db/tx.js';
 import { ApiError, notFound, type ErrorDetail } from '../../lib/errors.js';
+import { splitAmount, weightsFromRule } from '../../lib/money.js';
 import { currentReferenceMonth } from '../cycles/repository.js';
 import {
   findPeople,
@@ -17,10 +18,12 @@ import type {
   CreateSplitRuleInput,
   ListSplitRulesInput,
   ParticipantInput,
+  PreviewSplitInput,
   SplitMethodValue,
   SplitRuleBody,
   SplitRuleDetailBody,
   SplitRuleListBody,
+  SplitPreviewBody,
 } from './schemas.js';
 
 /** Arredonda a proporção a 6 casas: só exibição; o cálculo das partes é em BE-045. */
@@ -179,4 +182,34 @@ export async function getSplitRule(
   if (!row) throw notFound();
   const month = await currentReferenceMonth(tx, workspaceId);
   return { ...toSplitRule(row), usage: await ruleUsage(tx, workspaceId, ruleId, month) };
+}
+
+/**
+ * `GET {ws}/split-rules/{id}/preview` (BE-045): como `amount_cents` seria dividido pela regra, com
+ * o mesmo `splitAmount` que grava as partes. Todas as pessoas da regra aparecem, inclusive com
+ * parte 0; a de "eu" é o resto. Inexistente ou de outro workspace → `404 NOT_FOUND`.
+ */
+export async function previewSplitRule(
+  tx: Tx,
+  workspaceId: string,
+  ruleId: string,
+  query: PreviewSplitInput,
+): Promise<SplitPreviewBody> {
+  const rule = await findRule(tx, workspaceId, ruleId);
+  if (!rule) throw notFound();
+  const { others, myAmountCents } = splitAmount(
+    query.amount_cents,
+    weightsFromRule(rule.method, rule.participants),
+  );
+  const byPerson = new Map(others.map((o) => [o.personId, o.amountCents]));
+  return {
+    amount_cents: query.amount_cents,
+    shares: rule.participants.map((p) => ({
+      person_id: p.person_id,
+      person_name: p.person_name,
+      is_self: p.is_self,
+      amount_cents: p.is_self ? myAmountCents : (byPerson.get(p.person_id) ?? 0),
+    })),
+    my_amount_cents: myAmountCents,
+  };
 }
