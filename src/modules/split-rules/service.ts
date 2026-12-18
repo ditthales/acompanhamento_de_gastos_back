@@ -1,7 +1,24 @@
 // Regras de negócio. Recebe o `tx` da transação e chama o repositório.
 import type { Tx } from '../../db/tx.js';
-import { listRules, type SplitRuleRow } from './repository.js';
-import type { ListSplitRulesInput, SplitRuleBody, SplitRuleListBody } from './schemas.js';
+import { ApiError, type ErrorDetail } from '../../lib/errors.js';
+import {
+  findPeople,
+  findRule,
+  insertParticipants,
+  insertRule,
+  listRules,
+  type ParticipantToSave,
+  type PersonRefRow,
+  type SplitRuleRow,
+} from './repository.js';
+import type {
+  CreateSplitRuleInput,
+  ListSplitRulesInput,
+  ParticipantInput,
+  SplitMethodValue,
+  SplitRuleBody,
+  SplitRuleListBody,
+} from './schemas.js';
 
 /** Arredonda a proporção a 6 casas: só exibição; o cálculo das partes é em BE-045. */
 const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
@@ -35,4 +52,112 @@ export async function listSplitRules(
 ): Promise<SplitRuleListBody> {
   const rows = await listRules(tx, workspaceId, query.include_archived);
   return { items: rows.map(toSplitRule) };
+}
+
+/** O que `validateRule` precisa saber de cada pessoa, por `person_id`. */
+export type PeopleMap = Map<string, { is_self: boolean; archived: boolean }>;
+
+/** Tolerância da soma dos percentuais (`numeric(7,4)`). */
+const PERCENT_TOLERANCE = 0.0001;
+
+/**
+ * Valida uma regra de divisão (função pura; BE-041 e BE-043). Pessoa que não existe no workspace
+ * dá `422 INVALID_REFERENCE`, um item por pessoa. Senão, junta **todos** os problemas de negócio
+ * num só `422 BUSINESS_RULE`, um item por problema, nesta ordem: `person_archived`,
+ * `percent_missing`, `income_missing`, `percent_sum`, `income_zero`, `min_participants`,
+ * `self_required`. Em `percent`, "eu" pode ficar de fora (equivale a 0%).
+ */
+export function validateRule(
+  method: SplitMethodValue,
+  participants: ParticipantInput[],
+  people: PeopleMap,
+): void {
+  const field = (i: number, name: string) => `participants.${i}.${name}`;
+
+  const missing: ErrorDetail[] = [];
+  participants.forEach((p, i) => {
+    if (!people.has(p.person_id))
+      missing.push({ field: field(i, 'person_id'), issue: 'not_found' });
+  });
+  if (missing.length > 0) throw new ApiError(422, 'INVALID_REFERENCE', undefined, missing);
+
+  const problems: ErrorDetail[] = [];
+  participants.forEach((p, i) => {
+    if (people.get(p.person_id)!.archived) {
+      problems.push({ field: field(i, 'person_id'), issue: 'person_archived' });
+    }
+  });
+  if (method === 'percent') {
+    participants.forEach((p, i) => {
+      if (p.percent === undefined)
+        problems.push({ field: field(i, 'percent'), issue: 'percent_missing' });
+    });
+  }
+  if (method === 'income_proportional') {
+    participants.forEach((p, i) => {
+      if (p.income_cents === undefined) {
+        problems.push({ field: field(i, 'income_cents'), issue: 'income_missing' });
+      }
+    });
+  }
+  if (method === 'percent' && participants.every((p) => p.percent !== undefined)) {
+    const sum = participants.reduce((s, p) => s + p.percent!, 0);
+    if (Math.abs(sum - 100) > PERCENT_TOLERANCE) {
+      problems.push({ field: 'participants', issue: 'percent_sum', sum: round4(sum) });
+    }
+  }
+  if (method === 'income_proportional' && participants.every((p) => p.income_cents !== undefined)) {
+    if (participants.reduce((s, p) => s + p.income_cents!, 0) === 0) {
+      problems.push({ field: 'participants', issue: 'income_zero' });
+    }
+  }
+  if (method !== 'percent' && participants.length < 2) {
+    problems.push({ field: 'participants', issue: 'min_participants', min: 2 });
+  }
+  if (method !== 'percent' && !participants.some((p) => people.get(p.person_id)!.is_self)) {
+    problems.push({ field: 'participants', issue: 'self_required' });
+  }
+  if (problems.length > 0) throw new ApiError(422, 'BUSINESS_RULE', undefined, problems);
+}
+
+const round4 = (n: number) => Math.round(n * 1e4) / 1e4;
+
+/** Mapa `person_id → { is_self, archived }` a partir das linhas do banco. */
+export function toPeopleMap(rows: PersonRefRow[]): PeopleMap {
+  return new Map(rows.map((r) => [r.id, { is_self: r.is_self, archived: r.archived }]));
+}
+
+/** Só o campo do método vai para o banco; o outro vira `NULL`. */
+export function toParticipantsToSave(
+  method: SplitMethodValue,
+  participants: ParticipantInput[],
+): ParticipantToSave[] {
+  return participants.map((p) => ({
+    person_id: p.person_id,
+    percent: method === 'percent' ? p.percent! : null,
+    income_cents: method === 'income_proportional' ? p.income_cents! : null,
+  }));
+}
+
+/**
+ * `POST {ws}/split-rules` (BE-041): valida (`validateRule`), grava a regra e os participantes na
+ * mesma transação e devolve a regra como o `GET` (com `ratio`).
+ */
+export async function createSplitRule(
+  tx: Tx,
+  workspaceId: string,
+  input: CreateSplitRuleInput,
+): Promise<SplitRuleBody> {
+  const ids = input.participants.map((p) => p.person_id);
+  const people = toPeopleMap(await findPeople(tx, workspaceId, ids));
+  validateRule(input.method, input.participants, people);
+
+  const ruleId = await insertRule(tx, workspaceId, input);
+  await insertParticipants(
+    tx,
+    workspaceId,
+    ruleId,
+    toParticipantsToSave(input.method, input.participants),
+  );
+  return toSplitRule((await findRule(tx, workspaceId, ruleId))!);
 }

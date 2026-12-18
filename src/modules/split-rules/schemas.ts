@@ -132,3 +132,83 @@ export const ListSplitRulesQuery = z.strictObject({
 });
 
 export type ListSplitRulesInput = z.output<typeof ListSplitRulesQuery>;
+
+/** `true` se `n` tem no máximo 4 casas decimais (`numeric(7,4)` no banco). */
+const hasAtMost4Decimals = (n: number) => Math.abs(n * 1e4 - Math.round(n * 1e4)) < 1e-6;
+
+/**
+ * Participante na entrada do `POST` (BE-041) e do `PATCH` (BE-043). Só o campo do método é usado:
+ * `percent` em `percent`, `income_cents` em `income_proportional`; o outro é gravado como `NULL`.
+ */
+export const ParticipantIn = z
+  .strictObject({
+    person_id: uuid.describe('Pessoa do workspace, ativa.'),
+    percent: z
+      .number({ error: () => 'must be a number' })
+      .min(0, 'must be between 0 and 100')
+      .max(100, 'must be between 0 and 100')
+      .refine(hasAtMost4Decimals, 'must have at most 4 decimal places')
+      .optional()
+      .describe('Percentual de 0 a 100, até 4 casas. Exigido quando `method = percent`.'),
+    income_cents: z
+      .number({ error: () => 'must be an integer' })
+      .int('must be an integer')
+      .min(0, 'must be greater than or equal to 0')
+      .optional()
+      .describe('Renda em centavos, inteiro ≥ 0. Exigido quando `method = income_proportional`.'),
+  })
+  .meta({ id: 'SplitRuleParticipantIn', description: 'Participante de uma regra (entrada).' });
+
+export type ParticipantInput = z.output<typeof ParticipantIn>;
+
+/** Lista de participantes: 1 a 10, sem pessoa repetida (`400`). Reusada pelo `PATCH` (BE-043). */
+export const ParticipantsIn = z
+  .array(ParticipantIn, { error: () => 'must be an array' })
+  .min(1, 'must have at least 1 item')
+  .max(10, 'must have at most 10 items')
+  .refine(
+    (ps) => new Set(ps.map((p) => p.person_id)).size === ps.length,
+    'must not repeat a person',
+  )
+  .describe('1 a 10 participantes, sem pessoa repetida.');
+
+/** Nome da regra: 1 a 60 caracteres, sem espaços nas pontas. */
+export const RuleName = z
+  .string({ error: (issue) => (issue.input === undefined ? 'required' : 'must be a string') })
+  .trim()
+  .min(1, 'must be at least 1 character')
+  .max(60, 'must be at most 60 characters')
+  .describe('Nome da regra, 1 a 60 caracteres, sem espaços nas pontas (são removidos).');
+
+/**
+ * Corpo de `POST {ws}/split-rules` (BE-041). As regras de negócio (pessoa "eu", soma dos
+ * percentuais, rendas, mínimo de participantes) dão `422 BUSINESS_RULE`; ver `validateRule`.
+ */
+export const CreateSplitRuleBody = z
+  .strictObject({
+    id: uuid.optional().describe('Gerado pelo cliente (opcional). Repetido dá `409 DUPLICATE_ID`.'),
+    name: RuleName,
+    method: SplitMethod,
+    participants: ParticipantsIn,
+  })
+  .meta({
+    id: 'CreateSplitRule',
+    description: 'Cria uma regra de divisão.',
+    examples: [
+      {
+        name: 'Casal proporcional à renda',
+        method: 'income_proportional',
+        participants: [
+          { person_id: 'a1000000-0000-4000-8000-000000000001', income_cents: 900000 },
+          { person_id: 'a1000000-0000-4000-8000-000000000002', income_cents: 600000 },
+        ],
+      },
+      {
+        name: '100% Mãe',
+        method: 'percent',
+        participants: [{ person_id: 'a1000000-0000-4000-8000-000000000003', percent: 100 }],
+      },
+    ],
+  });
+
+export type CreateSplitRuleInput = z.output<typeof CreateSplitRuleBody>;
