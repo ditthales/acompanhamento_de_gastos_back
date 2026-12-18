@@ -3,13 +3,18 @@ import type { Tx } from '../../db/tx.js';
 import { ApiError, notFound, type ErrorDetail } from '../../lib/errors.js';
 import { splitAmount, weightsFromRule } from '../../lib/money.js';
 import { currentReferenceMonth } from '../cycles/repository.js';
+import { replaceShares } from './shares.js';
 import {
+  deleteParticipants,
   findPeople,
   findRule,
   insertParticipants,
   insertRule,
   listRules,
+  lockRule,
   ruleUsage,
+  transactionsToReapply,
+  updateRule,
   type ParticipantToSave,
   type PersonRefRow,
   type SplitRuleRow,
@@ -24,6 +29,8 @@ import type {
   SplitRuleDetailBody,
   SplitRuleListBody,
   SplitPreviewBody,
+  UpdateSplitRuleInput,
+  UpdatedSplitRuleBody,
 } from './schemas.js';
 
 /** Arredonda a proporção a 6 casas: só exibição; o cálculo das partes é em BE-045. */
@@ -212,4 +219,63 @@ export async function previewSplitRule(
     })),
     my_amount_cents: myAmountCents,
   };
+}
+
+/**
+ * `PATCH {ws}/split-rules/{id}` (BE-043), numa transação:
+ *
+ * 1. trava a regra (`404 NOT_FOUND` se não existe no workspace);
+ * 2. trocar `method` sem mandar `participants` → `400` (o dado de cada um depende do método);
+ * 3. com `participants`, valida com `validateRule` (método novo ou atual) e troca a lista inteira;
+ * 4. grava nome, método e o desarquivamento (`archived: false`);
+ * 5. com `reapply_to_open_cycles`, recalcula com `replaceShares` as partes dos lançamentos da
+ *    regra em ciclos `open` e `planned` e devolve `reapplied_transactions`. Os de ciclos `closed`
+ *    nunca mudam; sem a opção, nenhum lançamento muda.
+ */
+export async function updateSplitRule(
+  tx: Tx,
+  workspaceId: string,
+  ruleId: string,
+  input: UpdateSplitRuleInput,
+): Promise<UpdatedSplitRuleBody> {
+  const current = await lockRule(tx, workspaceId, ruleId);
+  if (!current) throw notFound();
+
+  const method = input.method ?? current.method;
+  if (method !== current.method && !input.participants) {
+    throw new ApiError(400, 'VALIDATION_ERROR', undefined, [
+      { field: 'participants', issue: 'required when method changes' },
+    ]);
+  }
+
+  if (input.participants) {
+    const ids = input.participants.map((p) => p.person_id);
+    const people = toPeopleMap(await findPeople(tx, workspaceId, ids));
+    validateRule(method, input.participants, people);
+    await deleteParticipants(tx, workspaceId, ruleId);
+    await insertParticipants(
+      tx,
+      workspaceId,
+      ruleId,
+      toParticipantsToSave(method, input.participants),
+    );
+  }
+
+  await updateRule(tx, workspaceId, ruleId, {
+    name: input.name,
+    method: input.method,
+    unarchive: input.archived === false,
+  });
+
+  let reapplied: number | undefined;
+  if (input.reapply_to_open_cycles) {
+    const transactions = await transactionsToReapply(tx, workspaceId, ruleId);
+    for (const t of transactions) {
+      await replaceShares(tx, workspaceId, t.id, t.amount_cents, ruleId);
+    }
+    reapplied = transactions.length;
+  }
+
+  const rule = toSplitRule((await findRule(tx, workspaceId, ruleId))!);
+  return reapplied === undefined ? rule : { ...rule, reapplied_transactions: reapplied };
 }

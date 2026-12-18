@@ -299,3 +299,72 @@ export const SplitPreview = z
   });
 
 export type SplitPreviewBody = z.output<typeof SplitPreview>;
+
+/**
+ * Corpo de `PATCH {ws}/split-rules/{id}` (BE-043). `participants` é a lista **completa** e
+ * substitui a anterior; trocar `method` exige mandar `participants` (`400`), porque o dado de
+ * cada participante depende do método. `{}` devolve a regra como está.
+ */
+export const UpdateSplitRuleBody = z
+  .strictObject({
+    name: RuleName.optional(),
+    method: SplitMethod.optional().describe(
+      'Novo método. Se for diferente do atual, `participants` é obrigatório.',
+    ),
+    participants: ParticipantsIn.optional().describe(
+      'Lista completa de participantes (substitui a anterior), com as validações do `POST`.',
+    ),
+    reapply_to_open_cycles: z
+      .boolean({ error: () => 'must be a boolean' })
+      .default(false)
+      .describe(
+        '`true` recalcula as partes dos lançamentos desta regra em ciclos `open` e `planned`. ' +
+          'Os de ciclos `closed` nunca mudam. Padrão `false`: só as próximas gerações usam a ' +
+          'regra nova.',
+      ),
+    archived: z
+      .literal(false, { error: () => 'must be false (use DELETE to archive)' })
+      .optional()
+      .describe('`false` desarquiva a regra. Arquivar é pelo `DELETE`.'),
+  })
+  .meta({
+    id: 'UpdateSplitRule',
+    description: 'Edita uma regra de divisão (nome, método, participantes) ou a desarquiva.',
+    examples: [
+      {
+        participants: [
+          { person_id: 'a1000000-0000-4000-8000-000000000001', income_cents: 1200000 },
+          { person_id: 'a1000000-0000-4000-8000-000000000002', income_cents: 600000 },
+        ],
+        reapply_to_open_cycles: true,
+      },
+      { name: 'Casal (renda 2027)' },
+      {
+        method: 'equal',
+        participants: [
+          { person_id: 'a1000000-0000-4000-8000-000000000001' },
+          { person_id: 'a1000000-0000-4000-8000-000000000002' },
+        ],
+      },
+    ],
+  });
+
+export type UpdateSplitRuleInput = z.output<typeof UpdateSplitRuleBody>;
+
+/** Resposta de `PATCH {ws}/split-rules/{id}` (BE-043). */
+export const UpdatedSplitRule = SplitRule.extend({
+  reapplied_transactions: z
+    .number()
+    .int()
+    .optional()
+    .describe(
+      'Quantos lançamentos tiveram as partes recalculadas. Só vem com ' +
+        '`reapply_to_open_cycles: true`.',
+    ),
+}).meta({
+  id: 'UpdatedSplitRule',
+  description: 'Regra de divisão editada.',
+  examples: [{ ...ruleExample, reapplied_transactions: 12 }],
+});
+
+export type UpdatedSplitRuleBody = z.output<typeof UpdatedSplitRule>;
