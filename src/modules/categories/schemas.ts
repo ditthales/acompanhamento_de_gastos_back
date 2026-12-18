@@ -1,6 +1,6 @@
 // Schemas Zod de entrada e saída: fonte única para validação, tipos e OpenAPI.
 import { z } from 'zod';
-import { boolQuery, uuid } from '../../lib/schemas.js';
+import { boolQuery, color, uuid } from '../../lib/schemas.js';
 
 /** Escopo da categoria (enum `category_scope` do banco). */
 export const CategoryScope = z
@@ -121,3 +121,57 @@ export const ListCategoriesQuery = z.strictObject({
 });
 
 export type ListCategoriesInput = z.output<typeof ListCategoriesQuery>;
+
+/**
+ * Corpo de `POST {ws}/categories` (BE-036). `code` é gravado em maiúsculas e é único entre as não
+ * arquivadas (`409 DUPLICATE_CODE`). `parent_id` aponta para uma categoria **raiz** do mesmo
+ * workspace: só dois níveis no MVP (`422 BUSINESS_RULE`, `issue: "max_depth"`).
+ */
+export const CreateCategoryBody = z
+  .strictObject({
+    id: uuid.optional().describe('Gerado pelo cliente (opcional). Repetido dá `409 DUPLICATE_ID`.'),
+    name: z
+      .string({ error: (issue) => (issue.input === undefined ? 'required' : 'must be a string') })
+      .trim()
+      .min(1, 'must be at least 1 character')
+      .max(40, 'must be at most 40 characters')
+      .describe('Nome da categoria, 1 a 40 caracteres, sem espaços nas pontas (são removidos).'),
+    code: z
+      .string({ error: () => 'must be a string' })
+      .regex(/^[A-Za-z0-9]{1,8}$/, 'must be 1 to 8 letters or digits')
+      .transform((s) => s.toUpperCase())
+      .nullable()
+      .optional()
+      .describe(
+        'Código curto para lançar rápido (`LK`), 1 a 8 letras ou dígitos, gravado em maiúsculas. ' +
+          'Único entre as não arquivadas do workspace (`409 DUPLICATE_CODE`).',
+      ),
+    scope: CategoryScope.default('expense'),
+    color: color
+      .nullable()
+      .optional()
+      .describe('Cor `#RRGGBB`. Subcategoria sem cor devolve a do pai na resposta.'),
+    parent_id: uuid
+      .nullable()
+      .optional()
+      .describe(
+        'Categoria pai, do mesmo workspace, ativa e **sem pai** (só dois níveis). Inexistente dá ' +
+          '`422 INVALID_REFERENCE`; arquivada, `422 archived_reference`; subcategoria, ' +
+          '`422 max_depth`.',
+      ),
+    sort_order: z
+      .number({ error: () => 'must be an integer' })
+      .int('must be an integer')
+      .optional()
+      .describe('Posição nas listas e seletores (menor primeiro). Padrão 0.'),
+  })
+  .meta({
+    id: 'CreateCategory',
+    description: 'Cria uma categoria ou subcategoria.',
+    examples: [
+      { code: 'LK', name: 'Pet', color: '#A64D79' },
+      { code: 'TU', name: 'Uber', parent_id: 'd3000000-0000-4000-8000-000000000003' },
+    ],
+  });
+
+export type CreateCategoryInput = z.output<typeof CreateCategoryBody>;
