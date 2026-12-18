@@ -8,6 +8,7 @@ import { asOwner } from './db.js';
  *   - makePerson (BE-023 em diante)
  *   - makeAccount (BE-030 em diante), makeCategory (BE-035 em diante)
  *   - makeCycle (BE-031 em diante), makeTransaction (BE-033 em diante)
+ *   - makePerson, makeSplitRule (BE-040 em diante)
  * Todas gravam com asOwner() (test/helpers/db.ts) e devolvem a linha criada.
  */
 export interface TestUser {
@@ -232,4 +233,59 @@ export async function makeTransaction(
     ],
   );
   return rows[0]!;
+}
+
+export interface TestPerson {
+  id: string;
+  name: string;
+}
+
+/** Pessoa no workspace (BE-040 em diante). Padrão: não é "eu", ativa. */
+export async function makePerson(
+  ws: { id: string },
+  overrides: { name?: string; archived?: boolean } = {},
+): Promise<TestPerson> {
+  const { rows } = await asOwner<TestPerson>(
+    `INSERT INTO people (workspace_id, name, archived_at)
+     VALUES ($1, $2, CASE WHEN $3 THEN now() END)
+     RETURNING id, name`,
+    [ws.id, overrides.name ?? `Pessoa ${randomUUID().slice(0, 8)}`, overrides.archived ?? false],
+  );
+  return rows[0]!;
+}
+
+export interface TestSplitRule {
+  id: string;
+  name: string;
+}
+
+/**
+ * Regra de divisão no workspace (BE-040 em diante), com os participantes dados. `percent` vale
+ * para `method = percent` e `income_cents` para `income_proportional`; em `equal`, nenhum.
+ */
+export async function makeSplitRule(
+  ws: { id: string },
+  rule: {
+    name?: string;
+    method: 'income_proportional' | 'percent' | 'equal';
+    archived?: boolean;
+    participants: { person_id: string; percent?: number; income_cents?: number }[];
+  },
+): Promise<TestSplitRule> {
+  const { rows } = await asOwner<TestSplitRule>(
+    `INSERT INTO split_rules (workspace_id, name, method, archived_at)
+     VALUES ($1, $2, $3, CASE WHEN $4 THEN now() END)
+     RETURNING id, name`,
+    [ws.id, rule.name ?? `Regra ${randomUUID().slice(0, 8)}`, rule.method, rule.archived ?? false],
+  );
+  const created = rows[0]!;
+  for (const p of rule.participants) {
+    await asOwner(
+      `INSERT INTO split_rule_participants
+         (workspace_id, split_rule_id, person_id, percent, income_cents)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [ws.id, created.id, p.person_id, p.percent ?? null, p.income_cents ?? null],
+    );
+  }
+  return created;
 }
