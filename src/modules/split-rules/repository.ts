@@ -68,3 +68,71 @@ export async function findRule(
   ]);
   return rows[0];
 }
+
+/** O que a validação precisa saber de cada pessoa citada numa regra. */
+export interface PersonRefRow {
+  id: string;
+  is_self: boolean;
+  archived: boolean;
+}
+
+/**
+ * Pessoas do workspace entre `personIds`, travadas com `FOR SHARE` até o fim da transação, para
+ * ninguém arquivá-las no meio da gravação. As que não existem (ou são de outro workspace) ficam
+ * de fora.
+ */
+export async function findPeople(
+  tx: Tx,
+  workspaceId: string,
+  personIds: string[],
+): Promise<PersonRefRow[]> {
+  const { rows } = await tx.query<PersonRefRow>(
+    `SELECT id, is_self, archived_at IS NOT NULL AS archived
+       FROM people
+      WHERE workspace_id = $1 AND id = ANY($2::uuid[])
+        FOR SHARE`,
+    [workspaceId, personIds],
+  );
+  return rows;
+}
+
+/** Participante já normalizado para gravar (campo de outro método vira `null`). */
+export interface ParticipantToSave {
+  person_id: string;
+  percent: number | null;
+  income_cents: number | null;
+}
+
+/**
+ * `POST {ws}/split-rules` (BE-041): grava a regra (`id` do cliente ou gerado) e devolve o `id`.
+ * `id` repetido lança `23505 split_rules_pkey` (`409 DUPLICATE_ID`).
+ */
+export async function insertRule(
+  tx: Tx,
+  workspaceId: string,
+  rule: { id?: string | undefined; name: string; method: SplitMethodValue },
+): Promise<string> {
+  const { rows } = await tx.query<{ id: string }>(
+    `INSERT INTO split_rules (id, workspace_id, name, method)
+     VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4)
+     RETURNING id`,
+    [rule.id ?? null, workspaceId, rule.name, rule.method],
+  );
+  return rows[0]!.id;
+}
+
+/** Grava os participantes da regra numa instrução só (BE-041; o `PATCH` de BE-043 reusa). */
+export async function insertParticipants(
+  tx: Tx,
+  workspaceId: string,
+  ruleId: string,
+  participants: ParticipantToSave[],
+): Promise<void> {
+  await tx.query(
+    `INSERT INTO split_rule_participants
+       (workspace_id, split_rule_id, person_id, percent, income_cents)
+     SELECT $1, $2, x.person_id, x.percent, x.income_cents
+       FROM jsonb_to_recordset($3::jsonb) AS x(person_id uuid, percent numeric, income_cents bigint)`,
+    [workspaceId, ruleId, JSON.stringify(participants)],
+  );
+}
