@@ -1,17 +1,19 @@
 // Regras de negócio. Recebe o `tx` da transação e chama o repositório.
 import type { Tx } from '../../db/tx.js';
 import { addMonths, statementClosingDate, type IsoDate } from '../../lib/dates.js';
-import { ApiError } from '../../lib/errors.js';
+import { ApiError, notFound } from '../../lib/errors.js';
 import { findAccount } from '../accounts/repository.js';
 import {
   findCycleByReferenceMonth,
   findCycleContaining,
+  findCycleWithNeighbors,
   findStatementClosingDate,
   listCycles as listCycleRows,
   type CycleRow,
 } from './repository.js';
 import type {
   CycleBody,
+  CycleDetailBody,
   CycleListBody,
   CycleSuggestionBody,
   CycleSummaryBody,
@@ -31,6 +33,17 @@ export function toCycle(row: CycleRow): CycleBody {
     created_at: row.created_at.toISOString(),
     closed_at: row.closed_at ? row.closed_at.toISOString() : null,
   };
+}
+
+/** `GET {ws}/cycles/{id}` (BE-053): o ciclo e os vizinhos. Não existe no workspace: `404`. */
+export async function getCycle(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+): Promise<CycleDetailBody> {
+  const row = await findCycleWithNeighbors(tx, workspaceId, cycleId);
+  if (!row) throw notFound();
+  return { ...toCycle(row), previous_id: row.previous_id, next_id: row.next_id };
 }
 
 /** `GET {ws}/cycles` (BE-050): mais novo primeiro, com filtros de estado e de mês. */
