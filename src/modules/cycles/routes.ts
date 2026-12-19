@@ -16,6 +16,7 @@ import {
   ChecklistQuery,
   CategoryTotalsQuery,
   CategoryTotals,
+  StatementList,
   CycleChecklist,
   Cycle,
   ListCyclesQuery,
@@ -25,6 +26,7 @@ import {
   UpdatedCycle,
 } from './schemas.js';
 import * as service from './service.js';
+import { listCycleStatements } from './statements.js';
 
 /** Rotas de `{ws}/cycles` (BE-050 em diante). */
 export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
@@ -221,6 +223,29 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       withWorkspace(req, ({ tx, ws }) =>
         service.getCategoryTotals(tx, ws.id, req.params.id, req.query),
       ),
+  );
+
+  app.get(
+    '/v1/workspaces/:workspaceId/cycles/:id/statements',
+    {
+      config: { minRole: 'viewer' },
+      schema: {
+        summary: 'Faturas do ciclo',
+        description:
+          'As faturas dos cartões no ciclo, com valor e situação. `amount_cents` soma as ' +
+          'despesas não excluídas do cartão no ciclo (estornos reduzem; receitas, como cashback, ' +
+          'não entram) e `transactions_count` conta esses lançamentos. Fatura sem lançamentos ' +
+          'vem com 0. Pela ordem das contas. Ciclo que não existe no workspace dá ' +
+          '`404 NOT_FOUND`.',
+        tags: ['cycles'],
+        params: WsIdParams,
+        response: {
+          200: StatementList,
+          ...errorResponses(400, 401, 404, 429),
+        },
+      },
+    },
+    (req) => withWorkspace(req, ({ tx, ws }) => listCycleStatements(tx, ws.id, req.params.id)),
   );
 
   app.patch(
