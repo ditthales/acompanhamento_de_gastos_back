@@ -89,3 +89,13 @@ export function statementDueDate(
   if (sameMonth > closing) return sameMonth;
   return onDay(addMonths(onDay(closing, 1), 1), account.due_day);
 }
+
+/**
+ * Meses entre dois meses de referência (`a − b`), ignorando o dia:
+ * `monthsBetween('2026-12-01', '2026-07-01')` = 5; negativo quando `a` vem antes de `b`.
+ */
+export function monthsBetween(a: IsoDate, b: IsoDate): number {
+  const x = parse(a);
+  const y = parse(b);
+  return (x.year - y.year) * 12 + (x.month - y.month);
+}

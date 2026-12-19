@@ -6,6 +6,58 @@
 // o módulo de ciclos (M4, BE-050 em diante) completa o resto.
 import type { Tx } from '../../db/tx.js';
 import type { IsoDate } from '../../lib/dates.js';
+import type { CycleStatusValue } from './schemas.js';
+
+/** Linha de `cycles` como a API devolve (BE-050 em diante). */
+export interface CycleRow {
+  id: string;
+  label: string;
+  reference_month: IsoDate;
+  start_date: IsoDate;
+  end_date: IsoDate;
+  status: CycleStatusValue;
+  notes: string | null;
+  created_at: Date;
+  closed_at: Date | null;
+}
+
+/** Colunas de `CycleRow`, para reusar nos `SELECT`/`RETURNING` do módulo. */
+export const CYCLE_COLUMNS =
+  'id, label, reference_month, start_date, end_date, status, notes, created_at, closed_at';
+
+/**
+ * Ciclos do workspace, mais novo primeiro (BE-050). `statuses` vazio ou ausente = todos; `from` e
+ * `to` limitam o `reference_month` (inclusive).
+ */
+export async function listCycles(
+  tx: Tx,
+  workspaceId: string,
+  filter: {
+    status?: CycleStatusValue[] | undefined;
+    from?: IsoDate | undefined;
+    to?: IsoDate | undefined;
+    limit: number;
+  },
+): Promise<CycleRow[]> {
+  const { rows } = await tx.query<CycleRow>(
+    `SELECT ${CYCLE_COLUMNS}
+       FROM cycles
+      WHERE workspace_id = $1
+        AND ($2::cycle_status[] IS NULL OR status = ANY($2::cycle_status[]))
+        AND ($3::date IS NULL OR reference_month >= $3::date)
+        AND ($4::date IS NULL OR reference_month <= $4::date)
+      ORDER BY reference_month DESC
+      LIMIT $5`,
+    [
+      workspaceId,
+      filter.status?.length ? filter.status : null,
+      filter.from ?? null,
+      filter.to ?? null,
+      filter.limit,
+    ],
+  );
+  return rows;
+}
 
 /** O que as regras de fatura precisam de um ciclo. */
 export interface CycleDatesRow {

@@ -3,6 +3,7 @@ import {
   addMonths,
   clampDay,
   daysInMonth,
+  monthsBetween,
   statementClosingDate,
   statementDueDate,
 } from '../../src/lib/dates.js';
@@ -106,5 +107,22 @@ describe('lib/dates (BE-031)', () => {
     it('sem due_day: null', () => {
       expect(statementDueDate('2027-01-03', { due_day: null })).toBeNull();
     });
+  });
+});
+
+describe('monthsBetween (BE-050)', () => {
+  it('mesmo ano', () => {
+    expect(monthsBetween('2026-12-01', '2026-07-01')).toBe(5);
+    expect(monthsBetween('2026-07-01', '2026-07-01')).toBe(0);
+  });
+
+  it('virada de ano', () => {
+    expect(monthsBetween('2027-02-01', '2026-11-01')).toBe(3);
+    expect(monthsBetween('2028-01-01', '2026-01-01')).toBe(24);
+  });
+
+  it('negativo quando o primeiro vem antes', () => {
+    expect(monthsBetween('2026-07-01', '2026-12-01')).toBe(-5);
+    expect(monthsBetween('2026-11-01', '2027-02-01')).toBe(-3);
   });
 });
