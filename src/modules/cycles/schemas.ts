@@ -1,6 +1,6 @@
 // Schemas Zod de entrada e saída: fonte única para validação, tipos e OpenAPI.
 import { z } from 'zod';
-import { date, month, multi, uuid } from '../../lib/schemas.js';
+import { boolQuery, date, month, multi, uuid } from '../../lib/schemas.js';
 
 /** Estado do ciclo (enum `cycle_status` do banco). */
 export const CycleStatus = z
@@ -389,3 +389,72 @@ export const OpenCycleBody = z
   });
 
 export type OpenCycleInput = z.output<typeof OpenCycleBody>;
+
+/** Query de `POST {ws}/cycles/{id}/close` (BE-056). */
+export const CloseCycleQuery = z.strictObject({
+  dry_run: boolQuery
+    .default(false)
+    .describe('`true` não fecha: devolve o ciclo e os itens pendentes, para conferir antes.'),
+});
+
+export type CloseCycleQueryInput = z.output<typeof CloseCycleQuery>;
+
+/** Item do checklist ainda não quitado (BE-056). */
+export const PendingItem = z
+  .object({
+    item_kind: z
+      .enum(['statement', 'transaction', 'receivable'])
+      .describe(
+        '`statement` (fatura de cartão), `transaction` (conta, empréstimo ou receita fora do ' +
+          'cartão) ou `receivable` (valor a receber de uma pessoa).',
+      ),
+    item_id: uuid.describe('Id da fatura, do lançamento ou da pessoa, conforme `item_kind`.'),
+    label: z.string().describe('Nome do cartão, descrição do lançamento ou nome da pessoa.'),
+    type: z.enum(['expense', 'income']).describe('`expense` (a pagar) ou `income` (a receber).'),
+    due_date: date.nullable().describe('Vencimento, quando houver.'),
+    amount_cents: z.number().int().describe('Valor em centavos.'),
+  })
+  .meta({ id: 'PendingItem', description: 'Item do checklist do ciclo ainda não quitado.' });
+
+/** Resposta de `POST {ws}/cycles/{id}/close` (BE-056). */
+export const ClosedCycle = z
+  .object({
+    cycle: Cycle,
+    pending_items: z
+      .array(PendingItem)
+      .describe(
+        'Itens não quitados do ciclo. Não impedem o fechamento; o frontend avisa. Receitas ' +
+          'primeiro, depois por vencimento.',
+      ),
+  })
+  .meta({
+    id: 'ClosedCycle',
+    description: 'Ciclo fechado (ou que seria fechado, com `dry_run`) e o que ficou pendente.',
+    examples: [
+      {
+        cycle: {
+          id: 'e4000000-0000-4000-8000-000000000002',
+          label: 'nov-dez-26',
+          reference_month: '2026-11-01',
+          start_date: '2026-11-05',
+          end_date: '2026-12-04',
+          status: 'closed',
+          notes: null,
+          created_at: '2026-11-05T10:00:00Z',
+          closed_at: '2026-12-15T12:00:00Z',
+        },
+        pending_items: [
+          {
+            item_kind: 'statement',
+            item_id: 'f5000000-0000-4000-8000-000000000001',
+            label: 'Nubank',
+            type: 'expense',
+            due_date: '2026-12-10',
+            amount_cents: 154320,
+          },
+        ],
+      },
+    ],
+  });
+
+export type ClosedCycleBody = z.output<typeof ClosedCycle>;
