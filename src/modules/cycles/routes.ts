@@ -17,6 +17,8 @@ import {
   CategoryTotalsQuery,
   CategoryTotals,
   StatementList,
+  SettleStatementBody,
+  Statement,
   CycleChecklist,
   Cycle,
   ListCyclesQuery,
@@ -26,7 +28,7 @@ import {
   UpdatedCycle,
 } from './schemas.js';
 import * as service from './service.js';
-import { listCycleStatements } from './statements.js';
+import { listCycleStatements, settleStatement } from './statements.js';
 
 /** Rotas de `{ws}/cycles` (BE-050 em diante). */
 export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
@@ -346,6 +348,31 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       },
     },
     (req) => withWorkspace(req, ({ tx, ws }) => service.reopenCycle(tx, ws.id, req.params.id)),
+  );
+
+  app.post(
+    '/v1/workspaces/:workspaceId/statements/:id/settle',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Marcar fatura como paga',
+        description:
+          'Marca a fatura do cartão como paga (o `pg` no checklist). `settled_amount_cents` é ' +
+          'opcional (padrão: o valor atual da fatura; informe outro para pagamento parcial) e ' +
+          '`settled_at` também (padrão: agora). O corpo é opcional. Fatura já paga devolve `200` ' +
+          'com o estado atual, sem mudança. Fatura de ciclo fechado dá `409 CYCLE_CLOSED`. ' +
+          'Resposta no formato de `GET {ws}/cycles/{id}/statements`.',
+        tags: ['statements'],
+        params: WsIdParams,
+        body: SettleStatementBody,
+        response: {
+          200: Statement,
+          ...errorResponses(400, 401, 403, 404, 409, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) => settleStatement(tx, ws.id, req.params.id, req.body)),
   );
 
   done();
