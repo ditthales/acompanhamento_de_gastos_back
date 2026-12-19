@@ -15,6 +15,7 @@ import { syncInstallments } from '../installments/sync.js';
 import { applyRecurring } from '../recurring/apply.js';
 import {
   closeCycle,
+  findCycleSummary,
   reopenCycle as reopenCycleRow,
   countTransactionsOutside,
   findCycleForUpdate,
@@ -46,6 +47,7 @@ import type {
   CycleDetailBody,
   CycleListBody,
   CycleSuggestionBody,
+  CycleRefBody,
   CycleSummaryBody,
   ListCyclesInput,
 } from './schemas.js';
@@ -76,6 +78,20 @@ export async function getCycle(
   return { ...toCycle(row), previous_id: row.previous_id, next_id: row.next_id };
 }
 
+/**
+ * `GET {ws}/cycles/{id}/summary` (BE-058): o Resumo do mês (falta receber, falta pagar, saldo
+ * projetado e totais do checklist). Ciclo que não existe no workspace: `404`.
+ */
+export async function getCycleSummary(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+): Promise<CycleSummaryBody> {
+  const row = await findCycleSummary(tx, workspaceId, cycleId);
+  if (!row) throw notFound();
+  return { cycle_id: cycleId, ...row };
+}
+
 /** `GET {ws}/cycles` (BE-050): mais novo primeiro, com filtros de estado e de mês. */
 export async function listCycles(
   tx: Tx,
@@ -86,7 +102,7 @@ export async function listCycles(
   return { items: rows.map(toCycle) };
 }
 
-function toCycleSummary(row: CycleRow): CycleSummaryBody {
+function toCycleRef(row: CycleRow): CycleRefBody {
   return {
     id: row.id,
     label: row.label,
@@ -136,7 +152,7 @@ export async function suggestCycle(
       const ref = addMonths(base.reference_month, 1);
       const next = await findCycleByReferenceMonth(tx, workspaceId, ref);
       return {
-        cycle: next ? toCycleSummary(next) : null,
+        cycle: next ? toCycleRef(next) : null,
         reference_month: ref,
         reason: 'after_card_closing',
       };
@@ -144,7 +160,7 @@ export async function suggestCycle(
   }
 
   return {
-    cycle: toCycleSummary(base),
+    cycle: toCycleRef(base),
     reference_month: base.reference_month,
     reason: 'date_in_cycle',
   };
