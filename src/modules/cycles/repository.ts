@@ -66,6 +66,37 @@ export interface CycleDatesRow {
   end_date: IsoDate;
 }
 
+/** Ciclo com os vizinhos pelo `reference_month` (BE-053). */
+export interface CycleWithNeighborsRow extends CycleRow {
+  previous_id: string | null;
+  next_id: string | null;
+}
+
+/**
+ * Um ciclo do workspace com o anterior e o seguinte pelo `reference_month` (BE-053). `undefined`
+ * se não existe no workspace (ou o RLS o esconde).
+ */
+export async function findCycleWithNeighbors(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+): Promise<CycleWithNeighborsRow | undefined> {
+  const { rows } = await tx.query<CycleWithNeighborsRow>(
+    `SELECT c.id, c.label, c.reference_month, c.start_date, c.end_date, c.status, c.notes,
+            c.created_at, c.closed_at,
+            (SELECT p.id FROM cycles p
+              WHERE p.workspace_id = c.workspace_id AND p.reference_month < c.reference_month
+              ORDER BY p.reference_month DESC LIMIT 1) AS previous_id,
+            (SELECT n.id FROM cycles n
+              WHERE n.workspace_id = c.workspace_id AND n.reference_month > c.reference_month
+              ORDER BY n.reference_month ASC LIMIT 1) AS next_id
+       FROM cycles c
+      WHERE c.workspace_id = $1 AND c.id = $2`,
+    [workspaceId, cycleId],
+  );
+  return rows[0];
+}
+
 /** O ciclo do workspace que contém `date` (`start_date ≤ date ≤ end_date`), se houver (BE-051). */
 export async function findCycleContaining(
   tx: Tx,

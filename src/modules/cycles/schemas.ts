@@ -186,3 +186,33 @@ export const CycleSuggestion = z
   });
 
 export type CycleSuggestionBody = z.output<typeof CycleSuggestion>;
+
+/** Resposta de `GET {ws}/cycles/{id}` (BE-053): o ciclo e os vizinhos para navegar entre meses. */
+export const CycleDetail = Cycle.extend({
+  previous_id: uuid
+    .nullable()
+    .describe('Ciclo anterior pelo `reference_month`; `null` se este é o primeiro.'),
+  next_id: uuid
+    .nullable()
+    .describe('Ciclo seguinte pelo `reference_month`; `null` se este é o último.'),
+}).meta({
+  id: 'CycleDetail',
+  description: 'Ciclo com os ids do anterior e do seguinte, para navegar entre os meses.',
+  examples: [
+    {
+      id: 'e4000000-0000-4000-8000-000000000001',
+      label: 'dez-26-jan-27',
+      reference_month: '2026-12-01',
+      start_date: '2026-12-05',
+      end_date: '2027-01-04',
+      status: 'open',
+      notes: null,
+      created_at: '2026-12-05T10:00:00Z',
+      closed_at: null,
+      previous_id: 'e4000000-0000-4000-8000-000000000000',
+      next_id: 'e4000000-0000-4000-8000-000000000002',
+    },
+  ],
+});
+
+export type CycleDetailBody = z.output<typeof CycleDetail>;

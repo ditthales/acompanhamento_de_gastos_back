@@ -1,12 +1,18 @@
 // Registra as rotas no Fastify: papel mínimo, schemas e chamada ao serviço. Sem SQL.
 import type { FastifyPluginCallback } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
-import { errorResponses, WsParams } from '../../lib/schemas.js';
+import { errorResponses, WsIdParams, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
-import { CycleList, CycleSuggestion, ListCyclesQuery, SuggestCycleQuery } from './schemas.js';
+import {
+  CycleDetail,
+  CycleList,
+  CycleSuggestion,
+  ListCyclesQuery,
+  SuggestCycleQuery,
+} from './schemas.js';
 import * as service from './service.js';
 
-/** Rotas de `{ws}/cycles` (BE-050, BE-051 em diante). */
+/** Rotas de `{ws}/cycles` (BE-050 em diante). */
 export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
   const app = instance.withTypeProvider<ZodTypeProvider>();
 
@@ -62,6 +68,27 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       withWorkspace(req, ({ tx, ws }) =>
         service.suggestCycle(tx, ws.id, req.query.date, req.query.account_id),
       ),
+  );
+
+  app.get(
+    '/v1/workspaces/:workspaceId/cycles/:id',
+    {
+      config: { minRole: 'viewer' },
+      schema: {
+        summary: 'Ver ciclo',
+        description:
+          'O ciclo, com `previous_id` e `next_id`: os ciclos anterior e seguinte pelo ' +
+          '`reference_month`, para navegar entre os meses (`null` nas pontas). Ciclo que não ' +
+          'existe no workspace dá `404 NOT_FOUND`.',
+        tags: ['cycles'],
+        params: WsIdParams,
+        response: {
+          200: CycleDetail,
+          ...errorResponses(400, 401, 404, 429),
+        },
+      },
+    },
+    (req) => withWorkspace(req, ({ tx, ws }) => service.getCycle(tx, ws.id, req.params.id)),
   );
 
   done();
