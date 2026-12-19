@@ -25,6 +25,7 @@ import {
   openCycle as openCycleRow,
   insertCycle,
   insertStatement,
+  listPendingItems,
   listActiveCards,
   previousCycleEnd,
   findCycleContaining,
@@ -34,6 +35,7 @@ import {
   type CycleRow,
 } from './repository.js';
 import type {
+  ClosedCycleBody,
   OpenCycleInput,
   UpdateCycleInput,
   UpdatedCycleBody,
@@ -289,4 +291,24 @@ export async function openCycle(
   if (cycle.status === 'closed') throw businessRule('use_reopen');
   await closeOpenCycle(tx, workspaceId, input?.close_current ?? false);
   return toCycle(await openCycleRow(tx, workspaceId, cycleId));
+}
+
+/**
+ * `POST {ws}/cycles/{id}/close` (BE-056): fecha o ciclo (`closed`, `closed_at`). Itens pendentes
+ * no checklist não impedem: vêm em `pending_items` para o frontend avisar. `dryRun` só devolve o
+ * mesmo, sem fechar. Já fechado: devolve como está (idempotente). O `FOR UPDATE` serializa com as
+ * escritas no ciclo (a guarda de BE-064 usa `FOR SHARE`).
+ */
+export async function closeCycleById(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+  dryRun: boolean,
+): Promise<ClosedCycleBody> {
+  const cycle = await findCycleForUpdate(tx, workspaceId, cycleId);
+  if (!cycle) throw notFound();
+  const pending = await listPendingItems(tx, workspaceId, cycleId);
+  const row =
+    dryRun || cycle.status === 'closed' ? cycle : await closeCycle(tx, workspaceId, cycleId);
+  return { cycle: toCycle(row), pending_items: pending };
 }

@@ -5,6 +5,8 @@ import { created } from '../../lib/http.js';
 import { errorResponses, WsIdParams, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
 import {
+  CloseCycleQuery,
+  ClosedCycle,
   CreateCycleBody,
   CreatedCycle,
   CycleDetail,
@@ -182,6 +184,33 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
     },
     (req) =>
       withWorkspace(req, ({ tx, ws }) => service.openCycle(tx, ws.id, req.params.id, req.body)),
+  );
+
+  app.post(
+    '/v1/workspaces/:workspaceId/cycles/:id/close',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Fechar ciclo',
+        description:
+          'Fecha o ciclo: ele vira somente leitura (`status: "closed"`, `closed_at`). Ciclo ' +
+          '`open` ou `planned` pode ser fechado. Itens pendentes no checklist (faturas e contas ' +
+          'não pagas, valores a receber) não impedem: a resposta traz `pending_items` para o ' +
+          'frontend avisar. Com `dry_run=true` devolve o mesmo sem fechar, para conferir antes. ' +
+          'Fechar um ciclo já fechado devolve `200` com o estado atual.',
+        tags: ['cycles'],
+        params: WsIdParams,
+        querystring: CloseCycleQuery,
+        response: {
+          200: ClosedCycle,
+          ...errorResponses(400, 401, 403, 404, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) =>
+        service.closeCycleById(tx, ws.id, req.params.id, req.query.dry_run),
+      ),
   );
 
   done();

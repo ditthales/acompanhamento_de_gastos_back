@@ -110,12 +110,44 @@ export async function findOpenCycleForUpdate(
   return rows[0];
 }
 
-/** Fecha o ciclo: `status = closed` e `closed_at = now()`. */
-export async function closeCycle(tx: Tx, workspaceId: string, cycleId: string): Promise<void> {
-  await tx.query(
-    `UPDATE cycles SET status = 'closed', closed_at = now() WHERE workspace_id = $1 AND id = $2`,
+/** Fecha o ciclo: `status = closed` e `closed_at = now()`. Devolve a linha atualizada. */
+export async function closeCycle(tx: Tx, workspaceId: string, cycleId: string): Promise<CycleRow> {
+  const { rows } = await tx.query<CycleRow>(
+    `UPDATE cycles SET status = 'closed', closed_at = now() WHERE workspace_id = $1 AND id = $2
+     RETURNING ${CYCLE_COLUMNS}`,
     [workspaceId, cycleId],
   );
+  return rows[0]!;
+}
+
+/** Item pendente do checklist do ciclo (BE-056). */
+export interface PendingItemRow {
+  item_kind: 'statement' | 'transaction' | 'receivable';
+  item_id: string;
+  label: string;
+  type: 'expense' | 'income';
+  due_date: IsoDate | null;
+  amount_cents: number;
+}
+
+/**
+ * Itens do checklist do ciclo ainda não quitados (`NOT is_settled` na view `cycle_checklist`):
+ * receitas primeiro, depois por vencimento e nome.
+ */
+export async function listPendingItems(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+): Promise<PendingItemRow[]> {
+  const { rows } = await tx.query<PendingItemRow>(
+    `SELECT item_kind, item_id, label, type::text AS type, due_date,
+            amount_cents::int8 AS amount_cents
+       FROM cycle_checklist
+      WHERE workspace_id = $1 AND cycle_id = $2 AND NOT is_settled
+      ORDER BY type DESC, due_date NULLS LAST, label, item_id`,
+    [workspaceId, cycleId],
+  );
+  return rows;
 }
 
 /** O fim do ciclo anterior (maior `reference_month` menor que o dado), se houver (BE-052). */
