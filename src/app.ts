@@ -12,6 +12,7 @@ import { AccessLogController, loggerOptions } from './lib/logging.js';
 import { accountRoutes } from './modules/accounts/routes.js';
 import { authRoutes } from './modules/auth/routes.js';
 import { categoryRoutes } from './modules/categories/routes.js';
+import { cycleRoutes } from './modules/cycles/routes.js';
 import { healthRoutes } from './modules/health/routes.js';
 import { meRoutes } from './modules/me/routes.js';
 import { peopleRoutes } from './modules/people/routes.js';
@@ -105,6 +106,9 @@ export async function buildApp(config: Config, options: BuildAppOptions = {}) {
 
   // BE-040: {ws}/split-rules.
   await app.register(splitRuleRoutes);
+
+  // BE-050: {ws}/cycles.
+  await app.register(cycleRoutes);
 
   // Rotas de /v1 (BE-022 em diante) são registradas aqui pelas próximas issues.
 
