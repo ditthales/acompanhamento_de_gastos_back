@@ -15,6 +15,7 @@ import { syncInstallments } from '../installments/sync.js';
 import { applyRecurring } from '../recurring/apply.js';
 import {
   closeCycle,
+  reopenCycle as reopenCycleRow,
   countTransactionsOutside,
   findCycleForUpdate,
   listUnpaidStatementsOfCycle,
@@ -311,4 +312,20 @@ export async function closeCycleById(
   const row =
     dryRun || cycle.status === 'closed' ? cycle : await closeCycle(tx, workspaceId, cycleId);
   return { cycle: toCycle(row), pending_items: pending };
+}
+
+/**
+ * `POST {ws}/cycles/{id}/reopen` (BE-057): reabre um ciclo `closed` para correção. Ele volta como
+ * `planned` (não `open`, para não disputar com o ciclo atual) e `closed_at = null`. Ciclo que não
+ * está fechado: `422 BUSINESS_RULE` (`not_closed`). Fechar de novo usa BE-056.
+ */
+export async function reopenCycle(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+): Promise<CycleBody> {
+  const cycle = await findCycleForUpdate(tx, workspaceId, cycleId);
+  if (!cycle) throw notFound();
+  if (cycle.status !== 'closed') throw businessRule('not_closed');
+  return toCycle(await reopenCycleRow(tx, workspaceId, cycleId));
 }
