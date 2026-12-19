@@ -644,3 +644,99 @@ export const CycleChecklist = z
   });
 
 export type CycleChecklistBody = z.output<typeof CycleChecklist>;
+
+/** Query de `GET {ws}/cycles/{id}/category-totals` (BE-060). */
+export const CategoryTotalsQuery = z.strictObject({
+  group_by: z
+    .enum(['category', 'parent'], { error: () => "must be one of 'category', 'parent'" })
+    .default('category')
+    .describe(
+      '`category` (padrão): uma linha por categoria. `parent`: subcategorias somam na ' +
+        'categoria-pai (Gasolina e Uber viram Transporte).',
+    ),
+  share: z
+    .enum(['total', 'mine'], { error: () => "must be one of 'total', 'mine'" })
+    .default('total')
+    .describe(
+      '`total` (padrão): o valor cheio. `mine`: só a minha parte. Escolhe o valor usado em ' +
+        '`total_cents`, `percent` e na ordenação.',
+    ),
+});
+
+export type CategoryTotalsQueryInput = z.output<typeof CategoryTotalsQuery>;
+
+/** Linha de `GET {ws}/cycles/{id}/category-totals` (BE-060). */
+export const CategoryTotal = z
+  .object({
+    category_id: uuid.nullable().describe('A categoria; `null` para lançamentos sem categoria.'),
+    code: z.string().nullable(),
+    name: z.string().describe('Nome da categoria, ou "Sem categoria".'),
+    color: z.string().nullable().describe('Cor `#RRGGBB`; subcategoria sem cor herda a do pai.'),
+    amount_cents: z.number().int().describe('Valor cheio das despesas, em centavos.'),
+    my_amount_cents: z.number().int().describe('A minha parte das despesas, em centavos.'),
+    percent: z
+      .number()
+      .describe('Valor (do `share` escolhido) ÷ `total_cents`, com 3 casas. 0 se o total é 0.'),
+  })
+  .meta({ id: 'CategoryTotal', description: 'Total de despesas de uma categoria no ciclo.' });
+
+/** Resposta de `GET {ws}/cycles/{id}/category-totals` (BE-060). */
+export const CategoryTotals = z
+  .object({
+    share: z.enum(['total', 'mine']),
+    items: z
+      .array(CategoryTotal)
+      .describe('Por valor (do `share` escolhido), do maior para o menor.'),
+    total_cents: z.number().int().describe('Soma dos valores do `share` escolhido.'),
+    positive_balance_cents: z
+      .number()
+      .int()
+      .describe(
+        'A fatia "Saldo positivo" da pizza: `max(projected_balance_cents, 0)` do resumo. Não é ' +
+          'categoria e não entra em `total_cents`.',
+      ),
+  })
+  .meta({
+    id: 'CategoryTotals',
+    description:
+      'Totais de despesas por categoria do ciclo, para a tabela e a pizza. Lançamentos de todas ' +
+      'as contas entram; receitas não.',
+    examples: [
+      {
+        share: 'total',
+        items: [
+          {
+            category_id: 'd3000000-0000-4000-8000-000000000007',
+            code: 'CF',
+            name: 'Comer fora',
+            color: '#E06666',
+            amount_cents: 182000,
+            my_amount_cents: 121000,
+            percent: 0.231,
+          },
+          {
+            category_id: 'd3000000-0000-4000-8000-000000000008',
+            code: 'AM',
+            name: 'Mercado',
+            color: '#C27BA0',
+            amount_cents: 150000,
+            my_amount_cents: 90000,
+            percent: 0.19,
+          },
+          {
+            category_id: null,
+            code: null,
+            name: 'Sem categoria',
+            color: null,
+            amount_cents: 1200,
+            my_amount_cents: 1200,
+            percent: 0.002,
+          },
+        ],
+        total_cents: 788000,
+        positive_balance_cents: 270000,
+      },
+    ],
+  });
+
+export type CategoryTotalsBody = z.output<typeof CategoryTotals>;
