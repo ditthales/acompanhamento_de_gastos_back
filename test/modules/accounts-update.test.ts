@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { App } from '../../src/app.js';
 import { buildTestApp, login } from '../helpers/app.js';
-import { asOwner, resetDb } from '../helpers/db.js';
+import { asOwner, resetDb, asOwnerUnguarded } from '../helpers/db.js';
 import {
   addMember,
   makeAccount,
@@ -115,7 +115,7 @@ describe('PATCH {ws}/accounts/{id} (BE-033)', () => {
     cycle: TestCycle,
     paid = false,
   ) => {
-    await asOwner(
+    await asOwnerUnguarded(
       `INSERT INTO account_statements (workspace_id, account_id, cycle_id, closing_date, due_date,
                                        settled_at, settled_amount_cents)
        VALUES ($1, $2, $3, '2026-12-03', '2026-12-10',

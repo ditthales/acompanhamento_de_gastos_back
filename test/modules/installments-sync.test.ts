@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 // Mesmos parsers de tipo da API (date como string, int8 como number) nas conexões do teste.
 import '../../src/db/pool.js';
 import { syncInstallments, type SyncArgs } from '../../src/modules/installments/sync.js';
-import { asAppUser, asOwner, resetDb } from '../helpers/db.js';
+import { asAppUser, asOwner, resetDb, asOwnerUnguarded } from '../helpers/db.js';
 import {
   makeAccount,
   makeCategory,
@@ -204,7 +204,7 @@ describe('syncInstallments (BE-087)', () => {
       installments_count: 1,
     });
     // Parcela antiga no ciclo fechado, com valor diferente do plano.
-    await asOwner(
+    await asOwnerUnguarded(
       `INSERT INTO transactions (workspace_id, cycle_id, type, account_id, description, amount_cents,
                                  occurred_on, installment_plan_id, installment_number)
        VALUES ($1, $2, 'expense', $3, 'Antigo', 999, '2026-11-05', $4, 1)`,

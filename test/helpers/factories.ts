@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { hashPassword } from '../../src/lib/password.js';
-import { asOwner } from './db.js';
+import { asOwner, asOwnerUnguarded } from './db.js';
 
 /**
  * Fábricas de dados para os testes. As próximas issues vão preenchendo:
@@ -218,7 +218,7 @@ export async function makeTransaction(
     split_rule_id?: string | null;
   },
 ): Promise<{ id: string }> {
-  const { rows } = await asOwner<{ id: string }>(
+  const { rows } = await asOwnerUnguarded<{ id: string }>(
     `INSERT INTO transactions (workspace_id, cycle_id, type, account_id, description, amount_cents,
                                occurred_on, deleted_at, category_id, split_rule_id)
      VALUES ($1, $2, $8::entry_type, $3, $4, $5, $6, CASE WHEN $7 THEN now() END, $9, $10)

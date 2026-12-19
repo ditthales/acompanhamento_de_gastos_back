@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { App } from '../../src/app.js';
 import { buildTestApp, login } from '../helpers/app.js';
-import { asOwner, resetDb } from '../helpers/db.js';
+import { asOwner, resetDb, asOwnerUnguarded } from '../helpers/db.js';
 import {
   addMember,
   makeAccount,
@@ -72,7 +72,7 @@ describe('DELETE {ws}/statements/{id}/settle (BE-063)', () => {
       status: opts.status ?? 'open',
     });
     const inter = await makeAccount(ws, { name: 'Inter', kind: 'credit_card', closing_day: 3 });
-    const { rows } = await asOwner<{ id: string }>(
+    const { rows } = await asOwnerUnguarded<{ id: string }>(
       `INSERT INTO account_statements (workspace_id, account_id, cycle_id, closing_date, due_date,
                                        settled_at, settled_amount_cents)
        VALUES ($1, $2, $3, '2027-01-03', '2027-01-10',
@@ -80,7 +80,7 @@ describe('DELETE {ws}/statements/{id}/settle (BE-063)', () => {
        RETURNING id`,
       [ws.id, inter.id, cycle.id, opts.settled ?? false],
     );
-    await asOwner(
+    await asOwnerUnguarded(
       `INSERT INTO transactions (workspace_id, cycle_id, type, account_id, description,
                                  amount_cents, occurred_on)
        VALUES ($1, $2, 'expense', $3, 'Mercado', 412350, '2026-12-10')`,

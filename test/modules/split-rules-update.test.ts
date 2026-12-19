@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { App } from '../../src/app.js';
 import { buildTestApp, login } from '../helpers/app.js';
-import { asOwner, resetDb } from '../helpers/db.js';
+import { asOwner, resetDb, asOwnerUnguarded } from '../helpers/db.js';
 import {
   addMember,
   makeCycle,
@@ -97,7 +97,7 @@ describe('PATCH {ws}/split-rules/{id} (BE-043)', () => {
       split_rule_id: ruleId,
       deleted: opts.deleted ?? false,
     });
-    await asOwner(
+    await asOwnerUnguarded(
       `INSERT INTO transaction_shares (workspace_id, transaction_id, person_id, amount_cents)
        VALUES ($1, $2, $3, 4000)`,
       [ws.id, t.id, parceiraId],

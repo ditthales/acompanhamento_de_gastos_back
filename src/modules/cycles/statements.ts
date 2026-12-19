@@ -2,7 +2,8 @@
 // fatura no mesmo formato.
 import type { Tx } from '../../db/tx.js';
 import type { IsoDate } from '../../lib/dates.js';
-import { ApiError, notFound } from '../../lib/errors.js';
+import { notFound } from '../../lib/errors.js';
+import { assertCycleWritable } from './guard.js';
 import { findCycleWithNeighbors } from './repository.js';
 import type { SettleStatementInput, StatementBody, StatementListBody } from './schemas.js';
 
@@ -70,19 +71,6 @@ export async function listCycleStatements(
   if (!(await findCycleWithNeighbors(tx, workspaceId, cycleId))) throw notFound();
   const rows = await statementRows(tx, workspaceId, { cycleId });
   return { items: rows.map(toStatement) };
-}
-
-/**
- * Garante que o ciclo aceita escrita: `closed` dá `409 CYCLE_CLOSED`. Trava o ciclo com
- * `FOR SHARE` até o fim da transação, o que serializa com o fechamento (BE-056 usa `FOR UPDATE`).
- * Versão provisória até a guarda geral de ciclo fechado (BE-064).
- */
-export async function assertCycleWritable(tx: Tx, workspaceId: string, cycleId: string) {
-  const { rows } = await tx.query<{ status: string }>(
-    `SELECT status::text FROM cycles WHERE workspace_id = $1 AND id = $2 FOR SHARE`,
-    [workspaceId, cycleId],
-  );
-  if (rows[0]?.status === 'closed') throw new ApiError(409, 'CYCLE_CLOSED');
 }
 
 /**

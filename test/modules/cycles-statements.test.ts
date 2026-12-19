@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { App } from '../../src/app.js';
 import { buildTestApp, login } from '../helpers/app.js';
-import { asOwner, resetDb } from '../helpers/db.js';
+import { resetDb, asOwnerUnguarded } from '../helpers/db.js';
 import {
   addMember,
   makeAccount,
@@ -49,7 +49,7 @@ describe('GET {ws}/cycles/{id}/statements (BE-061)', () => {
     settled = false,
   ) =>
     (
-      await asOwner<{ id: string }>(
+      await asOwnerUnguarded<{ id: string }>(
         `INSERT INTO account_statements (workspace_id, account_id, cycle_id, closing_date,
                                          due_date, settled_at, settled_amount_cents)
          VALUES ($1, $2, $3, '2027-01-03', '2027-01-10',
@@ -67,7 +67,7 @@ describe('GET {ws}/cycles/{id}/statements (BE-061)', () => {
     amount: number,
     opts: { type?: 'expense' | 'income'; deleted?: boolean } = {},
   ) =>
-    asOwner(
+    asOwnerUnguarded(
       `INSERT INTO transactions (workspace_id, cycle_id, type, account_id, description,
                                  amount_cents, occurred_on, deleted_at)
        VALUES ($1, $2, $3::entry_type, $4, 'Compra', $5, '2026-12-10',
