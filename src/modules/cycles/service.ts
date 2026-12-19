@@ -17,6 +17,7 @@ import {
   closeCycle,
   findCycleSummary,
   listChecklistItems,
+  listCategoryTotals,
   type ChecklistItemRow,
   reopenCycle as reopenCycleRow,
   countTransactionsOutside,
@@ -54,6 +55,8 @@ import type {
   ChecklistItemBody,
   ChecklistQueryInput,
   CycleChecklistBody,
+  CategoryTotalsBody,
+  CategoryTotalsQueryInput,
   ListCyclesInput,
 } from './schemas.js';
 
@@ -151,6 +154,47 @@ export async function getCycleChecklist(
   return {
     expenses: items.filter((i) => i.type === 'expense'),
     incomes: items.filter((i) => i.type === 'income'),
+  };
+}
+
+/**
+ * `GET {ws}/cycles/{id}/category-totals` (BE-060): despesas por categoria (ou por categoria-pai),
+ * ordenadas e com `percent` pelo valor do `share` escolhido, mais a fatia "Saldo positivo" do
+ * resumo. Ciclo inexistente: `404`.
+ */
+export async function getCategoryTotals(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+  query: CategoryTotalsQueryInput,
+): Promise<CategoryTotalsBody> {
+  const summary = await findCycleSummary(tx, workspaceId, cycleId);
+  if (!summary) throw notFound();
+  const rows = await listCategoryTotals(tx, workspaceId, cycleId, query.group_by === 'parent');
+  const value = (r: (typeof rows)[number]) =>
+    query.share === 'mine' ? r.my_amount_cents : r.amount_cents;
+  const total = rows.reduce((sum, r) => sum + value(r), 0);
+  const items = rows
+    .map((r) => ({
+      category_id: r.category_id,
+      code: r.category_id ? r.code : null,
+      name: r.category_id ? r.name! : 'Sem categoria',
+      color: r.category_id ? r.color : null,
+      amount_cents: r.amount_cents,
+      my_amount_cents: r.my_amount_cents,
+      percent: total > 0 ? Math.round((value(r) / total) * 1000) / 1000 : 0,
+    }))
+    .sort(
+      (a, b) =>
+        (query.share === 'mine'
+          ? b.my_amount_cents - a.my_amount_cents
+          : b.amount_cents - a.amount_cents) || a.name.localeCompare(b.name, 'pt-BR'),
+    );
+  return {
+    share: query.share,
+    items,
+    total_cents: total,
+    positive_balance_cents: Math.max(summary.projected_balance_cents, 0),
   };
 }
 

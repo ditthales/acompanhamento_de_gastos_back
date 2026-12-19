@@ -14,6 +14,8 @@ import {
   CycleSuggestion,
   CycleSummary,
   ChecklistQuery,
+  CategoryTotalsQuery,
+  CategoryTotals,
   CycleChecklist,
   Cycle,
   ListCyclesQuery,
@@ -188,6 +190,36 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
     (req) =>
       withWorkspace(req, ({ tx, ws }) =>
         service.getCycleChecklist(tx, ws.id, req.params.id, req.query),
+      ),
+  );
+
+  app.get(
+    '/v1/workspaces/:workspaceId/cycles/:id/category-totals',
+    {
+      config: { minRole: 'viewer' },
+      schema: {
+        summary: 'Totais por categoria do ciclo',
+        description:
+          'Os totais de despesas por categoria e a pizza da planilha, com os lançamentos de ' +
+          'todas as contas (receitas não entram). `group_by=parent` soma as subcategorias na ' +
+          'categoria-pai. `amount_cents` é sempre o valor cheio e `my_amount_cents` a minha ' +
+          'parte; `share` escolhe qual dos dois entra em `total_cents`, `percent` e na ordenação. ' +
+          'Lançamentos sem categoria vêm como "Sem categoria" (`category_id: null`). ' +
+          '`positive_balance_cents` é a fatia "Saldo positivo" (`max(saldo projetado, 0)`), que ' +
+          'não é categoria. Estornos podem deixar uma linha negativa: a API devolve o valor real. ' +
+          'Ciclo que não existe no workspace dá `404 NOT_FOUND`.',
+        tags: ['cycles'],
+        params: WsIdParams,
+        querystring: CategoryTotalsQuery,
+        response: {
+          200: CategoryTotals,
+          ...errorResponses(400, 401, 404, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) =>
+        service.getCategoryTotals(tx, ws.id, req.params.id, req.query),
       ),
   );
 

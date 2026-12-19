@@ -171,6 +171,47 @@ export async function findCycleSummary(
   return rows[0];
 }
 
+/** Total de despesas de uma categoria no ciclo (BE-060). `category_id = null`: sem categoria. */
+export interface CategoryTotalRow {
+  category_id: string | null;
+  code: string | null;
+  name: string | null;
+  color: string | null;
+  amount_cents: number;
+  my_amount_cents: number;
+}
+
+/**
+ * Totais de despesas por categoria no ciclo (BE-060), da view `cycle_category_totals`. Com
+ * `byParent`, subcategorias somam na categoria-pai. Subcategoria sem cor herda a do pai (BE-035).
+ */
+export async function listCategoryTotals(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+  byParent: boolean,
+): Promise<CategoryTotalRow[]> {
+  const { rows } = await tx.query<CategoryTotalRow>(
+    byParent
+      ? `SELECT g.id AS category_id, g.code, g.name, g.color,
+                SUM(t.amount_cents)::int8 AS amount_cents,
+                SUM(t.my_amount_cents)::int8 AS my_amount_cents
+           FROM cycle_category_totals t
+           LEFT JOIN categories c ON c.id = t.category_id
+           LEFT JOIN categories g ON g.id = COALESCE(c.parent_id, c.id)
+          WHERE t.workspace_id = $1 AND t.cycle_id = $2
+          GROUP BY g.id, g.code, g.name, g.color`
+      : `SELECT c.id AS category_id, c.code, c.name, COALESCE(c.color, p.color) AS color,
+                t.amount_cents::int8 AS amount_cents, t.my_amount_cents::int8 AS my_amount_cents
+           FROM cycle_category_totals t
+           LEFT JOIN categories c ON c.id = t.category_id
+           LEFT JOIN categories p ON p.id = c.parent_id
+          WHERE t.workspace_id = $1 AND t.cycle_id = $2`,
+    [workspaceId, cycleId],
+  );
+  return rows;
+}
+
 /** Item do checklist do ciclo (BE-059), já com os campos extras de cada `item_kind`. */
 export interface ChecklistItemRow extends PendingItemRow {
   is_settled: boolean;
