@@ -3,10 +3,10 @@ import type { FastifyPluginCallback } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { errorResponses, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
-import { CycleList, ListCyclesQuery } from './schemas.js';
+import { CycleList, CycleSuggestion, ListCyclesQuery, SuggestCycleQuery } from './schemas.js';
 import * as service from './service.js';
 
-/** Rotas de `{ws}/cycles` (BE-050 em diante). */
+/** Rotas de `{ws}/cycles` (BE-050, BE-051 em diante). */
 export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
   const app = instance.withTypeProvider<ZodTypeProvider>();
 
@@ -32,6 +32,36 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       },
     },
     (req) => withWorkspace(req, ({ tx, ws }) => service.listCycles(tx, ws.id, req.query)),
+  );
+
+  app.get(
+    '/v1/workspaces/:workspaceId/cycles/suggest',
+    {
+      config: { minRole: 'viewer' },
+      schema: {
+        summary: 'Sugerir ciclo de um lançamento',
+        description:
+          'Diz em qual ciclo cai um lançamento, pela data e pela conta, para o formulário ' +
+          'pré-selecionar (o usuário pode trocar). O ciclo base é o que contém `date`. Se a conta ' +
+          'é cartão de crédito e `date` é depois do fechamento da fatura no ciclo base, a compra ' +
+          'vai para o ciclo seguinte (`after_card_closing`). Se o ciclo calculado não existe, ' +
+          '`cycle` é `null` e `reference_month` diz o mês esperado, para o frontend oferecer ' +
+          '"criar ciclo". Sem ciclo que contenha a data (`no_cycle_for_date`), `reference_month` ' +
+          'é uma aproximação: o dia 1 do mês da data. Conta de outro workspace dá ' +
+          '`422 INVALID_REFERENCE`.',
+        tags: ['cycles'],
+        params: WsParams,
+        querystring: SuggestCycleQuery,
+        response: {
+          200: CycleSuggestion,
+          ...errorResponses(400, 401, 404, 422, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) =>
+        service.suggestCycle(tx, ws.id, req.query.date, req.query.account_id),
+      ),
   );
 
   done();

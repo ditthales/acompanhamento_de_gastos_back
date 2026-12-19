@@ -66,6 +66,49 @@ export interface CycleDatesRow {
   end_date: IsoDate;
 }
 
+/** O ciclo do workspace que contém `date` (`start_date ≤ date ≤ end_date`), se houver (BE-051). */
+export async function findCycleContaining(
+  tx: Tx,
+  workspaceId: string,
+  date: IsoDate,
+): Promise<CycleRow | undefined> {
+  const { rows } = await tx.query<CycleRow>(
+    `SELECT ${CYCLE_COLUMNS}
+       FROM cycles
+      WHERE workspace_id = $1 AND start_date <= $2::date AND end_date >= $2::date`,
+    [workspaceId, date],
+  );
+  return rows[0];
+}
+
+/** O ciclo do workspace com esse mês de referência, se houver (BE-051). */
+export async function findCycleByReferenceMonth(
+  tx: Tx,
+  workspaceId: string,
+  referenceMonth: IsoDate,
+): Promise<CycleRow | undefined> {
+  const { rows } = await tx.query<CycleRow>(
+    `SELECT ${CYCLE_COLUMNS} FROM cycles WHERE workspace_id = $1 AND reference_month = $2::date`,
+    [workspaceId, referenceMonth],
+  );
+  return rows[0];
+}
+
+/** Data de fechamento gravada na fatura do cartão no ciclo, se a fatura existir (BE-051). */
+export async function findStatementClosingDate(
+  tx: Tx,
+  workspaceId: string,
+  accountId: string,
+  cycleId: string,
+): Promise<IsoDate | undefined> {
+  const { rows } = await tx.query<{ closing_date: IsoDate }>(
+    `SELECT closing_date FROM account_statements
+      WHERE workspace_id = $1 AND account_id = $2 AND cycle_id = $3`,
+    [workspaceId, accountId, cycleId],
+  );
+  return rows[0]?.closing_date;
+}
+
 /**
  * Ciclos que ainda aceitam escrita (`open` e `planned`), em ordem de data. São os que ganham fatura
  * quando um cartão é criado (BE-031).

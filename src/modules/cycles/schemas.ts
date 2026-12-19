@@ -119,3 +119,70 @@ export const ListCyclesQuery = z.strictObject({
 });
 
 export type ListCyclesInput = z.output<typeof ListCyclesQuery>;
+
+/** Query de `GET {ws}/cycles/suggest` (BE-051). */
+export const SuggestCycleQuery = z.strictObject({
+  date: date.describe('Data do lançamento (`YYYY-MM-DD`). Obrigatória.'),
+  account_id: uuid
+    .optional()
+    .describe(
+      'Conta do lançamento (opcional). Se for cartão de crédito, uma compra depois do ' +
+        'fechamento da fatura cai no ciclo seguinte. Conta de outro workspace dá ' +
+        '`422 INVALID_REFERENCE`.',
+    ),
+});
+
+export type SuggestCycleInput = z.output<typeof SuggestCycleQuery>;
+
+/** Resumo do ciclo sugerido (BE-051). */
+export const CycleSummary = Cycle.pick({
+  id: true,
+  label: true,
+  reference_month: true,
+  status: true,
+}).meta({ id: 'CycleSummary', description: 'Resumo de um ciclo: id, nome, mês e estado.' });
+
+export type CycleSummaryBody = z.output<typeof CycleSummary>;
+
+/** Motivo da sugestão de ciclo (BE-051). */
+export const SuggestReason = z
+  .enum(['date_in_cycle', 'after_card_closing', 'no_cycle_for_date'])
+  .describe(
+    '`date_in_cycle`: o ciclo que contém a data. `after_card_closing`: compra no cartão depois ' +
+      'do fechamento da fatura, vai para o ciclo seguinte (`cycle` pode ser `null` se ele ainda ' +
+      'não existe). `no_cycle_for_date`: nenhum ciclo contém a data.',
+  );
+
+export type SuggestReasonValue = z.output<typeof SuggestReason>;
+
+/** Resposta de `GET {ws}/cycles/suggest` (BE-051). */
+export const CycleSuggestion = z
+  .object({
+    cycle: CycleSummary.nullable().describe(
+      'O ciclo sugerido, ou `null` quando ele ainda não existe (o frontend oferece "criar ciclo").',
+    ),
+    reference_month: month.describe(
+      'Mês de referência do ciclo sugerido. Quando `cycle` é `null` por `no_cycle_for_date`, é ' +
+        'uma aproximação: o dia 1 do mês da data (a API não sabe em que dia os ciclos começam).',
+    ),
+    reason: SuggestReason,
+  })
+  .meta({
+    id: 'CycleSuggestion',
+    description: 'Em qual ciclo cai um lançamento, pela data e pelo cartão.',
+    examples: [
+      {
+        cycle: {
+          id: 'e4000000-0000-4000-8000-000000000003',
+          label: 'jan-fev-27',
+          reference_month: '2027-01-01',
+          status: 'planned',
+        },
+        reference_month: '2027-01-01',
+        reason: 'after_card_closing',
+      },
+      { cycle: null, reference_month: '2027-03-01', reason: 'no_cycle_for_date' },
+    ],
+  });
+
+export type CycleSuggestionBody = z.output<typeof CycleSuggestion>;
