@@ -9,6 +9,7 @@ import { asOwner } from './db.js';
  *   - makeAccount (BE-030 em diante), makeCategory (BE-035 em diante)
  *   - makeCycle (BE-031 em diante), makeTransaction (BE-033 em diante)
  *   - makePerson, makeSplitRule (BE-040 em diante)
+ *   - makeInstallmentPlan (BE-087 em diante)
  * Todas gravam com asOwner() (test/helpers/db.ts) e devolvem a linha criada.
  */
 export interface TestUser {
@@ -291,4 +292,48 @@ export async function makeSplitRule(
     );
   }
   return created;
+}
+
+export interface TestInstallmentPlan {
+  id: string;
+}
+
+/**
+ * Parcelamento no workspace (BE-087 em diante), sem lançamentos: as parcelas são geradas por
+ * `syncInstallments`. Padrão: R$ 280,63 em 10x, sem categoria nem regra.
+ */
+export async function makeInstallmentPlan(
+  ws: { id: string },
+  plan: {
+    account_id: string;
+    first_reference_month: string;
+    installments_count?: number;
+    installment_amount_cents?: number;
+    description?: string;
+    category_id?: string | null;
+    split_rule_id?: string | null;
+    purchase_date?: string | null;
+    cancelled?: boolean;
+  },
+): Promise<TestInstallmentPlan> {
+  const { rows } = await asOwner<TestInstallmentPlan>(
+    `INSERT INTO installment_plans (workspace_id, account_id, category_id, split_rule_id,
+                                    description, installment_amount_cents, installments_count,
+                                    first_reference_month, purchase_date, cancelled_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CASE WHEN $10 THEN now() END)
+     RETURNING id`,
+    [
+      ws.id,
+      plan.account_id,
+      plan.category_id ?? null,
+      plan.split_rule_id ?? null,
+      plan.description ?? 'Notebook',
+      plan.installment_amount_cents ?? 28063,
+      plan.installments_count ?? 10,
+      plan.first_reference_month,
+      plan.purchase_date ?? null,
+      plan.cancelled ?? false,
+    ],
+  );
+  return rows[0]!;
 }

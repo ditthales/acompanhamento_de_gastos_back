@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   addMonths,
   clampDay,
+  dayInCycle,
   daysInMonth,
   monthsBetween,
   statementClosingDate,
@@ -124,5 +125,29 @@ describe('monthsBetween (BE-050)', () => {
   it('negativo quando o primeiro vem antes', () => {
     expect(monthsBetween('2026-07-01', '2026-12-01')).toBe(-5);
     expect(monthsBetween('2026-11-01', '2027-02-01')).toBe(-3);
+  });
+});
+
+describe('dayInCycle (BE-087)', () => {
+  const dez = { start_date: '2026-12-05', end_date: '2027-01-04' };
+
+  it('dia depois do início cai no mesmo mês', () => {
+    expect(dayInCycle(dez, 15)).toBe('2026-12-15');
+    expect(dayInCycle(dez, 5)).toBe('2026-12-05');
+  });
+
+  it('dia antes do início cai no mês seguinte', () => {
+    expect(dayInCycle(dez, 3)).toBe('2027-01-03');
+    expect(dayInCycle(dez, 4)).toBe('2027-01-04');
+  });
+
+  it('passa do fim do ciclo: usa end_date', () => {
+    expect(dayInCycle({ start_date: '2026-12-05', end_date: '2026-12-20' }, 25)).toBe('2026-12-20');
+    expect(dayInCycle({ start_date: '2026-12-05', end_date: '2026-12-31' }, 2)).toBe('2026-12-31');
+  });
+
+  it('dia 31 limitado ao fim do mês', () => {
+    expect(dayInCycle({ start_date: '2027-02-01', end_date: '2027-02-28' }, 31)).toBe('2027-02-28');
+    expect(dayInCycle({ start_date: '2027-01-05', end_date: '2027-02-04' }, 31)).toBe('2027-01-31');
   });
 });
