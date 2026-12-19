@@ -9,7 +9,7 @@ import { asOwner } from './db.js';
  *   - makeAccount (BE-030 em diante), makeCategory (BE-035 em diante)
  *   - makeCycle (BE-031 em diante), makeTransaction (BE-033 em diante)
  *   - makePerson, makeSplitRule (BE-040 em diante)
- *   - makeInstallmentPlan (BE-087 em diante)
+ *   - makeInstallmentPlan (BE-087 em diante), makeRecurringTemplate (BE-094 em diante)
  * Todas gravam com asOwner() (test/helpers/db.ts) e devolvem a linha criada.
  */
 export interface TestUser {
@@ -333,6 +333,54 @@ export async function makeInstallmentPlan(
       plan.first_reference_month,
       plan.purchase_date ?? null,
       plan.cancelled ?? false,
+    ],
+  );
+  return rows[0]!;
+}
+
+export interface TestRecurringTemplate {
+  id: string;
+}
+
+/**
+ * Modelo recorrente no workspace (BE-094 em diante), sem lançamentos: eles são gerados por
+ * `applyRecurring`. Padrão: despesa "Condomínio" de R$ 650,00, sem dia, conta, categoria nem regra.
+ */
+export async function makeRecurringTemplate(
+  ws: { id: string },
+  template: {
+    starts_on_month: string;
+    ends_on_month?: string | null;
+    type?: 'expense' | 'income';
+    description?: string;
+    amount_cents?: number;
+    account_id?: string | null;
+    category_id?: string | null;
+    counterparty_person_id?: string | null;
+    split_rule_id?: string | null;
+    day_of_month?: number | null;
+    archived?: boolean;
+  },
+): Promise<TestRecurringTemplate> {
+  const { rows } = await asOwner<TestRecurringTemplate>(
+    `INSERT INTO recurring_templates (workspace_id, type, description, amount_cents, account_id,
+                                      category_id, counterparty_person_id, split_rule_id,
+                                      day_of_month, starts_on_month, ends_on_month, archived_at)
+     VALUES ($1, $2::entry_type, $3, $4, $5, $6, $7, $8, $9, $10, $11, CASE WHEN $12 THEN now() END)
+     RETURNING id`,
+    [
+      ws.id,
+      template.type ?? 'expense',
+      template.description ?? 'Condomínio',
+      template.amount_cents ?? 65000,
+      template.account_id ?? null,
+      template.category_id ?? null,
+      template.counterparty_person_id ?? null,
+      template.split_rule_id ?? null,
+      template.day_of_month ?? null,
+      template.starts_on_month,
+      template.ends_on_month ?? null,
+      template.archived ?? false,
     ],
   );
   return rows[0]!;
