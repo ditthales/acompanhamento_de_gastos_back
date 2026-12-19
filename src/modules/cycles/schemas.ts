@@ -740,3 +740,53 @@ export const CategoryTotals = z
   });
 
 export type CategoryTotalsBody = z.output<typeof CategoryTotals>;
+
+/** Fatura de um cartão num ciclo (BE-061; também a resposta de BE-062/BE-063). */
+export const Statement = z
+  .object({
+    id: uuid,
+    account_id: uuid.describe('O cartão.'),
+    account_name: z.string().describe('Nome do cartão.'),
+    closing_date: date.nullable().describe('Fechamento da fatura.'),
+    due_date: date.nullable().describe('Vencimento da fatura.'),
+    amount_cents: z
+      .number()
+      .int()
+      .describe('Soma das despesas do cartão no ciclo (estornos reduzem); 0 sem lançamentos.'),
+    transactions_count: z.number().int().describe('Quantidade de lançamentos somados.'),
+    settled_at: z.iso
+      .datetime({ offset: true })
+      .nullable()
+      .describe('Quando foi marcada como paga ("pg"); `null` se não foi.'),
+    settled_amount_cents: z
+      .number()
+      .int()
+      .nullable()
+      .describe('Valor efetivamente pago, quando informado.'),
+  })
+  .meta({
+    id: 'Statement',
+    description: 'Fatura de um cartão num ciclo, com valor e situação.',
+    examples: [
+      {
+        id: '60000000-0000-4000-8000-000000000001',
+        account_id: 'c2000000-0000-4000-8000-000000000001',
+        account_name: 'Inter',
+        closing_date: '2027-01-03',
+        due_date: '2027-01-10',
+        amount_cents: 412350,
+        transactions_count: 38,
+        settled_at: null,
+        settled_amount_cents: null,
+      },
+    ],
+  });
+
+export type StatementBody = z.output<typeof Statement>;
+
+/** Resposta de `GET {ws}/cycles/{id}/statements` (BE-061). */
+export const StatementList = z
+  .object({ items: z.array(Statement).describe('Pela ordem das contas (`sort_order`, nome).') })
+  .meta({ id: 'StatementList', description: 'As faturas dos cartões no ciclo.' });
+
+export type StatementListBody = z.output<typeof StatementList>;
