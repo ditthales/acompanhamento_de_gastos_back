@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  addDays,
   addMonths,
   clampDay,
   dayInCycle,
   daysInMonth,
+  defaultEnd,
+  defaultLabel,
   monthsBetween,
   statementClosingDate,
   statementDueDate,
@@ -149,5 +152,30 @@ describe('dayInCycle (BE-087)', () => {
   it('dia 31 limitado ao fim do mês', () => {
     expect(dayInCycle({ start_date: '2027-02-01', end_date: '2027-02-28' }, 31)).toBe('2027-02-28');
     expect(dayInCycle({ start_date: '2027-01-05', end_date: '2027-02-04' }, 31)).toBe('2027-01-31');
+  });
+});
+
+describe('datas padrão do ciclo (BE-052)', () => {
+  it('addDays atravessa mês e ano', () => {
+    expect(addDays('2027-01-04', 1)).toBe('2027-01-05');
+    expect(addDays('2026-12-31', 1)).toBe('2027-01-01');
+    expect(addDays('2027-03-01', -1)).toBe('2027-02-28');
+  });
+
+  it('defaultEnd: um mês depois menos um dia', () => {
+    expect(defaultEnd('2026-12-01')).toBe('2026-12-31');
+    expect(defaultEnd('2027-01-05')).toBe('2027-02-04');
+    expect(defaultEnd('2026-12-05')).toBe('2027-01-04');
+  });
+
+  it('defaultEnd de 31/01: 31/01 + 1 mês = 28/02, fim 27/02', () => {
+    expect(defaultEnd('2027-01-31')).toBe('2027-02-27');
+  });
+
+  it('defaultLabel', () => {
+    expect(defaultLabel('2026-12-01', '2026-12-31')).toBe('dez-26');
+    expect(defaultLabel('2026-11-05', '2026-12-04')).toBe('nov-dez-26');
+    expect(defaultLabel('2026-12-05', '2027-01-04')).toBe('dez-26-jan-27');
+    expect(defaultLabel('2027-01-05', '2027-02-04')).toBe('jan-fev-27');
   });
 });

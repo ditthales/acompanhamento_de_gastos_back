@@ -1,10 +1,26 @@
 // Regras de negócio. Recebe o `tx` da transação e chama o repositório.
 import type { Tx } from '../../db/tx.js';
-import { addMonths, statementClosingDate, type IsoDate } from '../../lib/dates.js';
+import {
+  addDays,
+  addMonths,
+  defaultEnd,
+  defaultLabel,
+  statementClosingDate,
+  statementDueDate,
+  type IsoDate,
+} from '../../lib/dates.js';
 import { ApiError, notFound } from '../../lib/errors.js';
 import { findAccount } from '../accounts/repository.js';
+import { syncInstallments } from '../installments/sync.js';
+import { applyRecurring } from '../recurring/apply.js';
 import {
+  closeCycle,
   findCycleByReferenceMonth,
+  findOpenCycleForUpdate,
+  insertCycle,
+  insertStatement,
+  listActiveCards,
+  previousCycleEnd,
   findCycleContaining,
   findCycleWithNeighbors,
   findStatementClosingDate,
@@ -12,6 +28,8 @@ import {
   type CycleRow,
 } from './repository.js';
 import type {
+  CreateCycleInput,
+  CreatedCycleBody,
   CycleBody,
   CycleDetailBody,
   CycleListBody,
@@ -117,5 +135,75 @@ export async function suggestCycle(
     cycle: toCycleSummary(base),
     reference_month: base.reference_month,
     reason: 'date_in_cycle',
+  };
+}
+
+/**
+ * `POST {ws}/cycles` (BE-052): abre um ciclo novo, o equivalente a "duplicar a aba". Tudo na
+ * transação da requisição: se qualquer passo falhar, nada é criado.
+ *
+ * 1. `status = open` com outro aberto: `409 OPEN_CYCLE_EXISTS`, ou fecha o atual se
+ *    `close_current` (antes do INSERT, por causa do índice único de `open`).
+ * 2. Datas padrão: começa no dia seguinte ao fim do ciclo anterior (ou no `reference_month`) e
+ *    termina um mês depois, menos um dia; nome padrão como as abas.
+ * 3. Uma fatura por cartão ativo, os recorrentes do mês (BE-094) e as parcelas do mês (BE-087).
+ */
+export async function createCycle(
+  tx: Tx,
+  workspaceId: string,
+  input: CreateCycleInput,
+): Promise<CreatedCycleBody> {
+  if (input.status === 'open') {
+    const current = await findOpenCycleForUpdate(tx, workspaceId);
+    if (current && !input.close_current) {
+      throw new ApiError(409, 'OPEN_CYCLE_EXISTS', undefined, [
+        { issue: 'open_cycle', cycle_id: current.id },
+      ]);
+    }
+    if (current) await closeCycle(tx, workspaceId, current.id);
+  }
+
+  const previousEnd = input.start_date
+    ? undefined
+    : await previousCycleEnd(tx, workspaceId, input.reference_month);
+  const start = input.start_date ?? (previousEnd ? addDays(previousEnd, 1) : input.reference_month);
+  const end = input.end_date ?? defaultEnd(start);
+  if (end < start) {
+    throw new ApiError(400, 'VALIDATION_ERROR', undefined, [
+      { field: 'end_date', issue: 'must not be before start_date' },
+    ]);
+  }
+
+  const row = await insertCycle(tx, workspaceId, {
+    id: input.id,
+    label: input.label ?? defaultLabel(start, end),
+    reference_month: input.reference_month,
+    start_date: start,
+    end_date: end,
+    status: input.status,
+    notes: input.notes ?? null,
+  });
+
+  let statements = 0;
+  for (const card of await listActiveCards(tx, workspaceId)) {
+    const closingDate = statementClosingDate(row, card);
+    const inserted = await insertStatement(tx, workspaceId, {
+      accountId: card.id,
+      cycleId: row.id,
+      closingDate,
+      dueDate: statementDueDate(closingDate, card),
+    });
+    if (inserted) statements++;
+  }
+  const recurring = await applyRecurring(tx, { wsId: workspaceId, cycleId: row.id });
+  const installments = await syncInstallments(tx, { wsId: workspaceId, cycleId: row.id });
+
+  return {
+    cycle: toCycle(row),
+    generated: {
+      statements,
+      recurring_transactions: recurring,
+      installment_transactions: installments.created,
+    },
   };
 }
