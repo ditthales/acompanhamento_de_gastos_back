@@ -216,3 +216,96 @@ export const CycleDetail = Cycle.extend({
 });
 
 export type CycleDetailBody = z.output<typeof CycleDetail>;
+
+/** Corpo de `POST {ws}/cycles` (BE-052). */
+export const CreateCycleBody = z
+  .strictObject({
+    id: uuid.optional().describe('Gerado pelo cliente (opcional). Repetido dá `409 DUPLICATE_ID`.'),
+    reference_month: month.describe(
+      'Dia 1 do mês em que o ciclo começa (`YYYY-MM-01`). Único no workspace ' +
+        '(`409 REFERENCE_MONTH_TAKEN`).',
+    ),
+    start_date: date
+      .optional()
+      .describe(
+        'Primeiro dia. Padrão: o dia seguinte ao fim do ciclo anterior; sem anterior, o próprio ' +
+          '`reference_month`.',
+      ),
+    end_date: date.optional().describe('Último dia. Padrão: `start_date` + 1 mês − 1 dia.'),
+    label: z
+      .string({ error: () => 'must be a string' })
+      .trim()
+      .min(1, 'must be at least 1 character')
+      .max(40, 'must be at most 40 characters')
+      .optional()
+      .describe('Nome do ciclo. Padrão: como as abas (`dez-26`, `nov-dez-26`, `dez-26-jan-27`).'),
+    status: z
+      .enum(['planned', 'open'], { error: () => "must be one of 'planned', 'open'" })
+      .default('planned')
+      .describe('`planned` (padrão) ou `open`. Só pode haver um `open` por workspace.'),
+    close_current: z
+      .boolean({ error: () => 'must be a boolean' })
+      .default(false)
+      .describe(
+        'Com `status = open`: fecha o ciclo aberto atual na mesma transação. Sem isso, havendo ' +
+          'um aberto, dá `409 OPEN_CYCLE_EXISTS`.',
+      ),
+    notes: z
+      .string({ error: () => 'must be a string' })
+      .max(1000, 'must be at most 1000 characters')
+      .nullable()
+      .optional()
+      .describe('Observações livres, até 1000 caracteres.'),
+  })
+  .refine((c) => !c.start_date || !c.end_date || c.end_date >= c.start_date, {
+    path: ['end_date'],
+    message: 'must not be before start_date',
+  })
+  .meta({
+    id: 'CreateCycle',
+    description: 'Abre um ciclo novo. Só `reference_month` é obrigatório.',
+    examples: [{ reference_month: '2027-01-01', status: 'planned' }],
+  });
+
+export type CreateCycleInput = z.output<typeof CreateCycleBody>;
+
+/** Resposta de `POST {ws}/cycles` (BE-052): o ciclo e o que foi gerado nele. */
+export const CreatedCycle = z
+  .object({
+    cycle: Cycle,
+    generated: z
+      .object({
+        statements: z.number().int().describe('Faturas criadas, uma por cartão ativo.'),
+        recurring_transactions: z
+          .number()
+          .int()
+          .describe('Lançamentos criados a partir dos recorrentes ativos no mês.'),
+        installment_transactions: z
+          .number()
+          .int()
+          .describe('Parcelas de parcelamentos que caem no mês.'),
+      })
+      .describe('Contadores do que o ciclo novo ganhou.'),
+  })
+  .meta({
+    id: 'CreatedCycle',
+    description: 'Ciclo criado, com as faturas, recorrentes e parcelas geradas.',
+    examples: [
+      {
+        cycle: {
+          id: 'e4000000-0000-4000-8000-000000000003',
+          label: 'jan-fev-27',
+          reference_month: '2027-01-01',
+          start_date: '2027-01-05',
+          end_date: '2027-02-04',
+          status: 'planned',
+          notes: null,
+          created_at: '2026-12-15T12:00:00Z',
+          closed_at: null,
+        },
+        generated: { statements: 6, recurring_transactions: 9, installment_transactions: 23 },
+      },
+    ],
+  });
+
+export type CreatedCycleBody = z.output<typeof CreatedCycle>;

@@ -1,9 +1,12 @@
 // Registra as rotas no Fastify: papel mínimo, schemas e chamada ao serviço. Sem SQL.
 import type { FastifyPluginCallback } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { created } from '../../lib/http.js';
 import { errorResponses, WsIdParams, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
 import {
+  CreateCycleBody,
+  CreatedCycle,
   CycleDetail,
   CycleList,
   CycleSuggestion,
@@ -38,6 +41,42 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       },
     },
     (req) => withWorkspace(req, ({ tx, ws }) => service.listCycles(tx, ws.id, req.query)),
+  );
+
+  app.post(
+    '/v1/workspaces/:workspaceId/cycles',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Abrir ciclo',
+        description:
+          'Abre um ciclo novo, o equivalente a "duplicar a aba". Só `reference_month` é ' +
+          'obrigatório: o ciclo começa no dia seguinte ao fim do anterior (ou no próprio mês, se ' +
+          'for o primeiro), termina um mês depois menos um dia e ganha o nome das abas. Na mesma ' +
+          'transação, cria uma fatura por cartão ativo, os lançamentos dos recorrentes ativos no ' +
+          'mês e as parcelas que caem nele; `generated` traz os contadores. `status: "open"` com ' +
+          'outro ciclo aberto dá `409 OPEN_CYCLE_EXISTS`, a menos que `close_current: true`, que ' +
+          'fecha o atual. Datas que cruzam outro ciclo dão `409 CYCLE_OVERLAP`; mês repetido, ' +
+          '`409 REFERENCE_MONTH_TAKEN`. Devolve `201` com o cabeçalho `Location`.',
+        tags: ['cycles'],
+        params: WsParams,
+        body: CreateCycleBody,
+        response: {
+          201: CreatedCycle,
+          ...errorResponses(400, 401, 403, 404, 409, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      const result = await withWorkspace(req, ({ tx, ws }) =>
+        service.createCycle(tx, ws.id, req.body),
+      );
+      return created(
+        reply,
+        `/v1/workspaces/${req.params.workspaceId}/cycles/${result.cycle.id}`,
+        result,
+      );
+    },
   );
 
   app.get(

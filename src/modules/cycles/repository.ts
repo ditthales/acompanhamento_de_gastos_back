@@ -97,6 +97,97 @@ export async function findCycleWithNeighbors(
   return rows[0];
 }
 
+/** O ciclo `open` do workspace, travado até o fim da transação (BE-052). */
+export async function findOpenCycleForUpdate(
+  tx: Tx,
+  workspaceId: string,
+): Promise<{ id: string } | undefined> {
+  const { rows } = await tx.query<{ id: string }>(
+    `SELECT id FROM cycles WHERE workspace_id = $1 AND status = 'open' FOR UPDATE`,
+    [workspaceId],
+  );
+  return rows[0];
+}
+
+/** Fecha o ciclo: `status = closed` e `closed_at = now()`. */
+export async function closeCycle(tx: Tx, workspaceId: string, cycleId: string): Promise<void> {
+  await tx.query(
+    `UPDATE cycles SET status = 'closed', closed_at = now() WHERE workspace_id = $1 AND id = $2`,
+    [workspaceId, cycleId],
+  );
+}
+
+/** O fim do ciclo anterior (maior `reference_month` menor que o dado), se houver (BE-052). */
+export async function previousCycleEnd(
+  tx: Tx,
+  workspaceId: string,
+  referenceMonth: IsoDate,
+): Promise<IsoDate | undefined> {
+  const { rows } = await tx.query<{ end_date: IsoDate }>(
+    `SELECT end_date FROM cycles
+      WHERE workspace_id = $1 AND reference_month < $2::date
+      ORDER BY reference_month DESC LIMIT 1`,
+    [workspaceId, referenceMonth],
+  );
+  return rows[0]?.end_date;
+}
+
+export interface InsertCycleInput {
+  id?: string | undefined;
+  label: string;
+  reference_month: IsoDate;
+  start_date: IsoDate;
+  end_date: IsoDate;
+  status: 'planned' | 'open';
+  notes: string | null;
+}
+
+/**
+ * Grava o ciclo (`id` do cliente ou gerado pelo banco). Datas que cruzam outro ciclo viram
+ * `409 CYCLE_OVERLAP`; mês repetido, `409 REFERENCE_MONTH_TAKEN` (BE-005).
+ */
+export async function insertCycle(
+  tx: Tx,
+  workspaceId: string,
+  input: InsertCycleInput,
+): Promise<CycleRow> {
+  const { rows } = await tx.query<CycleRow>(
+    `INSERT INTO cycles (id, workspace_id, label, reference_month, start_date, end_date, status,
+                         notes)
+     VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7::cycle_status, $8)
+     RETURNING ${CYCLE_COLUMNS}`,
+    [
+      input.id ?? null,
+      workspaceId,
+      input.label,
+      input.reference_month,
+      input.start_date,
+      input.end_date,
+      input.status,
+      input.notes,
+    ],
+  );
+  return rows[0]!;
+}
+
+/** Cartão ativo, com o que as datas da fatura precisam. */
+export interface ActiveCardRow {
+  id: string;
+  closing_day: number | null;
+  due_day: number | null;
+}
+
+/** Cartões de crédito não arquivados do workspace (BE-052: um por fatura do ciclo novo). */
+export async function listActiveCards(tx: Tx, workspaceId: string): Promise<ActiveCardRow[]> {
+  const { rows } = await tx.query<ActiveCardRow>(
+    `SELECT id, closing_day, due_day FROM accounts
+      WHERE workspace_id = $1 AND kind = 'credit_card' AND archived_at IS NULL
+      ORDER BY sort_order, id`,
+    [workspaceId],
+  );
+  return rows;
+}
+
 /** O ciclo do workspace que contém `date` (`start_date ≤ date ≤ end_date`), se houver (BE-051). */
 export async function findCycleContaining(
   tx: Tx,
