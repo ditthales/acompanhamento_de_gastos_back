@@ -369,3 +369,23 @@ export const UpdatedCycle = Cycle.extend({
 });
 
 export type UpdatedCycleBody = z.output<typeof UpdatedCycle>;
+
+/** Corpo (opcional) de `POST {ws}/cycles/{id}/open` (BE-055). */
+export const OpenCycleBody = z
+  .strictObject({
+    close_current: z
+      .boolean({ error: () => 'must be a boolean' })
+      .default(false)
+      .describe(
+        'Fecha o ciclo aberto atual na mesma transação. Sem isso, havendo outro aberto, dá ' +
+          '`409 OPEN_CYCLE_EXISTS`.',
+      ),
+  })
+  .nullish()
+  .meta({
+    id: 'OpenCycle',
+    description: 'Opções para tornar um ciclo planejado o atual. O corpo pode ser omitido.',
+    examples: [{ close_current: true }],
+  });
+
+export type OpenCycleInput = z.output<typeof OpenCycleBody>;
