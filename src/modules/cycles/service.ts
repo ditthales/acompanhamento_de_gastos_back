@@ -15,6 +15,11 @@ import { syncInstallments } from '../installments/sync.js';
 import { applyRecurring } from '../recurring/apply.js';
 import {
   closeCycle,
+  countTransactionsOutside,
+  findCycleForUpdate,
+  listUnpaidStatementsOfCycle,
+  updateCycle as updateCycleRow,
+  updateStatementDates,
   findCycleByReferenceMonth,
   findOpenCycleForUpdate,
   insertCycle,
@@ -28,6 +33,8 @@ import {
   type CycleRow,
 } from './repository.js';
 import type {
+  UpdateCycleInput,
+  UpdatedCycleBody,
   CreateCycleInput,
   CreatedCycleBody,
   CycleBody,
@@ -206,4 +213,52 @@ export async function createCycle(
       installment_transactions: installments.created,
     },
   };
+}
+
+/**
+ * `PATCH {ws}/cycles/{id}` (BE-054): edita `label`, `notes` e as datas.
+ *
+ * - Ciclo `closed`: só `label` e `notes` (datas dão `409 CYCLE_CLOSED`).
+ * - Datas que cruzam outro ciclo: `409 CYCLE_OVERLAP` (pelo banco); fim antes do início: `400`.
+ * - Datas mudaram: recalcula `closing_date`/`due_date` das faturas **não pagas** do ciclo e conta
+ *   os lançamentos que ficaram fora do intervalo (não são movidos).
+ */
+export async function updateCycle(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+  input: UpdateCycleInput,
+): Promise<UpdatedCycleBody> {
+  const current = await findCycleForUpdate(tx, workspaceId, cycleId);
+  if (!current) throw notFound();
+
+  const datesChanged = input.start_date !== undefined || input.end_date !== undefined;
+  if (datesChanged && current.status === 'closed') {
+    throw new ApiError(409, 'CYCLE_CLOSED', undefined, [
+      { field: input.start_date !== undefined ? 'start_date' : 'end_date', issue: 'cycle_closed' },
+    ]);
+  }
+  const start = input.start_date ?? current.start_date;
+  const end = input.end_date ?? current.end_date;
+  if (end < start) {
+    throw new ApiError(400, 'VALIDATION_ERROR', undefined, [
+      { field: 'end_date', issue: 'must not be before start_date' },
+    ]);
+  }
+
+  const row = await updateCycleRow(tx, workspaceId, cycleId, input);
+
+  let outside = 0;
+  if (datesChanged) {
+    for (const st of await listUnpaidStatementsOfCycle(tx, workspaceId, cycleId)) {
+      const closingDate = statementClosingDate(row, st);
+      await updateStatementDates(tx, workspaceId, st.id, {
+        closingDate,
+        dueDate: statementDueDate(closingDate, st),
+      });
+    }
+    outside = await countTransactionsOutside(tx, workspaceId, cycleId, start, end);
+  }
+
+  return { ...toCycle(row), transactions_outside_range: outside };
 }

@@ -309,3 +309,63 @@ export const CreatedCycle = z
   });
 
 export type CreatedCycleBody = z.output<typeof CreatedCycle>;
+
+/**
+ * Corpo de `PATCH {ws}/cycles/{id}` (BE-054). Todos opcionais; `{}` devolve o ciclo como está.
+ * `reference_month` e `status` não mudam por aqui (`400`): o status tem rotas próprias.
+ */
+export const UpdateCycleBody = z
+  .strictObject({
+    label: z
+      .string({ error: () => 'must be a string' })
+      .trim()
+      .min(1, 'must be at least 1 character')
+      .max(40, 'must be at most 40 characters')
+      .optional()
+      .describe('Nome novo. Pode mudar mesmo com o ciclo fechado.'),
+    notes: z
+      .string({ error: () => 'must be a string' })
+      .max(1000, 'must be at most 1000 characters')
+      .nullable()
+      .optional()
+      .describe('Observações, até 1000 caracteres. `null` apaga. Pode mudar com o ciclo fechado.'),
+    start_date: date.optional().describe('Novo primeiro dia. Ciclo fechado dá `409 CYCLE_CLOSED`.'),
+    end_date: date.optional().describe('Novo último dia. Ciclo fechado dá `409 CYCLE_CLOSED`.'),
+  })
+  .meta({
+    id: 'UpdateCycle',
+    description: 'Edita nome, notas e datas de um ciclo. Só os campos enviados mudam.',
+    examples: [{ notes: 'fatura do Inter atrasou' }, { end_date: '2027-01-06' }],
+  });
+
+export type UpdateCycleInput = z.output<typeof UpdateCycleBody>;
+
+/** Resposta de `PATCH {ws}/cycles/{id}` (BE-054). */
+export const UpdatedCycle = Cycle.extend({
+  transactions_outside_range: z
+    .number()
+    .int()
+    .describe(
+      'Lançamentos do ciclo cuja data ficou fora do novo intervalo. Eles **não** são movidos; o ' +
+        'frontend avisa. 0 quando as datas não mudaram.',
+    ),
+}).meta({
+  id: 'UpdatedCycle',
+  description: 'Ciclo editado, com quantos lançamentos ficaram fora das novas datas.',
+  examples: [
+    {
+      id: 'e4000000-0000-4000-8000-000000000001',
+      label: 'dez-26-jan-27',
+      reference_month: '2026-12-01',
+      start_date: '2026-12-05',
+      end_date: '2027-01-02',
+      status: 'open',
+      notes: null,
+      created_at: '2026-12-05T10:00:00Z',
+      closed_at: null,
+      transactions_outside_range: 2,
+    },
+  ],
+});
+
+export type UpdatedCycleBody = z.output<typeof UpdatedCycle>;
