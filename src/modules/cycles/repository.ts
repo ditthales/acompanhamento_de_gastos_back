@@ -120,6 +120,16 @@ export async function closeCycle(tx: Tx, workspaceId: string, cycleId: string): 
   return rows[0]!;
 }
 
+/** Reabre o ciclo (BE-057): volta a `planned`, com `closed_at = null`. Devolve a linha atualizada. */
+export async function reopenCycle(tx: Tx, workspaceId: string, cycleId: string): Promise<CycleRow> {
+  const { rows } = await tx.query<CycleRow>(
+    `UPDATE cycles SET status = 'planned', closed_at = NULL WHERE workspace_id = $1 AND id = $2
+     RETURNING ${CYCLE_COLUMNS}`,
+    [workspaceId, cycleId],
+  );
+  return rows[0]!;
+}
+
 /** Item pendente do checklist do ciclo (BE-056). */
 export interface PendingItemRow {
   item_kind: 'statement' | 'transaction' | 'receivable';

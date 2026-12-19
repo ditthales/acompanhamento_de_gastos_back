@@ -213,5 +213,28 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       ),
   );
 
+  app.post(
+    '/v1/workspaces/:workspaceId/cycles/:id/reopen',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Reabrir ciclo',
+        description:
+          'Reabre um ciclo fechado para corrigir algo (lançamento esquecido, valor errado). Ele ' +
+          'volta como `planned`, não como `open`, para não disputar com o ciclo atual, e ' +
+          '`closed_at` vira `null`. O frontend mostra "Reaberto" quando um ciclo `planned` é ' +
+          'anterior ao `open`. Ciclo que não está fechado dá `422 BUSINESS_RULE` ' +
+          '(`issue: "not_closed"`). Para fechar de novo, use `POST {ws}/cycles/{id}/close`.',
+        tags: ['cycles'],
+        params: WsIdParams,
+        response: {
+          200: Cycle,
+          ...errorResponses(401, 403, 404, 422, 429),
+        },
+      },
+    },
+    (req) => withWorkspace(req, ({ tx, ws }) => service.reopenCycle(tx, ws.id, req.params.id)),
+  );
+
   done();
 };
