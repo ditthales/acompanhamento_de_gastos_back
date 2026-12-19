@@ -2,12 +2,13 @@
 // fatura no mesmo formato.
 import type { Tx } from '../../db/tx.js';
 import type { IsoDate } from '../../lib/dates.js';
-import { notFound } from '../../lib/errors.js';
+import { ApiError, notFound } from '../../lib/errors.js';
 import { findCycleWithNeighbors } from './repository.js';
-import type { StatementBody, StatementListBody } from './schemas.js';
+import type { SettleStatementInput, StatementBody, StatementListBody } from './schemas.js';
 
 export interface StatementRow {
   id: string;
+  cycle_id: string;
   account_id: string;
   account_name: string;
   closing_date: IsoDate | null;
@@ -28,7 +29,7 @@ export async function statementRows(
   filter: { cycleId?: string; statementId?: string },
 ): Promise<StatementRow[]> {
   const { rows } = await tx.query<StatementRow>(
-    `SELECT s.id, s.account_id, a.name AS account_name, s.closing_date, s.due_date,
+    `SELECT s.id, s.cycle_id, s.account_id, a.name AS account_name, s.closing_date, s.due_date,
             s.settled_at, s.settled_amount_cents::int8 AS settled_amount_cents,
             COALESCE(SUM(t.amount_cents), 0)::int8 AS amount_cents,
             count(t.id)::int AS transactions_count
@@ -69,4 +70,46 @@ export async function listCycleStatements(
   if (!(await findCycleWithNeighbors(tx, workspaceId, cycleId))) throw notFound();
   const rows = await statementRows(tx, workspaceId, { cycleId });
   return { items: rows.map(toStatement) };
+}
+
+/**
+ * Garante que o ciclo aceita escrita: `closed` dá `409 CYCLE_CLOSED`. Trava o ciclo com
+ * `FOR SHARE` até o fim da transação, o que serializa com o fechamento (BE-056 usa `FOR UPDATE`).
+ * Versão provisória até a guarda geral de ciclo fechado (BE-064).
+ */
+export async function assertCycleWritable(tx: Tx, workspaceId: string, cycleId: string) {
+  const { rows } = await tx.query<{ status: string }>(
+    `SELECT status::text FROM cycles WHERE workspace_id = $1 AND id = $2 FOR SHARE`,
+    [workspaceId, cycleId],
+  );
+  if (rows[0]?.status === 'closed') throw new ApiError(409, 'CYCLE_CLOSED');
+}
+
+/**
+ * `POST {ws}/statements/{id}/settle` (BE-062): marca a fatura como paga (o `pg` do cartão). Sem
+ * `settled_amount_cents`, grava o valor atual da fatura; sem `settled_at`, agora. Já paga: devolve
+ * como está (o `WHERE settled_at IS NULL` mantém a idempotência mesmo com pedidos simultâneos).
+ * Ciclo fechado: `409 CYCLE_CLOSED`. Não existe no workspace: `404`.
+ */
+export async function settleStatement(
+  tx: Tx,
+  workspaceId: string,
+  statementId: string,
+  input: SettleStatementInput,
+): Promise<StatementBody> {
+  const current = (await statementRows(tx, workspaceId, { statementId }))[0];
+  if (!current) throw notFound();
+  await assertCycleWritable(tx, workspaceId, current.cycle_id);
+  if (current.settled_at) return toStatement(current);
+  await tx.query(
+    `UPDATE account_statements SET settled_at = $1, settled_amount_cents = $2
+      WHERE workspace_id = $3 AND id = $4 AND settled_at IS NULL`,
+    [
+      input?.settled_at ?? new Date(),
+      input?.settled_amount_cents ?? current.amount_cents,
+      workspaceId,
+      statementId,
+    ],
+  );
+  return toStatement((await statementRows(tx, workspaceId, { statementId }))[0]!);
 }

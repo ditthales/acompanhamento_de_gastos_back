@@ -790,3 +790,25 @@ export const StatementList = z
   .meta({ id: 'StatementList', description: 'As faturas dos cartões no ciclo.' });
 
 export type StatementListBody = z.output<typeof StatementList>;
+
+/** Corpo (opcional) de `POST {ws}/statements/{id}/settle` (BE-062). */
+export const SettleStatementBody = z
+  .strictObject({
+    settled_amount_cents: z
+      .number()
+      .int()
+      .optional()
+      .describe('Valor pago, em centavos. Padrão: o valor atual da fatura.'),
+    settled_at: z.iso
+      .datetime({ offset: true })
+      .optional()
+      .describe('Quando foi paga. Padrão: agora.'),
+  })
+  .nullish()
+  .meta({
+    id: 'SettleStatement',
+    description: 'Dados do pagamento da fatura. O corpo pode ser omitido.',
+    examples: [{}, { settled_amount_cents: 400000, settled_at: '2027-01-10T12:00:00Z' }],
+  });
+
+export type SettleStatementInput = z.output<typeof SettleStatementBody>;
