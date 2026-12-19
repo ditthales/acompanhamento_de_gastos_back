@@ -13,6 +13,8 @@ import {
   CycleList,
   CycleSuggestion,
   CycleSummary,
+  ChecklistQuery,
+  CycleChecklist,
   Cycle,
   ListCyclesQuery,
   OpenCycleBody,
@@ -158,6 +160,35 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       },
     },
     (req) => withWorkspace(req, ({ tx, ws }) => service.getCycleSummary(tx, ws.id, req.params.id)),
+  );
+
+  app.get(
+    '/v1/workspaces/:workspaceId/cycles/:id/checklist',
+    {
+      config: { minRole: 'viewer' },
+      schema: {
+        summary: 'Checklist do ciclo',
+        description:
+          'O checklist de despesas e receitas da planilha (a coluna `pg`): faturas de cartão, ' +
+          'lançamentos fora do cartão e valores a receber de pessoas, cada um com `is_settled`. ' +
+          'Cada item diz, por `item_kind`, como marcá-lo como pago: `statement` → ' +
+          '`POST {ws}/statements/{id}/settle`; `transaction` → `POST {ws}/transactions/{id}/settle`; ' +
+          '`receivable` → `POST {ws}/settlements` com o saldo. Pendentes primeiro, depois por ' +
+          'vencimento e nome. Filtros `type` e `pending_only`. O total pendente bate com o resumo ' +
+          '(`GET {ws}/cycles/{id}/summary`). Ciclo que não existe no workspace dá `404 NOT_FOUND`.',
+        tags: ['cycles'],
+        params: WsIdParams,
+        querystring: ChecklistQuery,
+        response: {
+          200: CycleChecklist,
+          ...errorResponses(400, 401, 404, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) =>
+        service.getCycleChecklist(tx, ws.id, req.params.id, req.query),
+      ),
   );
 
   app.patch(

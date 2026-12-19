@@ -495,3 +495,152 @@ export const CycleSummary = z
   });
 
 export type CycleSummaryBody = z.output<typeof CycleSummary>;
+
+/** Query de `GET {ws}/cycles/{id}/checklist` (BE-059). */
+export const ChecklistQuery = z.strictObject({
+  type: z
+    .enum(['expense', 'income'], { error: () => "must be one of 'expense', 'income'" })
+    .optional()
+    .describe('Só despesas (`expense`) ou só receitas (`income`). Sem ele, as duas listas.'),
+  pending_only: boolQuery.default(false).describe('`true` traz só os itens ainda não quitados.'),
+});
+
+export type ChecklistQueryInput = z.output<typeof ChecklistQuery>;
+
+const checklistBase = {
+  item_id: uuid,
+  label: z.string().describe('Nome do cartão, descrição do lançamento ou nome da pessoa.'),
+  type: z.enum(['expense', 'income']).describe('`expense` (a pagar) ou `income` (a receber).'),
+  due_date: date.nullable().describe('Vencimento, quando houver.'),
+  amount_cents: z.number().int().describe('Valor em centavos.'),
+  is_settled: z.boolean().describe('Já marcado como pago (a coluna `pg` da planilha).'),
+};
+
+/** Fatura de cartão no checklist (BE-059). Marca-se paga com `POST {ws}/statements/{id}/settle`. */
+export const ChecklistStatementItem = z
+  .object({
+    item_kind: z.literal('statement'),
+    ...checklistBase,
+    item_id: uuid.describe('Id da fatura (`account_statements.id`).'),
+    account_id: uuid.describe('O cartão.'),
+    settled_amount_cents: z
+      .number()
+      .int()
+      .nullable()
+      .describe('Valor efetivamente pago, quando difere da soma; `null` se não informado.'),
+  })
+  .meta({
+    id: 'ChecklistStatementItem',
+    description: 'Fatura de cartão. Marcar como paga: `POST {ws}/statements/{id}/settle`.',
+  });
+
+/** Lançamento fora do cartão (BE-059). Marca-se pago com `POST {ws}/transactions/{id}/settle`. */
+export const ChecklistTransactionItem = z
+  .object({
+    item_kind: z.literal('transaction'),
+    ...checklistBase,
+    item_id: uuid.describe('Id do lançamento (`transactions.id`).'),
+    account_id: uuid.nullable().describe('A conta, se houver.'),
+    category_id: uuid.nullable().describe('A categoria, se houver.'),
+  })
+  .meta({
+    id: 'ChecklistTransactionItem',
+    description:
+      'Conta, empréstimo ou receita fora do cartão. Marcar como pago: ' +
+      '`POST {ws}/transactions/{id}/settle`.',
+  });
+
+/** Valor a receber de uma pessoa (BE-059). Quita-se com `POST {ws}/settlements` pelo saldo. */
+export const ChecklistReceivableItem = z
+  .object({
+    item_kind: z.literal('receivable'),
+    ...checklistBase,
+    item_id: uuid.describe('Id da pessoa (`people.id`).'),
+    owed_cents: z.number().int().describe('Quanto a pessoa deve no ciclo (soma das partes).'),
+    settled_cents: z.number().int().describe('Quanto ela já acertou no ciclo.'),
+  })
+  .meta({
+    id: 'ChecklistReceivableItem',
+    description:
+      'Valor a receber de uma pessoa: `amount_cents = owed_cents − settled_cents`. Quitar: ' +
+      '`POST {ws}/settlements` com o saldo. Saldo negativo (eu devo a ela) vem como quitado.',
+  });
+
+export const ChecklistItem = z.discriminatedUnion('item_kind', [
+  ChecklistStatementItem,
+  ChecklistTransactionItem,
+  ChecklistReceivableItem,
+]);
+
+export type ChecklistItemBody = z.output<typeof ChecklistItem>;
+
+/** Resposta de `GET {ws}/cycles/{id}/checklist` (BE-059). */
+export const CycleChecklist = z
+  .object({
+    expenses: z
+      .array(ChecklistItem)
+      .describe('Despesas: pendentes primeiro, depois por vencimento e nome.'),
+    incomes: z
+      .array(ChecklistItem)
+      .describe('Receitas: pendentes primeiro, depois por vencimento e nome.'),
+  })
+  .meta({
+    id: 'CycleChecklist',
+    description:
+      'Checklist de despesas e receitas do ciclo (a coluna `pg` da planilha). Cada item diz, ' +
+      'por `item_kind`, como marcá-lo como pago.',
+    examples: [
+      {
+        expenses: [
+          {
+            item_kind: 'statement',
+            item_id: '60000000-0000-4000-8000-000000000001',
+            label: 'Inter',
+            type: 'expense',
+            due_date: '2027-01-10',
+            amount_cents: 412350,
+            is_settled: false,
+            account_id: 'c2000000-0000-4000-8000-000000000001',
+            settled_amount_cents: null,
+          },
+          {
+            item_kind: 'transaction',
+            item_id: '70000000-0000-4000-8000-000000000010',
+            label: 'Condomínio',
+            type: 'expense',
+            due_date: '2026-12-10',
+            amount_cents: 65000,
+            is_settled: true,
+            account_id: 'c2000000-0000-4000-8000-000000000003',
+            category_id: 'd3000000-0000-4000-8000-000000000002',
+          },
+        ],
+        incomes: [
+          {
+            item_kind: 'transaction',
+            item_id: '70000000-0000-4000-8000-000000000020',
+            label: 'Salário',
+            type: 'income',
+            due_date: '2026-12-05',
+            amount_cents: 900000,
+            is_settled: true,
+            account_id: 'c2000000-0000-4000-8000-000000000003',
+            category_id: 'd3000000-0000-4000-8000-000000000013',
+          },
+          {
+            item_kind: 'receivable',
+            item_id: 'a1000000-0000-4000-8000-000000000002',
+            label: 'Parceira',
+            type: 'income',
+            due_date: null,
+            amount_cents: 48210,
+            is_settled: false,
+            owed_cents: 68210,
+            settled_cents: 20000,
+          },
+        ],
+      },
+    ],
+  });
+
+export type CycleChecklistBody = z.output<typeof CycleChecklist>;
