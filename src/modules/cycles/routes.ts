@@ -12,6 +12,8 @@ import {
   CycleSuggestion,
   ListCyclesQuery,
   SuggestCycleQuery,
+  UpdateCycleBody,
+  UpdatedCycle,
 } from './schemas.js';
 import * as service from './service.js';
 
@@ -128,6 +130,32 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       },
     },
     (req) => withWorkspace(req, ({ tx, ws }) => service.getCycle(tx, ws.id, req.params.id)),
+  );
+
+  app.patch(
+    '/v1/workspaces/:workspaceId/cycles/:id',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Editar ciclo',
+        description:
+          'Edita `label`, `notes` (`null` apaga) e as datas. Só os campos enviados mudam; `{}` ' +
+          'devolve o ciclo como está. `reference_month` e `status` não mudam por aqui (`400`). ' +
+          'Ciclo fechado aceita só `label` e `notes`: datas dão `409 CYCLE_CLOSED`. Datas que ' +
+          'cruzam outro ciclo dão `409 CYCLE_OVERLAP`. Mudar datas recalcula fechamento e ' +
+          'vencimento das faturas não pagas; lançamentos que ficam fora do novo intervalo não são ' +
+          'movidos, e `transactions_outside_range` diz quantos são.',
+        tags: ['cycles'],
+        params: WsIdParams,
+        body: UpdateCycleBody,
+        response: {
+          200: UpdatedCycle,
+          ...errorResponses(400, 401, 403, 404, 409, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) => service.updateCycle(tx, ws.id, req.params.id, req.body)),
   );
 
   done();

@@ -4,6 +4,7 @@
 // `deleteWritableStatements`) e BE-034 o que o arquivamento precisa (`currentReferenceMonth`,
 // `deleteEmptyPlannedStatements`);
 // o módulo de ciclos (M4, BE-050 em diante) completa o resto.
+import { buildPatch } from '../../db/patch.js';
 import type { Tx } from '../../db/tx.js';
 import type { IsoDate } from '../../lib/dates.js';
 import type { CycleStatusValue } from './schemas.js';
@@ -186,6 +187,87 @@ export async function listActiveCards(tx: Tx, workspaceId: string): Promise<Acti
     [workspaceId],
   );
   return rows;
+}
+
+/** O ciclo do workspace, travado até o fim da transação (BE-054). */
+export async function findCycleForUpdate(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+): Promise<CycleRow | undefined> {
+  const { rows } = await tx.query<CycleRow>(
+    `SELECT ${CYCLE_COLUMNS} FROM cycles WHERE workspace_id = $1 AND id = $2 FOR UPDATE`,
+    [workspaceId, cycleId],
+  );
+  return rows[0];
+}
+
+export interface UpdateCycleFields {
+  label?: string | undefined;
+  notes?: string | null | undefined;
+  start_date?: IsoDate | undefined;
+  end_date?: IsoDate | undefined;
+}
+
+/**
+ * `PATCH` parcial do ciclo (BE-054): só os campos enviados mudam. Datas que cruzam outro ciclo
+ * viram `409 CYCLE_OVERLAP`. Sem campos, devolve a linha como está.
+ */
+export async function updateCycle(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+  fields: UpdateCycleFields,
+): Promise<CycleRow> {
+  const patch = buildPatch({ ...fields }, 3);
+  if (!patch) return (await findCycleForUpdate(tx, workspaceId, cycleId))!;
+  const { rows } = await tx.query<CycleRow>(
+    `UPDATE cycles SET ${patch.set} WHERE workspace_id = $1 AND id = $2
+     RETURNING ${CYCLE_COLUMNS}`,
+    [workspaceId, cycleId, ...patch.values],
+  );
+  return rows[0]!;
+}
+
+/** Fatura não paga do ciclo, com os dias do cartão (BE-054: recalcular as datas). */
+export interface UnpaidStatementRow {
+  id: string;
+  closing_day: number | null;
+  due_day: number | null;
+}
+
+/** Faturas não pagas (`settled_at IS NULL`) do ciclo, com os dias de fechamento e vencimento. */
+export async function listUnpaidStatementsOfCycle(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+): Promise<UnpaidStatementRow[]> {
+  const { rows } = await tx.query<UnpaidStatementRow>(
+    `SELECT s.id, a.closing_day, a.due_day
+       FROM account_statements s
+       JOIN accounts a ON a.workspace_id = s.workspace_id AND a.id = s.account_id
+      WHERE s.workspace_id = $1 AND s.cycle_id = $2 AND s.settled_at IS NULL
+      ORDER BY s.id`,
+    [workspaceId, cycleId],
+  );
+  return rows;
+}
+
+/** Lançamentos não excluídos do ciclo com `occurred_on` fora de `[start, end]` (BE-054). */
+export async function countTransactionsOutside(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+  start: IsoDate,
+  end: IsoDate,
+): Promise<number> {
+  const { rows } = await tx.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM transactions
+      WHERE workspace_id = $1 AND cycle_id = $2 AND deleted_at IS NULL
+        AND (occurred_on < $3::date OR occurred_on > $4::date)`,
+    [workspaceId, cycleId, start, end],
+  );
+  return rows[0]!.n;
 }
 
 /** O ciclo do workspace que contém `date` (`start_date ≤ date ≤ end_date`), se houver (BE-051). */
