@@ -16,6 +16,8 @@ import { applyRecurring } from '../recurring/apply.js';
 import {
   closeCycle,
   findCycleSummary,
+  listChecklistItems,
+  type ChecklistItemRow,
   reopenCycle as reopenCycleRow,
   countTransactionsOutside,
   findCycleForUpdate,
@@ -49,6 +51,9 @@ import type {
   CycleSuggestionBody,
   CycleRefBody,
   CycleSummaryBody,
+  ChecklistItemBody,
+  ChecklistQueryInput,
+  CycleChecklistBody,
   ListCyclesInput,
 } from './schemas.js';
 
@@ -90,6 +95,63 @@ export async function getCycleSummary(
   const row = await findCycleSummary(tx, workspaceId, cycleId);
   if (!row) throw notFound();
   return { cycle_id: cycleId, ...row };
+}
+
+/** Linha do checklist → item da API, só com os campos extras do seu `item_kind`. */
+function toChecklistItem(row: ChecklistItemRow): ChecklistItemBody {
+  const base = {
+    item_id: row.item_id,
+    label: row.label,
+    type: row.type,
+    due_date: row.due_date,
+    amount_cents: row.amount_cents,
+    is_settled: row.is_settled,
+  };
+  switch (row.item_kind) {
+    case 'statement':
+      return {
+        item_kind: 'statement',
+        ...base,
+        account_id: row.account_id!,
+        settled_amount_cents: row.settled_amount_cents,
+      };
+    case 'transaction':
+      return {
+        item_kind: 'transaction',
+        ...base,
+        account_id: row.account_id,
+        category_id: row.category_id,
+      };
+    case 'receivable':
+      return {
+        item_kind: 'receivable',
+        ...base,
+        owed_cents: row.owed_cents ?? 0,
+        settled_cents: row.settled_cents ?? 0,
+      };
+  }
+}
+
+/**
+ * `GET {ws}/cycles/{id}/checklist` (BE-059): o checklist do ciclo separado em `expenses` e
+ * `incomes`, na ordem da consulta. Filtros `type` e `pending_only`. Ciclo inexistente: `404`.
+ */
+export async function getCycleChecklist(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+  query: ChecklistQueryInput,
+): Promise<CycleChecklistBody> {
+  if (!(await findCycleWithNeighbors(tx, workspaceId, cycleId))) throw notFound();
+  const rows = await listChecklistItems(tx, workspaceId, cycleId, {
+    type: query.type,
+    pendingOnly: query.pending_only,
+  });
+  const items = rows.map(toChecklistItem);
+  return {
+    expenses: items.filter((i) => i.type === 'expense'),
+    incomes: items.filter((i) => i.type === 'income'),
+  };
 }
 
 /** `GET {ws}/cycles` (BE-050): mais novo primeiro, com filtros de estado e de mês. */
