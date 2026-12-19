@@ -113,3 +113,25 @@ export async function settleStatement(
   );
   return toStatement((await statementRows(tx, workspaceId, { statementId }))[0]!);
 }
+
+/**
+ * `DELETE {ws}/statements/{id}/settle` (BE-063): desfaz o `pg` da fatura (marcou errado):
+ * `settled_at` e `settled_amount_cents` voltam a `null`. Já não paga: `200` sem mudança. Ciclo
+ * fechado: `409 CYCLE_CLOSED`. Não existe no workspace: `404`.
+ */
+export async function unsettleStatement(
+  tx: Tx,
+  workspaceId: string,
+  statementId: string,
+): Promise<StatementBody> {
+  const current = (await statementRows(tx, workspaceId, { statementId }))[0];
+  if (!current) throw notFound();
+  await assertCycleWritable(tx, workspaceId, current.cycle_id);
+  if (!current.settled_at) return toStatement(current);
+  await tx.query(
+    `UPDATE account_statements SET settled_at = NULL, settled_amount_cents = NULL
+      WHERE workspace_id = $1 AND id = $2`,
+    [workspaceId, statementId],
+  );
+  return toStatement((await statementRows(tx, workspaceId, { statementId }))[0]!);
+}

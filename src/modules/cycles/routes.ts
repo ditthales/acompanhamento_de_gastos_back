@@ -28,7 +28,7 @@ import {
   UpdatedCycle,
 } from './schemas.js';
 import * as service from './service.js';
-import { listCycleStatements, settleStatement } from './statements.js';
+import { listCycleStatements, settleStatement, unsettleStatement } from './statements.js';
 
 /** Rotas de `{ws}/cycles` (BE-050 em diante). */
 export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
@@ -373,6 +373,28 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
     },
     (req) =>
       withWorkspace(req, ({ tx, ws }) => settleStatement(tx, ws.id, req.params.id, req.body)),
+  );
+
+  app.delete(
+    '/v1/workspaces/:workspaceId/statements/:id/settle',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Desfazer pagamento da fatura',
+        description:
+          'Desfaz o `pg` da fatura (marcou errado): `settled_at` e `settled_amount_cents` voltam ' +
+          'a `null`, e o valor volta a contar como pendente no resumo. Fatura que não está paga ' +
+          'devolve `200` sem mudança. Fatura de ciclo fechado dá `409 CYCLE_CLOSED`. Resposta no ' +
+          'formato de `GET {ws}/cycles/{id}/statements`.',
+        tags: ['statements'],
+        params: WsIdParams,
+        response: {
+          200: Statement,
+          ...errorResponses(400, 401, 403, 404, 409, 429),
+        },
+      },
+    },
+    (req) => withWorkspace(req, ({ tx, ws }) => unsettleStatement(tx, ws.id, req.params.id)),
   );
 
   done();
