@@ -270,6 +270,16 @@ export async function countTransactionsOutside(
   return rows[0]!.n;
 }
 
+/** Torna o ciclo `open` (BE-055). O chamador fecha o aberto antes (índice único de `open`). */
+export async function openCycle(tx: Tx, workspaceId: string, cycleId: string): Promise<CycleRow> {
+  const { rows } = await tx.query<CycleRow>(
+    `UPDATE cycles SET status = 'open' WHERE workspace_id = $1 AND id = $2
+     RETURNING ${CYCLE_COLUMNS}`,
+    [workspaceId, cycleId],
+  );
+  return rows[0]!;
+}
+
 /** O ciclo do workspace que contém `date` (`start_date ≤ date ≤ end_date`), se houver (BE-051). */
 export async function findCycleContaining(
   tx: Tx,

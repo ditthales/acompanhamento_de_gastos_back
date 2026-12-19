@@ -10,7 +10,9 @@ import {
   CycleDetail,
   CycleList,
   CycleSuggestion,
+  Cycle,
   ListCyclesQuery,
+  OpenCycleBody,
   SuggestCycleQuery,
   UpdateCycleBody,
   UpdatedCycle,
@@ -156,6 +158,30 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
     },
     (req) =>
       withWorkspace(req, ({ tx, ws }) => service.updateCycle(tx, ws.id, req.params.id, req.body)),
+  );
+
+  app.post(
+    '/v1/workspaces/:workspaceId/cycles/:id/open',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Tornar ciclo o atual',
+        description:
+          'Torna um ciclo `planned` o atual (`open`): a aba `(s)` vira `(a)`. Havendo outro ' +
+          'aberto, dá `409 OPEN_CYCLE_EXISTS`, a menos que `close_current: true`, que o fecha ' +
+          'antes, na mesma transação. Ciclo já aberto devolve `200` sem mudança. Ciclo fechado ' +
+          'dá `422 BUSINESS_RULE` (`issue: "use_reopen"`): use a reabertura. O corpo é opcional.',
+        tags: ['cycles'],
+        params: WsIdParams,
+        body: OpenCycleBody,
+        response: {
+          200: Cycle,
+          ...errorResponses(400, 401, 403, 404, 409, 422, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) => service.openCycle(tx, ws.id, req.params.id, req.body)),
   );
 
   done();

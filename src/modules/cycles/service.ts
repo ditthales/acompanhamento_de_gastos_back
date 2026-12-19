@@ -9,7 +9,7 @@ import {
   statementDueDate,
   type IsoDate,
 } from '../../lib/dates.js';
-import { ApiError, notFound } from '../../lib/errors.js';
+import { ApiError, businessRule, notFound } from '../../lib/errors.js';
 import { findAccount } from '../accounts/repository.js';
 import { syncInstallments } from '../installments/sync.js';
 import { applyRecurring } from '../recurring/apply.js';
@@ -22,6 +22,7 @@ import {
   updateStatementDates,
   findCycleByReferenceMonth,
   findOpenCycleForUpdate,
+  openCycle as openCycleRow,
   insertCycle,
   insertStatement,
   listActiveCards,
@@ -33,6 +34,7 @@ import {
   type CycleRow,
 } from './repository.js';
 import type {
+  OpenCycleInput,
   UpdateCycleInput,
   UpdatedCycleBody,
   CreateCycleInput,
@@ -146,6 +148,21 @@ export async function suggestCycle(
 }
 
 /**
+ * Antes de abrir um ciclo (BE-052, BE-055): havendo outro `open`, fecha-o se `closeCurrent`, senão
+ * `409 OPEN_CYCLE_EXISTS`. Fecha **antes** de abrir, por causa do índice único de `open`.
+ */
+async function closeOpenCycle(tx: Tx, workspaceId: string, closeCurrent: boolean) {
+  const current = await findOpenCycleForUpdate(tx, workspaceId);
+  if (!current) return;
+  if (!closeCurrent) {
+    throw new ApiError(409, 'OPEN_CYCLE_EXISTS', undefined, [
+      { issue: 'open_cycle', cycle_id: current.id },
+    ]);
+  }
+  await closeCycle(tx, workspaceId, current.id);
+}
+
+/**
  * `POST {ws}/cycles` (BE-052): abre um ciclo novo, o equivalente a "duplicar a aba". Tudo na
  * transação da requisição: se qualquer passo falhar, nada é criado.
  *
@@ -160,15 +177,7 @@ export async function createCycle(
   workspaceId: string,
   input: CreateCycleInput,
 ): Promise<CreatedCycleBody> {
-  if (input.status === 'open') {
-    const current = await findOpenCycleForUpdate(tx, workspaceId);
-    if (current && !input.close_current) {
-      throw new ApiError(409, 'OPEN_CYCLE_EXISTS', undefined, [
-        { issue: 'open_cycle', cycle_id: current.id },
-      ]);
-    }
-    if (current) await closeCycle(tx, workspaceId, current.id);
-  }
+  if (input.status === 'open') await closeOpenCycle(tx, workspaceId, input.close_current);
 
   const previousEnd = input.start_date
     ? undefined
@@ -261,4 +270,23 @@ export async function updateCycle(
   }
 
   return { ...toCycle(row), transactions_outside_range: outside };
+}
+
+/**
+ * `POST {ws}/cycles/{id}/open` (BE-055): torna um ciclo `planned` o atual. Já `open`: devolve como
+ * está. `closed`: `422 BUSINESS_RULE` (`use_reopen`). Outro aberto: `409 OPEN_CYCLE_EXISTS`, ou
+ * fecha-o com `close_current`.
+ */
+export async function openCycle(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+  input: OpenCycleInput,
+): Promise<CycleBody> {
+  const cycle = await findCycleForUpdate(tx, workspaceId, cycleId);
+  if (!cycle) throw notFound();
+  if (cycle.status === 'open') return toCycle(cycle);
+  if (cycle.status === 'closed') throw businessRule('use_reopen');
+  await closeOpenCycle(tx, workspaceId, input?.close_current ?? false);
+  return toCycle(await openCycleRow(tx, workspaceId, cycleId));
 }
