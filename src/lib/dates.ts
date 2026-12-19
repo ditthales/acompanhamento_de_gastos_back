@@ -99,3 +99,19 @@ export function monthsBetween(a: IsoDate, b: IsoDate): number {
   const y = parse(b);
   return (x.year - y.year) * 12 + (x.month - y.month);
 }
+
+/**
+ * Dia `day` dentro do ciclo: o primeiro dia `≥ start_date` cujo dia é `clampDay(day)`; se passar
+ * de `end_date`, `end_date`. Usado no vencimento de parcelas fora do cartão (BE-087) e dos
+ * recorrentes (BE-094). Ex.: ciclo 2026-12-05 → 2027-01-04, dia 15 → `2026-12-15`; dia 3 →
+ * `2027-01-03`.
+ */
+export function dayInCycle(
+  cycle: { start_date: IsoDate; end_date: IsoDate },
+  day: number,
+): IsoDate {
+  let candidate = onDay(cycle.start_date, day);
+  if (candidate < cycle.start_date)
+    candidate = onDay(addMonths(onDay(cycle.start_date, 1), 1), day);
+  return candidate > cycle.end_date ? cycle.end_date : candidate;
+}
