@@ -12,6 +12,7 @@ import {
   CycleDetail,
   CycleList,
   CycleSuggestion,
+  CycleSummary,
   Cycle,
   ListCyclesQuery,
   OpenCycleBody,
@@ -134,6 +135,29 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       },
     },
     (req) => withWorkspace(req, ({ tx, ws }) => service.getCycle(tx, ws.id, req.params.id)),
+  );
+
+  app.get(
+    '/v1/workspaces/:workspaceId/cycles/:id/summary',
+    {
+      config: { minRole: 'viewer' },
+      schema: {
+        summary: 'Resumo do ciclo',
+        description:
+          'O Resumo do mês da planilha: quanto falta receber (`pending_income_cents`), quanto ' +
+          'falta pagar (`pending_expense_cents`) e o saldo projetado, mais os totais e contagens ' +
+          'do checklist (faturas, contas e valores a receber de pessoas). Marcar um item como ' +
+          'pago reduz o `pending_*` pelo valor dele. Ciclo vazio devolve tudo 0. Ciclo que não ' +
+          'existe no workspace dá `404 NOT_FOUND`.',
+        tags: ['cycles'],
+        params: WsIdParams,
+        response: {
+          200: CycleSummary,
+          ...errorResponses(400, 401, 404, 429),
+        },
+      },
+    },
+    (req) => withWorkspace(req, ({ tx, ws }) => service.getCycleSummary(tx, ws.id, req.params.id)),
   );
 
   app.patch(

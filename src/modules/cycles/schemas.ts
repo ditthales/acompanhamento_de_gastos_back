@@ -134,15 +134,15 @@ export const SuggestCycleQuery = z.strictObject({
 
 export type SuggestCycleInput = z.output<typeof SuggestCycleQuery>;
 
-/** Resumo do ciclo sugerido (BE-051). */
-export const CycleSummary = Cycle.pick({
+/** Referência ao ciclo sugerido (BE-051). */
+export const CycleRef = Cycle.pick({
   id: true,
   label: true,
   reference_month: true,
   status: true,
-}).meta({ id: 'CycleSummary', description: 'Resumo de um ciclo: id, nome, mês e estado.' });
+}).meta({ id: 'CycleRef', description: 'Referência a um ciclo: id, nome, mês e estado.' });
 
-export type CycleSummaryBody = z.output<typeof CycleSummary>;
+export type CycleRefBody = z.output<typeof CycleRef>;
 
 /** Motivo da sugestão de ciclo (BE-051). */
 export const SuggestReason = z
@@ -158,7 +158,7 @@ export type SuggestReasonValue = z.output<typeof SuggestReason>;
 /** Resposta de `GET {ws}/cycles/suggest` (BE-051). */
 export const CycleSuggestion = z
   .object({
-    cycle: CycleSummary.nullable().describe(
+    cycle: CycleRef.nullable().describe(
       'O ciclo sugerido, ou `null` quando ele ainda não existe (o frontend oferece "criar ciclo").',
     ),
     reference_month: month.describe(
@@ -458,3 +458,40 @@ export const ClosedCycle = z
   });
 
 export type ClosedCycleBody = z.output<typeof ClosedCycle>;
+
+const cents = (description: string) => z.number().int().describe(description);
+
+/** Resposta de `GET {ws}/cycles/{id}/summary` (BE-058): o Resumo do mês da planilha. */
+export const CycleSummary = z
+  .object({
+    cycle_id: z.uuid(),
+    pending_income_cents: cents(
+      'Receitas ainda não recebidas (inclui valores a receber de pessoas).',
+    ),
+    pending_expense_cents: cents('Despesas ainda não pagas (faturas e contas).'),
+    projected_balance_cents: cents('`pending_income_cents − pending_expense_cents`.'),
+    total_income_cents: cents('Todas as receitas do ciclo, recebidas ou não.'),
+    total_expense_cents: cents('Todas as despesas do ciclo, pagas ou não.'),
+    pending_count: z.number().int().describe('Itens do checklist ainda não quitados.'),
+    items_count: z.number().int().describe('Total de itens do checklist.'),
+  })
+  .meta({
+    id: 'CycleSummary',
+    description:
+      'Resumo do mês: o que falta receber, o que falta pagar e o saldo projetado. Valores em ' +
+      'centavos; tudo 0 num ciclo vazio.',
+    examples: [
+      {
+        cycle_id: 'e4000000-0000-4000-8000-000000000001',
+        pending_income_cents: 1250000,
+        pending_expense_cents: 980000,
+        projected_balance_cents: 270000,
+        total_income_cents: 1400000,
+        total_expense_cents: 1210000,
+        pending_count: 9,
+        items_count: 17,
+      },
+    ],
+  });
+
+export type CycleSummaryBody = z.output<typeof CycleSummary>;

@@ -130,6 +130,47 @@ export async function reopenCycle(tx: Tx, workspaceId: string, cycleId: string):
   return rows[0]!;
 }
 
+/** Totais do Resumo do mês (BE-058), já com `NULL` → 0. */
+export interface CycleSummaryRow {
+  pending_income_cents: number;
+  pending_expense_cents: number;
+  projected_balance_cents: number;
+  total_income_cents: number;
+  total_expense_cents: number;
+  pending_count: number;
+  items_count: number;
+}
+
+/**
+ * Resumo do ciclo (BE-058) a partir das views `cycle_summary` e `cycle_checklist`. `undefined` se o
+ * ciclo não existe no workspace (as views não distinguem ciclo vazio de ciclo inexistente).
+ */
+export async function findCycleSummary(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+): Promise<CycleSummaryRow | undefined> {
+  const { rows } = await tx.query<CycleSummaryRow>(
+    `SELECT COALESCE(s.pending_income_cents, 0)::int8    AS pending_income_cents,
+            COALESCE(s.pending_expense_cents, 0)::int8   AS pending_expense_cents,
+            COALESCE(s.projected_balance_cents, 0)::int8 AS projected_balance_cents,
+            k.total_income_cents, k.total_expense_cents, k.pending_count, k.items_count
+       FROM cycles c
+       LEFT JOIN cycle_summary s ON s.workspace_id = c.workspace_id AND s.cycle_id = c.id
+       CROSS JOIN LATERAL (
+         SELECT COALESCE(SUM(amount_cents) FILTER (WHERE type = 'income'), 0)::int8  AS total_income_cents,
+                COALESCE(SUM(amount_cents) FILTER (WHERE type = 'expense'), 0)::int8 AS total_expense_cents,
+                (count(*) FILTER (WHERE NOT is_settled))::int                         AS pending_count,
+                count(*)::int                                                         AS items_count
+           FROM cycle_checklist
+          WHERE workspace_id = c.workspace_id AND cycle_id = c.id
+       ) k
+      WHERE c.workspace_id = $1 AND c.id = $2`,
+    [workspaceId, cycleId],
+  );
+  return rows[0];
+}
+
 /** Item pendente do checklist do ciclo (BE-056). */
 export interface PendingItemRow {
   item_kind: 'statement' | 'transaction' | 'receivable';
