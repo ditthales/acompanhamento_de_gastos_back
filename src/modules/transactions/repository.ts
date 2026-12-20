@@ -444,3 +444,32 @@ export async function softDeleteTransaction(
     transactionId,
   ]);
 }
+
+/** A fatura do cartão no ciclo, se existe (BE-075: o `statement_id` do erro). */
+export async function findStatementId(
+  tx: Tx,
+  workspaceId: string,
+  accountId: string,
+  cycleId: string,
+): Promise<string | null> {
+  const { rows } = await tx.query<{ id: string }>(
+    `SELECT id FROM account_statements
+      WHERE workspace_id = $1 AND account_id = $2 AND cycle_id = $3`,
+    [workspaceId, accountId, cycleId],
+  );
+  return rows[0]?.id ?? null;
+}
+
+/** Marca (`settledAt`) ou desmarca (`null`) o pagamento do lançamento (BE-075, BE-076). */
+export async function setTransactionSettledAt(
+  tx: Tx,
+  workspaceId: string,
+  transactionId: string,
+  settledAt: Date | string | null,
+): Promise<void> {
+  await tx.query('UPDATE transactions SET settled_at = $3 WHERE workspace_id = $1 AND id = $2', [
+    workspaceId,
+    transactionId,
+    settledAt,
+  ]);
+}

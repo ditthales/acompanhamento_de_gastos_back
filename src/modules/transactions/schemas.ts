@@ -420,3 +420,20 @@ export const UpdateTransactionBody = z
   });
 
 export type UpdateTransactionInput = z.output<typeof UpdateTransactionBody>;
+
+/** Corpo opcional de `POST {ws}/transactions/{id}/settle` (BE-075). */
+export const SettleTransactionBody = z
+  .strictObject({
+    settled_at: z.iso
+      .datetime({ offset: true, error: () => 'must be an ISO 8601 date-time with offset' })
+      .optional()
+      .describe('Quando foi paga ou recebida. Padrão: agora.'),
+  })
+  .nullish()
+  .meta({
+    id: 'SettleTransaction',
+    description: 'Dados do pagamento do lançamento. O corpo pode ser omitido.',
+    examples: [{}, { settled_at: '2026-12-10T12:00:00Z' }],
+  });
+
+export type SettleTransactionInput = z.output<typeof SettleTransactionBody>;
