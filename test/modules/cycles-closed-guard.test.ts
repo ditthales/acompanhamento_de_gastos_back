@@ -162,7 +162,26 @@ describe('guarda de ciclo fechado (BE-064)', () => {
       expect(res.statusCode).toBe(409);
       expect(res.json<{ error: { code: string } }>().error.code).toBe('CYCLE_CLOSED');
     });
-    it.todo('POST/DELETE {ws}/transactions/{id}/settle (BE-075/076): marcar e desmarcar pago');
+    it('POST {ws}/transactions/{id}/settle (BE-075): marcar pago no ciclo fechado', async () => {
+      const s = await setup();
+      // Fora do cartão: no cartão, o 422 settle_statement_instead vem antes da guarda.
+      const { rows } = await asOwnerUnguarded<{ id: string }>(
+        `INSERT INTO transactions (workspace_id, cycle_id, type, description, amount_cents,
+                                   occurred_on, due_date)
+         VALUES ($1, $2, 'expense', 'Luz', 20000, '2026-11-10', '2026-11-15') RETURNING id`,
+        [s.ws.id, s.nov.id],
+      );
+
+      const res = await app.inject({
+        method: 'POST',
+        url: `/v1/workspaces/${s.ana.workspaceId}/transactions/${rows[0]!.id}/settle`,
+        headers: await login(s.ana),
+      });
+
+      expect(res.statusCode).toBe(409);
+      expect(res.json<{ error: { code: string } }>().error.code).toBe('CYCLE_CLOSED');
+    });
+    it.todo('DELETE {ws}/transactions/{id}/settle (BE-076): desmarcar pago no ciclo fechado');
     it.todo('POST {ws}/settlements (BE-101): criar acerto no ciclo fechado');
     it.todo('DELETE {ws}/settlements/{id} (BE-102): apagar acerto do ciclo fechado');
     it('reabrir (BE-057) e criar lançamento (BE-071): 409 antes do reopen, 201 depois', async () => {

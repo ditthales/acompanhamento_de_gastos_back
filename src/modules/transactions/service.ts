@@ -13,9 +13,11 @@ import { validateManualShares, validateRefs } from './refs.js';
 import {
   findTransactionForUpdate,
   findTransactionRefs,
+  findStatementId,
   findTransactionRow,
   insertTransaction,
   listShareInputs,
+  setTransactionSettledAt,
   softDeleteTransaction,
   listTransactionRows,
   transactionTotals,
@@ -28,6 +30,7 @@ import {
 } from './repository.js';
 import type {
   CreateTransactionInput,
+  SettleTransactionInput,
   ListTransactionsInput,
   TransactionBody,
   TransactionDetailBody,
@@ -421,4 +424,44 @@ export async function deleteTransaction(
   if (cur.installment_plan_id) throw businessRule('managed_by_installment_plan');
   await assertCycleWritable(tx, workspaceId, cur.cycle_id);
   await softDeleteTransaction(tx, workspaceId, transactionId);
+}
+
+/**
+ * `POST {ws}/transactions/{id}/settle` (BE-075): o `pg` de uma conta avulsa ou receita. No cartão,
+ * quem é paga é a fatura: `422 settle_statement_instead` com o `statement_id` (ou `null`). Já
+ * pago: `200` sem mudança. Ciclo fechado: `409 CYCLE_CLOSED`.
+ */
+export async function settleTransaction(
+  tx: Tx,
+  workspaceId: string,
+  transactionId: string,
+  input: SettleTransactionInput,
+): Promise<TransactionBody> {
+  const cur = await findTransactionForUpdate(tx, workspaceId, transactionId);
+  if (!cur) throw notFound();
+  await rejectCreditCard(tx, workspaceId, cur);
+  await assertCycleWritable(tx, workspaceId, cur.cycle_id);
+  if (!cur.settled_at) {
+    await setTransactionSettledAt(tx, workspaceId, transactionId, input?.settled_at ?? new Date());
+  }
+  return (await loadTransaction(tx, workspaceId, transactionId))!;
+}
+
+/** Lançamento no cartão não se paga sozinho: `422 settle_statement_instead`, com a fatura. */
+async function rejectCreditCard(
+  tx: Tx,
+  workspaceId: string,
+  t: Pick<TransactionForUpdateRow, 'account_id' | 'cycle_id'>,
+): Promise<void> {
+  if (!t.account_id) return;
+  const { account } = await findTransactionRefs(tx, workspaceId, {
+    accountId: t.account_id,
+    categoryId: null,
+    personId: null,
+    ruleId: null,
+  });
+  if (account?.kind !== 'credit_card') return;
+  throw businessRule('settle_statement_instead', {
+    statement_id: await findStatementId(tx, workspaceId, account.id, t.cycle_id),
+  });
 }

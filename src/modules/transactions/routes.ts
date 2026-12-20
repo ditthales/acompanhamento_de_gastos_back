@@ -8,6 +8,7 @@ import { withWorkspace } from '../../plugins/workspace.js';
 import {
   CreateTransactionBody,
   ListTransactionsQuery,
+  SettleTransactionBody,
   Transaction,
   TransactionDetail,
   TransactionList,
@@ -157,6 +158,33 @@ export const transactionRoutes: FastifyPluginCallback = (instance, _opts, done) 
       await withWorkspace(req, ({ tx, ws }) => service.deleteTransaction(tx, ws.id, req.params.id));
       return reply.code(204).send(null);
     },
+  );
+
+  app.post(
+    '/v1/workspaces/:workspaceId/transactions/:id/settle',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Marcar lançamento como pago ou recebido',
+        description:
+          'O `pg` do checklist para uma conta avulsa (condomínio, luz) ou uma receita (salário). ' +
+          '`settled_at` é opcional (padrão: agora) e o corpo também. Já pago devolve `200` sem ' +
+          'mudança. **Cartão:** quem é paga é a fatura, então dá `422 settle_statement_instead` ' +
+          'com o `statement_id` (use `POST {ws}/statements/{id}/settle`). Ciclo fechado dá ' +
+          '`409 CYCLE_CLOSED`.',
+        tags: ['transactions'],
+        params: WsIdParams,
+        body: SettleTransactionBody,
+        response: {
+          200: Transaction,
+          ...errorResponses(400, 401, 403, 404, 409, 422, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) =>
+        service.settleTransaction(tx, ws.id, req.params.id, req.body),
+      ),
   );
 
   done();
