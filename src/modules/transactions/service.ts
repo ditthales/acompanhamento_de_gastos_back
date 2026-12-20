@@ -447,6 +447,24 @@ export async function settleTransaction(
   return (await loadTransaction(tx, workspaceId, transactionId))!;
 }
 
+/**
+ * `DELETE {ws}/transactions/{id}/settle` (BE-076): desfaz o `pg`. Cartão: `422
+ * settle_statement_instead` (quem é paga é a fatura). Já pendente: `200` sem mudança. Ciclo
+ * fechado: `409 CYCLE_CLOSED`.
+ */
+export async function unsettleTransaction(
+  tx: Tx,
+  workspaceId: string,
+  transactionId: string,
+): Promise<TransactionBody> {
+  const cur = await findTransactionForUpdate(tx, workspaceId, transactionId);
+  if (!cur) throw notFound();
+  await rejectCreditCard(tx, workspaceId, cur);
+  await assertCycleWritable(tx, workspaceId, cur.cycle_id);
+  if (cur.settled_at) await setTransactionSettledAt(tx, workspaceId, transactionId, null);
+  return (await loadTransaction(tx, workspaceId, transactionId))!;
+}
+
 /** Lançamento no cartão não se paga sozinho: `422 settle_statement_instead`, com a fatura. */
 async function rejectCreditCard(
   tx: Tx,
