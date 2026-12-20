@@ -1,2 +1,221 @@
 // Só SQL. Funções pequenas, nomeadas pelo que fazem.
-export {};
+import type { Tx } from '../../db/tx.js';
+import type { IsoDate } from '../../lib/dates.js';
+
+/** Linha de lançamento como a API precisa (sem as partes, que vêm de `load.ts`). */
+export interface TransactionRow {
+  id: string;
+  cycle_id: string;
+  type: 'expense' | 'income';
+  account_id: string | null;
+  category_id: string | null;
+  description: string;
+  amount_cents: number;
+  occurred_on: IsoDate;
+  due_date: IsoDate | null;
+  settled_at: Date | null;
+  is_settled: boolean;
+  counterparty_person_id: string | null;
+  split_rule_id: string | null;
+  my_amount_cents: number;
+  installment_plan_id: string | null;
+  installment_number: number | null;
+  installments_count: number | null;
+  recurring_template_id: string | null;
+  notes: string | null;
+  created_by: string | null;
+  created_at: Date;
+  updated_at: Date;
+  /** `created_at` com microssegundos, para o cursor (BE-070). */
+  created_at_text: string;
+}
+
+/** Filtros de `GET {ws}/transactions`, já normalizados pelo serviço. */
+export interface TransactionFilters {
+  cycleId?: string | undefined;
+  accountIds?: string[] | undefined;
+  accountNone?: boolean | undefined;
+  categoryIds?: string[] | undefined;
+  categoryNone?: boolean | undefined;
+  type?: 'expense' | 'income' | undefined;
+  personId?: string | undefined;
+  installments?: 'only' | 'exclude' | undefined;
+  pendingOnly?: boolean | undefined;
+  q?: string | undefined;
+  from?: IsoDate | undefined;
+  to?: IsoDate | undefined;
+}
+
+/** Posição na ordenação `(occurred_on, created_at, id) DESC`. */
+export interface TransactionCursor {
+  o: IsoDate;
+  c: string;
+  i: string;
+}
+
+/**
+ * `FROM` comum à página e aos totais. A view `transactions_effective` já tira os excluídos e dá
+ * `my_amount_cents`; a fatura do cartão (`st`) diz se o lançamento de cartão está pago.
+ */
+const FROM = `
+  FROM transactions_effective t
+  LEFT JOIN accounts a ON a.id = t.account_id
+  LEFT JOIN account_statements st
+         ON a.kind = 'credit_card' AND st.account_id = t.account_id AND st.cycle_id = t.cycle_id`;
+
+/**
+ * Pago: com fatura (cartão), a fatura está paga; sem fatura, `settled_at`. Não é o `COALESCE` da
+ * especificação: `st.settled_at IS NOT NULL` dá `false` (e não `NULL`) quando não há fatura, e o
+ * `COALESCE` nunca chegaria ao `settled_at` das outras contas.
+ */
+const IS_SETTLED = `CASE WHEN st.id IS NOT NULL THEN st.settled_at IS NOT NULL
+                         ELSE t.settled_at IS NOT NULL END`;
+
+/** `%`, `_` e `\` viram literais num `ILIKE`. */
+const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
+
+/** Monta o `WHERE` dos filtros; aplicado igual na página e nos totais. */
+function buildWhere(workspaceId: string, f: TransactionFilters) {
+  const params: unknown[] = [workspaceId];
+  const p = (v: unknown) => {
+    params.push(v);
+    return `$${params.length}`;
+  };
+  const conds = ['t.workspace_id = $1'];
+
+  if (f.cycleId) conds.push(`t.cycle_id = ${p(f.cycleId)}`);
+  if (f.accountIds || f.accountNone) {
+    conds.push(
+      `(t.account_id = ANY(${p(f.accountIds ?? [])}::uuid[])` +
+        (f.accountNone ? ' OR t.account_id IS NULL)' : ')'),
+    );
+  }
+  if (f.categoryIds || f.categoryNone) {
+    const ids = p(f.categoryIds ?? []);
+    conds.push(
+      `(t.category_id IN (SELECT id FROM categories
+                           WHERE workspace_id = $1
+                             AND (id = ANY(${ids}::uuid[]) OR parent_id = ANY(${ids}::uuid[])))` +
+        (f.categoryNone ? ' OR t.category_id IS NULL)' : ')'),
+    );
+  }
+  if (f.type) conds.push(`t.type = ${p(f.type)}::entry_type`);
+  if (f.personId) {
+    conds.push(
+      `EXISTS (SELECT 1 FROM transaction_shares sh
+                WHERE sh.transaction_id = t.id AND sh.person_id = ${p(f.personId)})`,
+    );
+  }
+  if (f.installments === 'only') conds.push('t.installment_plan_id IS NOT NULL');
+  if (f.installments === 'exclude') conds.push('t.installment_plan_id IS NULL');
+  if (f.pendingOnly) conds.push(`NOT ${IS_SETTLED}`);
+  if (f.q) {
+    conds.push(`unaccent(t.description) ILIKE '%' || unaccent(${p(escapeLike(f.q))}) || '%'`);
+  }
+  if (f.from) conds.push(`t.occurred_on >= ${p(f.from)}::date`);
+  if (f.to) conds.push(`t.occurred_on <= ${p(f.to)}::date`);
+
+  return { where: conds.join('\n    AND '), params, p };
+}
+
+/** Colunas do objeto Lançamento (menos as partes). */
+const COLUMNS = `
+  t.id, t.cycle_id, t.type::text AS type, t.account_id, t.category_id, t.description,
+  t.amount_cents::int8 AS amount_cents, t.occurred_on, t.due_date, t.settled_at,
+  ${IS_SETTLED} AS is_settled, t.counterparty_person_id, t.split_rule_id,
+  t.my_amount_cents::int8 AS my_amount_cents, t.installment_plan_id, t.installment_number,
+  p.installments_count::int AS installments_count, t.recurring_template_id, t.notes, t.created_by,
+  t.created_at, t.updated_at,
+  to_char(t.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_text`;
+
+/**
+ * Uma página de lançamentos em `(occurred_on, created_at, id) DESC`, depois do `cursor`. Busca
+ * `limit + 1` linhas: a sobra diz se há próxima página.
+ */
+export async function listTransactionRows(
+  tx: Tx,
+  workspaceId: string,
+  filters: TransactionFilters,
+  limit: number,
+  cursor?: TransactionCursor,
+): Promise<TransactionRow[]> {
+  const { where, params, p } = buildWhere(workspaceId, filters);
+  const after = cursor
+    ? `\n    AND (t.occurred_on, t.created_at, t.id) < (${p(cursor.o)}::date, ${p(cursor.c)}::timestamptz, ${p(cursor.i)}::uuid)`
+    : '';
+  const { rows } = await tx.query<TransactionRow>(
+    `SELECT ${COLUMNS}
+     ${FROM}
+       LEFT JOIN installment_plans p ON p.id = t.installment_plan_id
+      WHERE ${where}${after}
+      ORDER BY t.occurred_on DESC, t.created_at DESC, t.id DESC
+      LIMIT ${p(limit + 1)}`,
+    params,
+  );
+  return rows;
+}
+
+export interface TotalsRow {
+  account_id: string | null;
+  count: number;
+  amount_cents: number;
+  my_amount_cents: number;
+}
+
+/**
+ * Totais do filtro inteiro (sem cursor nem limite): o geral e por conta, com `GROUPING SETS`.
+ * `is_total` marca a linha do total geral. Por conta: ordem das contas, sem conta por último.
+ */
+export async function transactionTotals(
+  tx: Tx,
+  workspaceId: string,
+  filters: TransactionFilters,
+): Promise<{ total: TotalsRow; byAccount: TotalsRow[] }> {
+  const { where, params } = buildWhere(workspaceId, filters);
+  const { rows } = await tx.query<TotalsRow & { is_total: boolean }>(
+    `SELECT t.account_id, GROUPING(t.account_id) = 1 AS is_total,
+            count(*)::int AS count,
+            COALESCE(SUM(t.amount_cents), 0)::int8 AS amount_cents,
+            COALESCE(SUM(t.my_amount_cents), 0)::int8 AS my_amount_cents
+     ${FROM}
+      WHERE ${where}
+      GROUP BY GROUPING SETS ((), (t.account_id, a.sort_order, a.name))
+      ORDER BY GROUPING(t.account_id) DESC, a.sort_order NULLS LAST, a.name, t.account_id`,
+    params,
+  );
+  const strip = (r: TotalsRow & { is_total: boolean }): TotalsRow => ({
+    account_id: r.account_id,
+    count: r.count,
+    amount_cents: r.amount_cents,
+    my_amount_cents: r.my_amount_cents,
+  });
+  const totalRow = rows.find((r) => r.is_total);
+  return {
+    total: totalRow
+      ? strip(totalRow)
+      : { account_id: null, count: 0, amount_cents: 0, my_amount_cents: 0 },
+    byAccount: rows.filter((r) => !r.is_total).map(strip),
+  };
+}
+
+export interface ShareRow {
+  transaction_id: string;
+  person_id: string;
+  person_name: string;
+  amount_cents: number;
+}
+
+/** Partes dos lançamentos dados, numa consulta só, por nome da pessoa. */
+export async function listShares(tx: Tx, transactionIds: string[]): Promise<ShareRow[]> {
+  if (transactionIds.length === 0) return [];
+  const { rows } = await tx.query<ShareRow>(
+    `SELECT s.transaction_id, s.person_id, p.name AS person_name,
+            s.amount_cents::int8 AS amount_cents
+       FROM transaction_shares s
+       JOIN people p ON p.id = s.person_id
+      WHERE s.transaction_id = ANY($1::uuid[])
+      ORDER BY p.name, s.person_id`,
+    [transactionIds],
+  );
+  return rows;
+}
