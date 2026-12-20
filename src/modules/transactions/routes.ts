@@ -1,6 +1,7 @@
 // Registra as rotas no Fastify: papel mínimo, schemas e chamada ao serviço. Sem SQL.
 import type { FastifyPluginCallback } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { z } from 'zod';
 import { created } from '../../lib/http.js';
 import { errorResponses, WsIdParams, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
@@ -131,6 +132,31 @@ export const transactionRoutes: FastifyPluginCallback = (instance, _opts, done) 
       withWorkspace(req, ({ tx, ws }) =>
         service.updateTransaction(tx, ws.id, req.params.id, req.body),
       ),
+  );
+
+  app.delete(
+    '/v1/workspaces/:workspaceId/transactions/:id',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Excluir lançamento',
+        description:
+          'Exclui o lançamento (exclusão suave): ele some da lista, da fatura, do resumo, das ' +
+          'categorias e do saldo das pessoas. Desfazer: `POST {ws}/transactions/{id}/restore` ' +
+          'restaura o mesmo registro. **Parcela:** `422 managed_by_installment_plan` (cancele o ' +
+          'parcelamento). Ciclo fechado dá `409 CYCLE_CLOSED`; já excluído, `404`.',
+        tags: ['transactions'],
+        params: WsIdParams,
+        response: {
+          204: z.null().describe('Lançamento excluído.'),
+          ...errorResponses(400, 401, 403, 404, 409, 422, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      await withWorkspace(req, ({ tx, ws }) => service.deleteTransaction(tx, ws.id, req.params.id));
+      return reply.code(204).send(null);
+    },
   );
 
   done();

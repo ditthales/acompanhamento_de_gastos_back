@@ -432,3 +432,15 @@ export async function listShareInputs(
   );
   return rows;
 }
+
+/** Exclusão suave (BE-074): as partes ficam, e as views ignoram o lançamento excluído. */
+export async function softDeleteTransaction(
+  tx: Tx,
+  workspaceId: string,
+  transactionId: string,
+): Promise<void> {
+  await tx.query('UPDATE transactions SET deleted_at = now() WHERE workspace_id = $1 AND id = $2', [
+    workspaceId,
+    transactionId,
+  ]);
+}
