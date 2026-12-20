@@ -10,6 +10,7 @@ import {
   Transaction,
   TransactionDetail,
   TransactionList,
+  UpdateTransactionBody,
 } from './schemas.js';
 import * as service from './service.js';
 
@@ -101,6 +102,35 @@ export const transactionRoutes: FastifyPluginCallback = (instance, _opts, done) 
         transaction,
       );
     },
+  );
+
+  app.patch(
+    '/v1/workspaces/:workspaceId/transactions/:id',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Corrigir lançamento',
+        description:
+          'Corrige um lançamento, inclusive o ciclo (`cycle_id`). O ciclo atual e o de destino ' +
+          'precisam estar abertos ou planejados (`409 CYCLE_CLOSED`). Mudar valor, tipo ou regra ' +
+          'recalcula as partes pela regra; partes manuais que ficam inválidas com o novo valor ' +
+          'dão `422 shares_exceed_amount` (reenvie `shares`). `split_rule_id: null` com ' +
+          '`shares: []` deixa o gasto 100% meu. **Parcela:** só `notes` e `occurred_on`; o resto ' +
+          'é do parcelamento (`422 managed_by_installment_plan`). Referência já arquivada que não ' +
+          'mudou não dá erro. Demais erros como no `POST`.',
+        tags: ['transactions'],
+        params: WsIdParams,
+        body: UpdateTransactionBody,
+        response: {
+          200: Transaction,
+          ...errorResponses(400, 401, 403, 404, 409, 422, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) =>
+        service.updateTransaction(tx, ws.id, req.params.id, req.body),
+      ),
   );
 
   done();

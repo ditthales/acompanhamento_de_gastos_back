@@ -11,13 +11,19 @@ import { findInstallmentPlanSummary } from '../installments/repository.js';
 import { loadTransactions } from './load.js';
 import { validateManualShares, validateRefs } from './refs.js';
 import {
+  findTransactionForUpdate,
+  findTransactionRefs,
   findTransactionRow,
   insertTransaction,
+  listShareInputs,
   listTransactionRows,
   transactionTotals,
+  type AccountRefRow,
   type TransactionCursor,
   type TransactionFilters,
+  type TransactionForUpdateRow,
   type TransactionRow,
+  updateTransaction as updateTransactionRow,
 } from './repository.js';
 import type {
   CreateTransactionInput,
@@ -25,6 +31,7 @@ import type {
   TransactionBody,
   TransactionDetailBody,
   TransactionListBody,
+  UpdateTransactionInput,
 } from './schemas.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -237,16 +244,163 @@ export async function createTransaction(
     input.shares?.map((s) => ({ personId: s.person_id, amountCents: s.amount_cents })),
   );
 
-  if (account?.kind === 'credit_card') {
-    const cycle = (await findCycleWithNeighbors(tx, workspaceId, cycleId))!;
-    const closingDate = statementClosingDate(cycle, account);
-    await insertStatement(tx, workspaceId, {
-      accountId: account.id,
-      cycleId,
-      closingDate,
-      dueDate: statementDueDate(closingDate, account),
-    });
-  }
+  if (account?.kind === 'credit_card') await ensureStatement(tx, workspaceId, account, cycleId);
 
   return (await loadTransaction(tx, workspaceId, id))!;
+}
+
+/** Cartão sem fatura no ciclo ganha a fatura, para o lançamento aparecer no checklist. */
+async function ensureStatement(
+  tx: Tx,
+  workspaceId: string,
+  account: AccountRefRow,
+  cycleId: string,
+): Promise<void> {
+  const cycle = (await findCycleWithNeighbors(tx, workspaceId, cycleId))!;
+  const closingDate = statementClosingDate(cycle, account);
+  await insertStatement(tx, workspaceId, {
+    accountId: account.id,
+    cycleId,
+    closingDate,
+    dueDate: statementDueDate(closingDate, account),
+  });
+}
+
+/** Campos que uma parcela aceita no `PATCH`; o resto é do parcelamento (BE-083). */
+const INSTALLMENT_EDITABLE = new Set(['notes', 'occurred_on']);
+
+/**
+ * `PATCH {ws}/transactions/{id}` (BE-073): corrige um lançamento, inclusive o ciclo.
+ *
+ * 1. Parcela: só `notes` e `occurred_on` (`422 managed_by_installment_plan`, com `fields`).
+ * 2. O ciclo atual e o de destino aceitam escrita (`409 CYCLE_CLOSED`).
+ * 3. Estado final = atual + corpo; receita com valor negativo dá `400`.
+ * 4. Referências do estado final (`archived_reference` só nos campos alterados).
+ * 5. Divisão: as regras de BE-071 no estado final. `shares` sem `split_rule_id` substitui a regra;
+ *    tirar a regra sem mandar `shares` deixa 100% meu. Partes manuais que ficam inválidas com o
+ *    novo valor dão `422 shares_exceed_amount` (o cliente reenvia `shares`).
+ * 6. Pagamento: no cartão, `settled_at` nulo; `settled` informado vale fora dele; sem ele, mantém
+ *    (saindo do cartão, vale a regra de BE-071: sem `due_date`, pago).
+ * 7. Grava, refaz as partes quando valor, tipo, regra ou partes mudaram, e garante a fatura.
+ */
+export async function updateTransaction(
+  tx: Tx,
+  workspaceId: string,
+  transactionId: string,
+  input: UpdateTransactionInput,
+): Promise<TransactionBody> {
+  const cur = await findTransactionForUpdate(tx, workspaceId, transactionId);
+  if (!cur) throw notFound();
+  const changed = new Set(Object.keys(input));
+
+  if (cur.installment_plan_id) {
+    const fields = [...changed].filter((k) => !INSTALLMENT_EDITABLE.has(k));
+    if (fields.length > 0) throw businessRule('managed_by_installment_plan', { fields });
+  }
+
+  await assertCycleWritable(tx, workspaceId, cur.cycle_id);
+  const cycleId = input.cycle_id ?? cur.cycle_id;
+  if (cycleId !== cur.cycle_id) await assertCycleWritable(tx, workspaceId, cycleId);
+
+  const pick = <K extends keyof UpdateTransactionInput & keyof TransactionForUpdateRow>(k: K) =>
+    (input[k] === undefined ? cur[k] : input[k]) as NonNullable<UpdateTransactionInput[K]> | null;
+  const next = {
+    type: input.type ?? cur.type,
+    account_id: pick('account_id'),
+    category_id: pick('category_id'),
+    description: input.description ?? cur.description,
+    amount_cents: input.amount_cents ?? cur.amount_cents,
+    occurred_on: input.occurred_on ?? cur.occurred_on,
+    due_date: pick('due_date'),
+    counterparty_person_id: pick('counterparty_person_id'),
+    split_rule_id: pick('split_rule_id'),
+    notes: pick('notes'),
+  };
+  if (next.type === 'income' && next.amount_cents < 0) {
+    throw new ApiError(400, 'VALIDATION_ERROR', undefined, [
+      { field: 'amount_cents', issue: 'must be positive for income' },
+    ]);
+  }
+  // Partes manuais novas substituem a regra.
+  if (input.shares !== undefined && input.split_rule_id === undefined) next.split_rule_id = null;
+
+  const account = await validateRefs(
+    tx,
+    workspaceId,
+    {
+      type: next.type,
+      account_id: next.account_id,
+      category_id: next.category_id,
+      counterparty_person_id: next.counterparty_person_id,
+      split_rule_id: next.split_rule_id,
+    },
+    changed,
+  );
+
+  if (input.split_rule_id && input.shares?.length) {
+    throw businessRule('split_and_shares', { field: 'shares' });
+  }
+  const ruleRemoved = cur.split_rule_id !== null && next.split_rule_id === null;
+  const keptManual =
+    input.shares === undefined && next.split_rule_id === null && !ruleRemoved
+      ? await listShareInputs(tx, transactionId)
+      : [];
+  if (next.type === 'income' && (next.split_rule_id || input.shares?.length || keptManual.length)) {
+    throw businessRule('income_cannot_be_split', {
+      field: next.split_rule_id ? 'split_rule_id' : 'shares',
+    });
+  }
+  if (input.shares?.length) {
+    await validateManualShares(tx, workspaceId, next.amount_cents, input.shares);
+  } else if (keptManual.length > 0) {
+    await validateManualShares(tx, workspaceId, next.amount_cents, keptManual);
+  }
+
+  const curAccount = cur.account_id
+    ? await findTransactionRefs(tx, workspaceId, {
+        accountId: cur.account_id,
+        categoryId: null,
+        personId: null,
+        ruleId: null,
+      })
+    : undefined;
+  const wasCard = curAccount?.account?.kind === 'credit_card';
+  let settledAt: Date | null;
+  if (account?.kind === 'credit_card') {
+    if (input.settled === true)
+      throw businessRule('settle_statement_instead', { field: 'settled' });
+    settledAt = null;
+  } else if (input.settled !== undefined) {
+    settledAt = input.settled ? (cur.settled_at ?? new Date()) : null;
+  } else if (wasCard) {
+    settledAt = next.due_date ? null : new Date();
+  } else {
+    settledAt = cur.settled_at;
+  }
+
+  await updateTransactionRow(tx, workspaceId, transactionId, {
+    ...next,
+    cycle_id: cycleId,
+    settled_at: settledAt,
+  });
+
+  if (
+    next.split_rule_id &&
+    (changed.has('amount_cents') || changed.has('split_rule_id') || changed.has('type'))
+  ) {
+    await replaceShares(tx, workspaceId, transactionId, next.amount_cents, next.split_rule_id);
+  } else if (!next.split_rule_id && (input.shares !== undefined || ruleRemoved)) {
+    await replaceShares(
+      tx,
+      workspaceId,
+      transactionId,
+      next.amount_cents,
+      null,
+      (input.shares ?? []).map((s) => ({ personId: s.person_id, amountCents: s.amount_cents })),
+    );
+  }
+
+  if (account?.kind === 'credit_card') await ensureStatement(tx, workspaceId, account, cycleId);
+
+  return (await loadTransaction(tx, workspaceId, transactionId))!;
 }

@@ -20,11 +20,15 @@ export interface TransactionRefsInput {
  * `422 BUSINESS_RULE`: `archived_reference` (citada arquivada) e `category_scope_mismatch`
  * (categoria só de receita numa despesa, ou o contrário). Devolve a conta, para as regras de
  * pagamento e de fatura.
+ *
+ * `changed` (BE-073) limita o `archived_reference` aos campos alterados: lançamento antigo de
+ * conta arquivada continua editável na nota.
  */
 export async function validateRefs(
   tx: Tx,
   workspaceId: string,
   input: TransactionRefsInput,
+  changed?: ReadonlySet<string>,
 ): Promise<AccountRefRow | undefined> {
   const refs = await findTransactionRefs(tx, workspaceId, {
     accountId: input.account_id,
@@ -45,7 +49,7 @@ export async function validateRefs(
   if (missing.length > 0) throw new ApiError(422, 'INVALID_REFERENCE', undefined, missing);
 
   const problems: ErrorDetail[] = cited
-    .filter(([, , row]) => row?.archived)
+    .filter(([field, , row]) => row?.archived && (!changed || changed.has(field)))
     .map(([field]) => ({ field, issue: 'archived_reference' }));
   const scope = refs.category?.scope;
   if (scope && scope !== 'both' && scope !== input.type) {
@@ -66,7 +70,7 @@ export async function validateManualShares(
   tx: Tx,
   workspaceId: string,
   amountCents: number,
-  shares: ShareInputValue[],
+  shares: readonly ShareInputValue[],
 ): Promise<void> {
   const field = (i: number, name: string) => `shares.${i}.${name}`;
   const people = new Map(
