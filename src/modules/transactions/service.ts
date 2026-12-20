@@ -16,6 +16,7 @@ import {
   findTransactionRow,
   insertTransaction,
   listShareInputs,
+  softDeleteTransaction,
   listTransactionRows,
   transactionTotals,
   type AccountRefRow,
@@ -403,4 +404,21 @@ export async function updateTransaction(
   if (account?.kind === 'credit_card') await ensureStatement(tx, workspaceId, account, cycleId);
 
   return (await loadTransaction(tx, workspaceId, transactionId))!;
+}
+
+/**
+ * `DELETE {ws}/transactions/{id}` (BE-074): exclusão suave. Já excluído ou inexistente → `404`;
+ * parcela → `422 managed_by_installment_plan` (cancela-se o plano, BE-084); ciclo fechado →
+ * `409 CYCLE_CLOSED`. Desfazer é BE-077 (restaura o mesmo registro).
+ */
+export async function deleteTransaction(
+  tx: Tx,
+  workspaceId: string,
+  transactionId: string,
+): Promise<void> {
+  const cur = await findTransactionForUpdate(tx, workspaceId, transactionId);
+  if (!cur) throw notFound();
+  if (cur.installment_plan_id) throw businessRule('managed_by_installment_plan');
+  await assertCycleWritable(tx, workspaceId, cur.cycle_id);
+  await softDeleteTransaction(tx, workspaceId, transactionId);
 }

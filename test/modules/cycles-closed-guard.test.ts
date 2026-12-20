@@ -150,7 +150,18 @@ describe('guarda de ciclo fechado (BE-064)', () => {
       expect(res.statusCode).toBe(409);
       expect(res.json<{ error: { code: string } }>().error.code).toBe('CYCLE_CLOSED');
     });
-    it.todo('DELETE {ws}/transactions/{id} (BE-074): excluir lançamento do ciclo fechado');
+    it('DELETE {ws}/transactions/{id} (BE-074): excluir lançamento do ciclo fechado', async () => {
+      const s = await setup();
+
+      const res = await app.inject({
+        method: 'DELETE',
+        url: `/v1/workspaces/${s.ana.workspaceId}/transactions/${s.closedTx}`,
+        headers: await login(s.ana),
+      });
+
+      expect(res.statusCode).toBe(409);
+      expect(res.json<{ error: { code: string } }>().error.code).toBe('CYCLE_CLOSED');
+    });
     it.todo('POST/DELETE {ws}/transactions/{id}/settle (BE-075/076): marcar e desmarcar pago');
     it.todo('POST {ws}/settlements (BE-101): criar acerto no ciclo fechado');
     it.todo('DELETE {ws}/settlements/{id} (BE-102): apagar acerto do ciclo fechado');
