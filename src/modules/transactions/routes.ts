@@ -187,5 +187,28 @@ export const transactionRoutes: FastifyPluginCallback = (instance, _opts, done) 
       ),
   );
 
+  app.delete(
+    '/v1/workspaces/:workspaceId/transactions/:id/settle',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Desfazer pagamento do lançamento',
+        description:
+          'Desfaz o `pg` (marcou errado): `settled_at` volta a `null` e o item volta a pendente no ' +
+          'checklist e no resumo. Já pendente devolve `200` sem mudança. **Cartão:** `422 ' +
+          'settle_statement_instead` com o `statement_id` (use `DELETE ' +
+          '{ws}/statements/{id}/settle`). Ciclo fechado dá `409 CYCLE_CLOSED`.',
+        tags: ['transactions'],
+        params: WsIdParams,
+        response: {
+          200: Transaction,
+          ...errorResponses(400, 401, 403, 404, 409, 422, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) => service.unsettleTransaction(tx, ws.id, req.params.id)),
+  );
+
   done();
 };
