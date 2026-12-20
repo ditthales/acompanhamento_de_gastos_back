@@ -1,6 +1,6 @@
 // Schemas Zod de entrada e saída: fonte única para validação, tipos e OpenAPI.
 import { z } from 'zod';
-import { boolQuery, date, multi, uuid } from '../../lib/schemas.js';
+import { boolQuery, cents, date, multi, uuid } from '../../lib/schemas.js';
 
 const int = z.number().int();
 const timestamp = z.iso.datetime({ offset: true });
@@ -177,3 +177,139 @@ export const TransactionList = z
   });
 
 export type TransactionListBody = z.output<typeof TransactionList>;
+
+const MAX_AMOUNT = 1e11;
+
+/** Valor de lançamento: inteiro diferente de 0, em módulo até 10¹¹ centavos. */
+const amount = cents
+  .refine((v) => v !== 0, 'must not be 0')
+  .refine((v) => Math.abs(v) <= MAX_AMOUNT, 'must be at most 100000000000 in absolute value');
+
+/** Parte manual de outra pessoa (BE-071). */
+export const ShareInput = z.strictObject({
+  person_id: uuid,
+  amount_cents: amount.describe('Parte da pessoa, com o mesmo sinal do valor do lançamento.'),
+});
+
+export type ShareInputValue = z.output<typeof ShareInput>;
+
+/** Corpo de `POST {ws}/transactions` (BE-071). */
+export const CreateTransactionBody = z
+  .strictObject({
+    id: uuid.optional().describe('Gerado pelo cliente (opcional). Repetido dá `409 DUPLICATE_ID`.'),
+    type: z
+      .enum(['expense', 'income'], { error: () => "must be one of 'expense', 'income'" })
+      .describe('`expense` (despesa ou estorno) ou `income` (receita).'),
+    description: z
+      .string({ error: () => 'must be a string' })
+      .trim()
+      .min(1, 'must be at least 1 character')
+      .max(140, 'must be at most 140 characters'),
+    amount_cents: amount.describe('Diferente de 0. Negativo só em despesa: estorno ou crédito.'),
+    occurred_on: date.describe('Data da compra ou do lançamento.'),
+    cycle_id: uuid
+      .optional()
+      .describe('Ciclo. Sem ele, usa a sugestão de `GET {ws}/cycles/suggest` pela data e conta.'),
+    account_id: uuid.nullable().optional().describe('Conta ativa.'),
+    category_id: uuid
+      .nullable()
+      .optional()
+      .describe('Categoria ativa, de `scope` compatível com `type`.'),
+    due_date: date.nullable().optional().describe('Vencimento, para contas a vencer.'),
+    settled: z
+      .boolean({ error: () => 'must be a boolean' })
+      .optional()
+      .describe(
+        'Pago. Ausente: fora do cartão e sem `due_date` nasce pago; com `due_date`, pendente. ' +
+          'No cartão, `true` dá `422 settle_statement_instead` (pague a fatura).',
+      ),
+    counterparty_person_id: uuid
+      .nullable()
+      .optional()
+      .describe('Quem paga a receita (ex.: a mesada do pai) ou o beneficiário.'),
+    split_rule_id: uuid.nullable().optional().describe('Regra de divisão. Exclusivo com `shares`.'),
+    shares: z
+      .array(ShareInput)
+      .max(10, 'must have at most 10 items')
+      .optional()
+      .describe('Partes manuais das outras pessoas. Exclusivo com `split_rule_id`.'),
+    notes: z
+      .string({ error: () => 'must be a string' })
+      .max(1000, 'must be at most 1000 characters')
+      .nullable()
+      .optional(),
+  })
+  .superRefine((t, ctx) => {
+    if (t.type === 'income' && t.amount_cents < 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['amount_cents'],
+        message: 'must be positive for income',
+      });
+    }
+    const seen = new Set<string>();
+    t.shares?.forEach((s, i) => {
+      if (seen.has(s.person_id)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['shares', i, 'person_id'],
+          message: 'must not repeat a person',
+        });
+      }
+      seen.add(s.person_id);
+    });
+  })
+  .meta({
+    id: 'CreateTransaction',
+    description:
+      'Lança uma despesa, receita ou estorno. Parcelas e recorrentes não são criadas aqui: ' +
+      'nascem do plano e do ciclo.',
+    examples: [
+      {
+        type: 'expense',
+        description: 'Jantar aniversário',
+        amount_cents: 24000,
+        occurred_on: '2026-12-12',
+        account_id: 'c2000000-0000-4000-8000-000000000001',
+        category_id: 'd3000000-0000-4000-8000-000000000007',
+        split_rule_id: 'f5000000-0000-4000-8000-000000000001',
+      },
+      {
+        type: 'expense',
+        description: 'Condomínio',
+        amount_cents: 65000,
+        occurred_on: '2026-12-05',
+        due_date: '2026-12-10',
+        account_id: 'c2000000-0000-4000-8000-000000000003',
+        category_id: 'd3000000-0000-4000-8000-000000000002',
+      },
+      {
+        type: 'expense',
+        description: 'Estorno passagem',
+        amount_cents: -35000,
+        occurred_on: '2026-12-14',
+        account_id: 'c2000000-0000-4000-8000-000000000002',
+        category_id: 'd3000000-0000-4000-8000-000000000005',
+      },
+      {
+        type: 'expense',
+        description: 'Uber mãe',
+        amount_cents: 2350,
+        occurred_on: '2026-12-13',
+        account_id: 'c2000000-0000-4000-8000-000000000001',
+        category_id: 'd3000000-0000-4000-8000-000000000011',
+        shares: [{ person_id: 'a1000000-0000-4000-8000-000000000003', amount_cents: 2350 }],
+      },
+      {
+        type: 'income',
+        description: 'Mesada',
+        amount_cents: 50000,
+        occurred_on: '2026-12-05',
+        due_date: '2026-12-05',
+        counterparty_person_id: 'a1000000-0000-4000-8000-000000000004',
+        category_id: 'd3000000-0000-4000-8000-000000000014',
+      },
+    ],
+  });
+
+export type CreateTransactionInput = z.output<typeof CreateTransactionBody>;

@@ -1,16 +1,29 @@
 // Regras de negócio. Recebe o `tx` da transação e chama o repositório.
 import type { Tx } from '../../db/tx.js';
-import { ApiError } from '../../lib/errors.js';
+import { statementClosingDate, statementDueDate } from '../../lib/dates.js';
+import { ApiError, businessRule } from '../../lib/errors.js';
 import { isValidDate } from '../../lib/schemas.js';
+import { replaceShares } from '../split-rules/shares.js';
+import { assertCycleWritable } from '../cycles/guard.js';
+import { findCycleWithNeighbors, insertStatement } from '../cycles/repository.js';
+import { suggestCycle } from '../cycles/service.js';
 import { loadTransactions } from './load.js';
+import { validateManualShares, validateRefs } from './refs.js';
 import {
+  findTransactionRow,
+  insertTransaction,
   listTransactionRows,
   transactionTotals,
   type TransactionCursor,
   type TransactionFilters,
   type TransactionRow,
 } from './repository.js';
-import type { ListTransactionsInput, TransactionListBody } from './schemas.js';
+import type {
+  CreateTransactionInput,
+  ListTransactionsInput,
+  TransactionBody,
+  TransactionListBody,
+} from './schemas.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
@@ -92,4 +105,130 @@ export async function listTransactions(
       by_account: byAccount,
     },
   };
+}
+
+/** O lançamento no formato da API, com as partes. */
+export async function loadTransaction(
+  tx: Tx,
+  workspaceId: string,
+  transactionId: string,
+): Promise<TransactionBody | undefined> {
+  const row = await findTransactionRow(tx, workspaceId, transactionId);
+  return row ? (await loadTransactions(tx, [row]))[0] : undefined;
+}
+
+/**
+ * Ciclo do lançamento: o informado, ou a sugestão de BE-051 pela data e conta. Sem ciclo para a
+ * data: `422 BUSINESS_RULE` (`no_cycle_for_date`, com o `reference_month` sugerido).
+ */
+async function resolveCycle(
+  tx: Tx,
+  workspaceId: string,
+  input: Pick<CreateTransactionInput, 'cycle_id' | 'occurred_on' | 'account_id'>,
+): Promise<string> {
+  if (input.cycle_id) return input.cycle_id;
+  const suggestion = await suggestCycle(
+    tx,
+    workspaceId,
+    input.occurred_on,
+    input.account_id ?? undefined,
+  );
+  if (!suggestion.cycle) {
+    throw businessRule('no_cycle_for_date', {
+      field: 'occurred_on',
+      reference_month: suggestion.reference_month,
+    });
+  }
+  return suggestion.cycle.id;
+}
+
+/**
+ * `POST {ws}/transactions` (BE-071): lança uma despesa, receita ou estorno, numa transação:
+ *
+ * 1. ciclo (informado ou sugerido) e a guarda de ciclo fechado (`409 CYCLE_CLOSED`);
+ * 2. referências (`validateRefs`);
+ * 3. divisão: `split_rule_id` e `shares` juntos → `split_and_shares`; receita dividida →
+ *    `income_cannot_be_split`; partes manuais (`validateManualShares`);
+ * 4. pagamento: no cartão, `settled_at` sempre nulo (`settled: true` →
+ *    `settle_statement_instead`); fora dele, `settled` informado é respeitado, e sem ele nasce
+ *    pago se não tem `due_date`;
+ * 5. grava o lançamento e as partes (`replaceShares`, BE-045);
+ * 6. cartão sem fatura no ciclo (arquivado e desarquivado, por exemplo) ganha a fatura, para o
+ *    lançamento aparecer no checklist.
+ */
+export async function createTransaction(
+  tx: Tx,
+  workspaceId: string,
+  input: CreateTransactionInput,
+): Promise<TransactionBody> {
+  const cycleId = await resolveCycle(tx, workspaceId, input);
+  await assertCycleWritable(tx, workspaceId, cycleId);
+
+  const account = await validateRefs(tx, workspaceId, {
+    type: input.type,
+    account_id: input.account_id ?? null,
+    category_id: input.category_id ?? null,
+    counterparty_person_id: input.counterparty_person_id ?? null,
+    split_rule_id: input.split_rule_id ?? null,
+  });
+
+  if (input.split_rule_id && input.shares) {
+    throw businessRule('split_and_shares', { field: 'shares' });
+  }
+  if (input.type === 'income' && (input.split_rule_id || input.shares?.length)) {
+    throw businessRule('income_cannot_be_split', {
+      field: input.split_rule_id ? 'split_rule_id' : 'shares',
+    });
+  }
+  if (input.shares?.length) {
+    await validateManualShares(tx, workspaceId, input.amount_cents, input.shares);
+  }
+
+  let settledAt: Date | null;
+  if (account?.kind === 'credit_card') {
+    if (input.settled === true)
+      throw businessRule('settle_statement_instead', { field: 'settled' });
+    settledAt = null;
+  } else if (input.settled !== undefined) {
+    settledAt = input.settled ? new Date() : null;
+  } else {
+    settledAt = input.due_date ? null : new Date();
+  }
+
+  const id = await insertTransaction(tx, workspaceId, {
+    id: input.id,
+    cycle_id: cycleId,
+    type: input.type,
+    account_id: input.account_id ?? null,
+    category_id: input.category_id ?? null,
+    description: input.description,
+    amount_cents: input.amount_cents,
+    occurred_on: input.occurred_on,
+    due_date: input.due_date ?? null,
+    settled_at: settledAt,
+    counterparty_person_id: input.counterparty_person_id ?? null,
+    split_rule_id: input.split_rule_id ?? null,
+    notes: input.notes ?? null,
+  });
+  await replaceShares(
+    tx,
+    workspaceId,
+    id,
+    input.amount_cents,
+    input.split_rule_id ?? null,
+    input.shares?.map((s) => ({ personId: s.person_id, amountCents: s.amount_cents })),
+  );
+
+  if (account?.kind === 'credit_card') {
+    const cycle = (await findCycleWithNeighbors(tx, workspaceId, cycleId))!;
+    const closingDate = statementClosingDate(cycle, account);
+    await insertStatement(tx, workspaceId, {
+      accountId: account.id,
+      cycleId,
+      closingDate,
+      dueDate: statementDueDate(closingDate, account),
+    });
+  }
+
+  return (await loadTransaction(tx, workspaceId, id))!;
 }

@@ -1,9 +1,15 @@
 // Registra as rotas no Fastify: papel mínimo, schemas e chamada ao serviço. Sem SQL.
 import type { FastifyPluginCallback } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { created } from '../../lib/http.js';
 import { errorResponses, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
-import { ListTransactionsQuery, TransactionList } from './schemas.js';
+import {
+  CreateTransactionBody,
+  ListTransactionsQuery,
+  Transaction,
+  TransactionList,
+} from './schemas.js';
 import * as service from './service.js';
 
 /** Rotas de `{ws}/transactions` (BE-070 a BE-077). */
@@ -34,6 +40,45 @@ export const transactionRoutes: FastifyPluginCallback = (instance, _opts, done) 
       },
     },
     (req) => withWorkspace(req, ({ tx, ws }) => service.listTransactions(tx, ws.id, req.query)),
+  );
+
+  app.post(
+    '/v1/workspaces/:workspaceId/transactions',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Lançar despesa, receita ou estorno',
+        description:
+          'Lança um item. Sem `cycle_id`, vai para o ciclo sugerido pela data e pela conta (compra ' +
+          'no cartão depois do fechamento cai no ciclo seguinte); sem ciclo para a data dá ' +
+          '`422 no_cycle_for_date`. **Pagamento:** no cartão, quem é paga é a fatura (`settled: ' +
+          'true` dá `422 settle_statement_instead`); fora dele, sem `due_date` nasce pago (débito, ' +
+          'Pix) e com `due_date` nasce pendente; `settled` informado é respeitado. **Divisão:** ' +
+          '`split_rule_id` (partes pela regra) ou `shares` (partes manuais das outras pessoas, ' +
+          'mesmo sinal do valor, soma em módulo até o valor), nunca os dois; receita não se ' +
+          'divide. Ciclo fechado dá `409 CYCLE_CLOSED`. Erros de negócio em `422 BUSINESS_RULE`: ' +
+          '`no_cycle_for_date`, `settle_statement_instead`, `category_scope_mismatch`, ' +
+          '`archived_reference`, `split_and_shares`, `income_cannot_be_split`, ' +
+          '`person_archived`, `self_in_shares`, `share_sign`, `shares_exceed_amount`.',
+        tags: ['transactions'],
+        params: WsParams,
+        body: CreateTransactionBody,
+        response: {
+          201: Transaction,
+          ...errorResponses(400, 401, 403, 404, 409, 422, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      const transaction = await withWorkspace(req, ({ tx, ws }) =>
+        service.createTransaction(tx, ws.id, req.body),
+      );
+      return created(
+        reply,
+        `/v1/workspaces/${req.params.workspaceId}/transactions/${transaction.id}`,
+        transaction,
+      );
+    },
   );
 
   done();

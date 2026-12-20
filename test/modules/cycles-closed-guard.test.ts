@@ -111,16 +111,58 @@ describe('guarda de ciclo fechado (BE-064)', () => {
     });
 
     // Ligados pelas issues de cada endpoint (cada uma tem este teste na Definição de pronto).
-    it.todo('POST {ws}/transactions (BE-071): criar lançamento no ciclo fechado');
+    it('POST {ws}/transactions (BE-071): criar lançamento no ciclo fechado', async () => {
+      const s = await setup();
+
+      const res = await app.inject({
+        method: 'POST',
+        url: `/v1/workspaces/${s.ana.workspaceId}/transactions`,
+        headers: await login(s.ana),
+        payload: {
+          type: 'expense',
+          description: 'Atrasado',
+          amount_cents: 1000,
+          occurred_on: '2026-11-20',
+          cycle_id: s.nov.id,
+        },
+      });
+
+      expect(res.statusCode).toBe(409);
+      expect(res.json<{ error: { code: string } }>().error.code).toBe('CYCLE_CLOSED');
+    });
     it.todo('PATCH {ws}/transactions/{id} (BE-073): editar lançamento do ciclo fechado');
     it.todo('PATCH {ws}/transactions/{id} (BE-073): mover lançamento do aberto para o fechado');
     it.todo('DELETE {ws}/transactions/{id} (BE-074): excluir lançamento do ciclo fechado');
     it.todo('POST/DELETE {ws}/transactions/{id}/settle (BE-075/076): marcar e desmarcar pago');
     it.todo('POST {ws}/settlements (BE-101): criar acerto no ciclo fechado');
     it.todo('DELETE {ws}/settlements/{id} (BE-102): apagar acerto do ciclo fechado');
-    it.todo(
-      'reabrir (BE-057) e criar lançamento (BE-071): 409 antes do reopen, 201 depois (pendência do #46)',
-    );
+    it('reabrir (BE-057) e criar lançamento (BE-071): 409 antes do reopen, 201 depois', async () => {
+      const s = await setup();
+      const headers = await login(s.ana);
+      const create = () =>
+        app.inject({
+          method: 'POST',
+          url: `/v1/workspaces/${s.ana.workspaceId}/transactions`,
+          headers,
+          payload: {
+            type: 'expense',
+            description: 'Esquecido',
+            amount_cents: 1000,
+            occurred_on: '2026-11-20',
+          },
+        });
+
+      expect((await create()).statusCode).toBe(409);
+      const reopen = await app.inject({
+        method: 'POST',
+        url: `/v1/workspaces/${s.ana.workspaceId}/cycles/${s.nov.id}/reopen`,
+        headers,
+      });
+      expect(reopen.statusCode).toBe(200);
+      const res = await create();
+      expect(res.statusCode).toBe(201);
+      expect(res.json<{ cycle_id: string }>().cycle_id).toBe(s.nov.id);
+    });
   });
 
   describe('gatilho no banco (como app_user)', () => {
