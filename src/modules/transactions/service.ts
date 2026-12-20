@@ -1,12 +1,13 @@
 // Regras de negócio. Recebe o `tx` da transação e chama o repositório.
 import type { Tx } from '../../db/tx.js';
 import { statementClosingDate, statementDueDate } from '../../lib/dates.js';
-import { ApiError, businessRule } from '../../lib/errors.js';
+import { ApiError, businessRule, notFound } from '../../lib/errors.js';
 import { isValidDate } from '../../lib/schemas.js';
 import { replaceShares } from '../split-rules/shares.js';
 import { assertCycleWritable } from '../cycles/guard.js';
 import { findCycleWithNeighbors, insertStatement } from '../cycles/repository.js';
 import { suggestCycle } from '../cycles/service.js';
+import { findInstallmentPlanSummary } from '../installments/repository.js';
 import { loadTransactions } from './load.js';
 import { validateManualShares, validateRefs } from './refs.js';
 import {
@@ -22,6 +23,7 @@ import type {
   CreateTransactionInput,
   ListTransactionsInput,
   TransactionBody,
+  TransactionDetailBody,
   TransactionListBody,
 } from './schemas.js';
 
@@ -115,6 +117,22 @@ export async function loadTransaction(
 ): Promise<TransactionBody | undefined> {
   const row = await findTransactionRow(tx, workspaceId, transactionId);
   return row ? (await loadTransactions(tx, [row]))[0] : undefined;
+}
+
+/**
+ * `GET {ws}/transactions/{id}` (BE-072): o lançamento (excluído ou de outro workspace → `404`);
+ * se for parcela, com o resumo do plano.
+ */
+export async function getTransaction(
+  tx: Tx,
+  workspaceId: string,
+  transactionId: string,
+): Promise<TransactionDetailBody> {
+  const transaction = await loadTransaction(tx, workspaceId, transactionId);
+  if (!transaction) throw notFound();
+  if (!transaction.installment_plan_id) return transaction;
+  const plan = await findInstallmentPlanSummary(tx, workspaceId, transaction.installment_plan_id);
+  return plan ? { ...transaction, installment_plan: plan } : transaction;
 }
 
 /**

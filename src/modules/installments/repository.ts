@@ -189,3 +189,26 @@ export async function softDeleteTransactions(
     [workspaceId, transactionIds],
   );
 }
+
+/** Resumo de um plano para o detalhe da parcela (BE-072), cancelado ou não. */
+export interface InstallmentPlanSummaryRow {
+  id: string;
+  description: string;
+  installments_count: number;
+  installment_amount_cents: number;
+}
+
+export async function findInstallmentPlanSummary(
+  tx: Tx,
+  workspaceId: string,
+  planId: string,
+): Promise<InstallmentPlanSummaryRow | undefined> {
+  const { rows } = await tx.query<InstallmentPlanSummaryRow>(
+    `SELECT id, description, installments_count::int AS installments_count,
+            installment_amount_cents::int8 AS installment_amount_cents
+       FROM installment_plans
+      WHERE workspace_id = $1 AND id = $2`,
+    [workspaceId, planId],
+  );
+  return rows[0];
+}

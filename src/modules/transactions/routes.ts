@@ -2,12 +2,13 @@
 import type { FastifyPluginCallback } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { created } from '../../lib/http.js';
-import { errorResponses, WsParams } from '../../lib/schemas.js';
+import { errorResponses, WsIdParams, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
 import {
   CreateTransactionBody,
   ListTransactionsQuery,
   Transaction,
+  TransactionDetail,
   TransactionList,
 } from './schemas.js';
 import * as service from './service.js';
@@ -40,6 +41,27 @@ export const transactionRoutes: FastifyPluginCallback = (instance, _opts, done) 
       },
     },
     (req) => withWorkspace(req, ({ tx, ws }) => service.listTransactions(tx, ws.id, req.query)),
+  );
+
+  app.get(
+    '/v1/workspaces/:workspaceId/transactions/:id',
+    {
+      config: { minRole: 'viewer' },
+      schema: {
+        summary: 'Detalhar lançamento',
+        description:
+          'Um lançamento, para a tela de edição. Se for parcela, traz `installment_plan` (descrição, ' +
+          'total de parcelas e valor de cada uma) para mostrar "6/10 de Notebook" e levar à ' +
+          'edição do plano. Excluído ou de outro workspace dá `404`.',
+        tags: ['transactions'],
+        params: WsIdParams,
+        response: {
+          200: TransactionDetail,
+          ...errorResponses(400, 401, 404, 429),
+        },
+      },
+    },
+    (req) => withWorkspace(req, ({ tx, ws }) => service.getTransaction(tx, ws.id, req.params.id)),
   );
 
   app.post(
