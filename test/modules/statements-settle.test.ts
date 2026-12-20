@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { App } from '../../src/app.js';
 import { buildTestApp, login } from '../helpers/app.js';
-import { asOwner, resetDb } from '../helpers/db.js';
+import { asOwner, resetDb, asOwnerUnguarded } from '../helpers/db.js';
 import {
   addMember,
   makeAccount,
@@ -63,12 +63,12 @@ describe('POST {ws}/statements/{id}/settle (BE-062)', () => {
     const ws = { id: ana.workspaceId };
     const cycle = await makeCycle(ws, { start_date: '2026-12-05', end_date: '2027-01-04', status });
     const inter = await makeAccount(ws, { name: 'Inter', kind: 'credit_card', closing_day: 3 });
-    const { rows } = await asOwner<{ id: string }>(
+    const { rows } = await asOwnerUnguarded<{ id: string }>(
       `INSERT INTO account_statements (workspace_id, account_id, cycle_id, closing_date, due_date)
        VALUES ($1, $2, $3, '2027-01-03', '2027-01-10') RETURNING id`,
       [ws.id, inter.id, cycle.id],
     );
-    await asOwner(
+    await asOwnerUnguarded(
       `INSERT INTO transactions (workspace_id, cycle_id, type, account_id, description,
                                  amount_cents, occurred_on)
        VALUES ($1, $2, 'expense', $3, 'Mercado', 300000, '2026-12-10'),

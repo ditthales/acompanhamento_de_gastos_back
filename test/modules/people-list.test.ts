@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { App } from '../../src/app.js';
 import { buildTestApp, login } from '../helpers/app.js';
-import { asOwner, resetDb } from '../helpers/db.js';
+import { asOwner, resetDb, asOwnerUnguarded } from '../helpers/db.js';
 import { addMember, makeRegisteredUser, makeUser } from '../helpers/factories.js';
 
 interface PersonItem {
@@ -62,12 +62,12 @@ describe('GET {ws}/people (BE-023)', () => {
     personId: string,
     cents: number,
   ) => {
-    const { rows } = await asOwner<{ id: string }>(
+    const { rows } = await asOwnerUnguarded<{ id: string }>(
       `INSERT INTO transactions (workspace_id, cycle_id, type, description, amount_cents, occurred_on)
        VALUES ($1, $2, 'expense', 'Mercado', $3, '2026-11-10') RETURNING id`,
       [workspaceId, cycleId, cents],
     );
-    await asOwner(
+    await asOwnerUnguarded(
       `INSERT INTO transaction_shares (workspace_id, transaction_id, person_id, amount_cents)
        VALUES ($1, $2, $3, $4)`,
       [workspaceId, rows[0]!.id, personId, cents],
@@ -82,7 +82,7 @@ describe('GET {ws}/people (BE-023)', () => {
     personId: string,
     cents: number,
   ) =>
-    asOwner(
+    asOwnerUnguarded(
       `INSERT INTO settlements (workspace_id, person_id, cycle_id, amount_cents, settled_on)
        VALUES ($1, $2, $3, $4, '2026-11-20')`,
       [workspaceId, personId, cycleId, cents],
@@ -184,7 +184,7 @@ describe('GET {ws}/people (BE-023)', () => {
     await addSettlement(ws, nov, mae!, 50);
     // Parceira: só um lançamento excluído, que não conta.
     const excluido = await addShare(ws, nov, parceira!, 999);
-    await asOwner('UPDATE transactions SET deleted_at = now() WHERE id = $1', [excluido]);
+    await asOwnerUnguarded('UPDATE transactions SET deleted_at = now() WHERE id = $1', [excluido]);
 
     const { items } = (await list(ana, ws)).json<{ items: PersonItem[] }>();
 
