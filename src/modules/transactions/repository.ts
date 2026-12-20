@@ -219,3 +219,135 @@ export async function listShares(tx: Tx, transactionIds: string[]): Promise<Shar
   );
   return rows;
 }
+
+/** Um lançamento (não excluído) do workspace, no formato da API, sem as partes. */
+export async function findTransactionRow(
+  tx: Tx,
+  workspaceId: string,
+  transactionId: string,
+): Promise<TransactionRow | undefined> {
+  const { rows } = await tx.query<TransactionRow>(
+    `SELECT ${COLUMNS}
+     ${FROM}
+       LEFT JOIN installment_plans p ON p.id = t.installment_plan_id
+      WHERE t.workspace_id = $1 AND t.id = $2`,
+    [workspaceId, transactionId],
+  );
+  return rows[0];
+}
+
+/** Referência citada por um lançamento: existe no workspace e está arquivada? */
+export interface RefRow {
+  id: string;
+  archived: boolean;
+}
+
+/** Conta citada por um lançamento (BE-071/073): tipo e dias, para fatura e pagamento. */
+export interface AccountRefRow extends RefRow {
+  kind: string;
+  closing_day: number | null;
+  due_day: number | null;
+}
+
+/** Categoria citada por um lançamento: o `scope` decide se serve para o `type`. */
+export interface CategoryRefRow extends RefRow {
+  scope: 'expense' | 'income' | 'both';
+}
+
+/**
+ * Conta, categoria, pessoa contraparte e regra citadas por um lançamento, travadas com
+ * `FOR SHARE` até o fim da transação (ninguém as arquiva no meio da gravação). `undefined` =
+ * não existe no workspace.
+ */
+export async function findTransactionRefs(
+  tx: Tx,
+  workspaceId: string,
+  ids: {
+    accountId: string | null;
+    categoryId: string | null;
+    personId: string | null;
+    ruleId: string | null;
+  },
+): Promise<{
+  account: AccountRefRow | undefined;
+  category: CategoryRefRow | undefined;
+  person: RefRow | undefined;
+  rule: RefRow | undefined;
+}> {
+  const one = async <R extends RefRow>(sql: string, id: string | null) =>
+    id ? (await tx.query<R>(sql, [workspaceId, id])).rows[0] : undefined;
+  return {
+    account: await one<AccountRefRow>(
+      `SELECT id, kind::text AS kind, closing_day, due_day, archived_at IS NOT NULL AS archived
+         FROM accounts WHERE workspace_id = $1 AND id = $2 FOR SHARE`,
+      ids.accountId,
+    ),
+    category: await one<CategoryRefRow>(
+      `SELECT id, scope::text AS scope, archived_at IS NOT NULL AS archived
+         FROM categories WHERE workspace_id = $1 AND id = $2 FOR SHARE`,
+      ids.categoryId,
+    ),
+    person: await one<RefRow>(
+      `SELECT id, archived_at IS NOT NULL AS archived
+         FROM people WHERE workspace_id = $1 AND id = $2 FOR SHARE`,
+      ids.personId,
+    ),
+    rule: await one<RefRow>(
+      `SELECT id, archived_at IS NOT NULL AS archived
+         FROM split_rules WHERE workspace_id = $1 AND id = $2 FOR SHARE`,
+      ids.ruleId,
+    ),
+  };
+}
+
+export interface InsertTransactionFields {
+  id: string | undefined;
+  cycle_id: string;
+  type: 'expense' | 'income';
+  account_id: string | null;
+  category_id: string | null;
+  description: string;
+  amount_cents: number;
+  occurred_on: IsoDate;
+  due_date: IsoDate | null;
+  settled_at: Date | null;
+  counterparty_person_id: string | null;
+  split_rule_id: string | null;
+  notes: string | null;
+}
+
+/**
+ * Grava o lançamento (`id` do cliente ou gerado), com `created_by = current_app_user()`, e
+ * devolve o `id`. `id` repetido lança `23505 transactions_pkey` (`409 DUPLICATE_ID`).
+ */
+export async function insertTransaction(
+  tx: Tx,
+  workspaceId: string,
+  f: InsertTransactionFields,
+): Promise<string> {
+  const { rows } = await tx.query<{ id: string }>(
+    `INSERT INTO transactions (id, workspace_id, cycle_id, type, account_id, category_id,
+                               description, amount_cents, occurred_on, due_date, settled_at,
+                               counterparty_person_id, split_rule_id, notes, created_by)
+     VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4::entry_type, $5, $6, $7, $8, $9,
+             $10, $11, $12, $13, $14, current_app_user())
+     RETURNING id`,
+    [
+      f.id ?? null,
+      workspaceId,
+      f.cycle_id,
+      f.type,
+      f.account_id,
+      f.category_id,
+      f.description,
+      f.amount_cents,
+      f.occurred_on,
+      f.due_date,
+      f.settled_at,
+      f.counterparty_person_id,
+      f.split_rule_id,
+      f.notes,
+    ],
+  );
+  return rows[0]!.id;
+}
