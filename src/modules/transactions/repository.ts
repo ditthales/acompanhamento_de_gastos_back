@@ -473,3 +473,41 @@ export async function setTransactionSettledAt(
     settledAt,
   ]);
 }
+
+/** Lançamento para restaurar (BE-077), excluído ou não, travado. */
+export interface DeletedTransactionRow {
+  id: string;
+  cycle_id: string;
+  installment_plan_id: string | null;
+  deleted: boolean;
+  /** Excluído há mais de 24 horas, pelo relógio do banco. */
+  expired: boolean;
+}
+
+export async function findTransactionIncludingDeleted(
+  tx: Tx,
+  workspaceId: string,
+  transactionId: string,
+): Promise<DeletedTransactionRow | undefined> {
+  const { rows } = await tx.query<DeletedTransactionRow>(
+    `SELECT id, cycle_id, installment_plan_id, deleted_at IS NOT NULL AS deleted,
+            COALESCE(deleted_at <= now() - interval '24 hours', false) AS expired
+       FROM transactions
+      WHERE workspace_id = $1 AND id = $2
+      FOR UPDATE`,
+    [workspaceId, transactionId],
+  );
+  return rows[0];
+}
+
+/** Desfaz a exclusão suave (BE-077): partes, regra, recorrente e pagamento ficaram na linha. */
+export async function restoreTransaction(
+  tx: Tx,
+  workspaceId: string,
+  transactionId: string,
+): Promise<void> {
+  await tx.query('UPDATE transactions SET deleted_at = NULL WHERE workspace_id = $1 AND id = $2', [
+    workspaceId,
+    transactionId,
+  ]);
+}

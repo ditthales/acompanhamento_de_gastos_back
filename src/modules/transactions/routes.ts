@@ -210,5 +210,30 @@ export const transactionRoutes: FastifyPluginCallback = (instance, _opts, done) 
       withWorkspace(req, ({ tx, ws }) => service.unsettleTransaction(tx, ws.id, req.params.id)),
   );
 
+  app.post(
+    '/v1/workspaces/:workspaceId/transactions/:id/restore',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Restaurar lançamento excluído',
+        description:
+          'O "Desfazer" da exclusão: devolve o lançamento exatamente como era (mesmo `id`, ' +
+          'partes, `split_rule_id`, `recurring_template_id` e situação de pagamento), mesmo que ' +
+          'a conta, a categoria ou a regra tenham sido arquivadas depois. Não excluído devolve ' +
+          '`200` sem mudança. Só vale para exclusões das últimas 24 horas (`422 ' +
+          'restore_expired`). Parcela excluída pelo parcelamento dá `422 ' +
+          'managed_by_installment_plan`. Ciclo fechado dá `409 CYCLE_CLOSED`.',
+        tags: ['transactions'],
+        params: WsIdParams,
+        response: {
+          200: Transaction,
+          ...errorResponses(400, 401, 403, 404, 409, 422, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) => service.restoreTransaction(tx, ws.id, req.params.id)),
+  );
+
   done();
 };
