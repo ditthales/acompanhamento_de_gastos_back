@@ -86,6 +86,64 @@ export const Transaction = z
 
 export type TransactionBody = z.output<typeof Transaction>;
 
+/** Resumo do parcelamento de uma parcela, no detalhe do lançamento (BE-072). */
+export const InstallmentPlanSummary = z
+  .object({
+    id: uuid,
+    description: z.string(),
+    installments_count: z.number().int().describe('Total de parcelas.'),
+    installment_amount_cents: z.number().int().describe('Valor de cada parcela, em centavos.'),
+  })
+  .meta({
+    id: 'InstallmentPlanSummary',
+    description: 'O plano da parcela, para mostrar "6/10 de Notebook" e levar à edição do plano.',
+  });
+
+/** Resposta de `GET {ws}/transactions/{id}` (BE-072): o Lançamento e, se parcela, o plano. */
+export const TransactionDetail = Transaction.extend({
+  installment_plan: InstallmentPlanSummary.optional().describe(
+    'Só nas parcelas: o resumo do parcelamento.',
+  ),
+}).meta({
+  id: 'TransactionDetail',
+  description: 'Lançamento com o resumo do parcelamento, quando é parcela.',
+  examples: [
+    {
+      id: '70000000-0000-4000-8000-000000000006',
+      cycle_id: 'e4000000-0000-4000-8000-000000000001',
+      type: 'expense',
+      account_id: 'c2000000-0000-4000-8000-000000000002',
+      category_id: 'd3000000-0000-4000-8000-000000000009',
+      description: 'Notebook',
+      amount_cents: 28063,
+      occurred_on: '2026-12-05',
+      due_date: null,
+      settled_at: null,
+      is_settled: false,
+      counterparty_person_id: null,
+      split_rule_id: null,
+      shares: [],
+      my_amount_cents: 28063,
+      installment_plan_id: '90000000-0000-4000-8000-000000000001',
+      installment_number: 6,
+      installments_count: 10,
+      recurring_template_id: null,
+      notes: null,
+      created_by: null,
+      created_at: '2026-07-05T03:00:00Z',
+      updated_at: '2026-07-05T03:00:00Z',
+      installment_plan: {
+        id: '90000000-0000-4000-8000-000000000001',
+        description: 'Notebook',
+        installments_count: 10,
+        installment_amount_cents: 28063,
+      },
+    },
+  ],
+});
+
+export type TransactionDetailBody = z.output<typeof TransactionDetail>;
+
 const idOrNone = z.union([uuid, z.literal('none')], {
   error: () => "must be a UUID or 'none'",
 });
