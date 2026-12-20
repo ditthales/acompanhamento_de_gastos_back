@@ -1,2 +1,214 @@
 // Só SQL. Funções pequenas, nomeadas pelo que fazem.
-export {};
+// BE-087 criou o que a geração de parcelas (`sync.ts`) precisa; as rotas de parcelamentos (BE-080
+// em diante) completam o resto.
+import type { Tx } from '../../db/tx.js';
+import type { IsoDate } from '../../lib/dates.js';
+
+/** Plano não cancelado com o que a geração de parcelas precisa da conta (BE-087). */
+export interface PlanToSyncRow {
+  id: string;
+  account_id: string;
+  account_kind: string;
+  account_due_day: number | null;
+  category_id: string | null;
+  split_rule_id: string | null;
+  description: string;
+  installment_amount_cents: number;
+  installments_count: number;
+  first_reference_month: IsoDate;
+  purchase_date: IsoDate | null;
+}
+
+/** Planos não cancelados do workspace (ou só `planId`, se não cancelado), com a conta. */
+export async function listPlansToSync(
+  tx: Tx,
+  workspaceId: string,
+  planId?: string,
+): Promise<PlanToSyncRow[]> {
+  const { rows } = await tx.query<PlanToSyncRow>(
+    `SELECT p.id, p.account_id, a.kind::text AS account_kind, a.due_day AS account_due_day,
+            p.category_id, p.split_rule_id, p.description, p.installment_amount_cents,
+            p.installments_count, p.first_reference_month, p.purchase_date
+       FROM installment_plans p
+       JOIN accounts a ON a.workspace_id = p.workspace_id AND a.id = p.account_id
+      WHERE p.workspace_id = $1 AND p.cancelled_at IS NULL
+        AND ($2::uuid IS NULL OR p.id = $2::uuid)
+      ORDER BY p.created_at, p.id`,
+    [workspaceId, planId ?? null],
+  );
+  return rows;
+}
+
+/** Ciclo que aceita parcela: as datas e o mês de referência. */
+export interface CycleToSyncRow {
+  id: string;
+  reference_month: IsoDate;
+  start_date: IsoDate;
+  end_date: IsoDate;
+}
+
+/**
+ * Ciclos que aceitam escrita (`open`/`planned`) do workspace, ou só `cycleId` se ele não está
+ * fechado. Ciclo `closed` nunca entra (BE-087).
+ */
+export async function listCyclesToSync(
+  tx: Tx,
+  workspaceId: string,
+  cycleId?: string,
+): Promise<CycleToSyncRow[]> {
+  const { rows } = await tx.query<CycleToSyncRow>(
+    `SELECT id, reference_month, start_date, end_date
+       FROM cycles
+      WHERE workspace_id = $1 AND status <> 'closed'
+        AND ($2::uuid IS NULL OR id = $2::uuid)
+      ORDER BY reference_month`,
+    [workspaceId, cycleId ?? null],
+  );
+  return rows;
+}
+
+/** Lançamento de parcela já gravado (não excluído). */
+export interface InstallmentTxRow {
+  id: string;
+  installment_plan_id: string;
+  installment_number: number;
+  cycle_id: string;
+  type: string;
+  account_id: string | null;
+  category_id: string | null;
+  split_rule_id: string | null;
+  description: string;
+  amount_cents: number;
+  occurred_on: IsoDate;
+  due_date: IsoDate | null;
+}
+
+/** Parcelas não excluídas dos planos dados nos ciclos dados, numa consulta só. */
+export async function listInstallmentTransactions(
+  tx: Tx,
+  workspaceId: string,
+  planIds: string[],
+  cycleIds: string[],
+): Promise<InstallmentTxRow[]> {
+  if (planIds.length === 0 || cycleIds.length === 0) return [];
+  const { rows } = await tx.query<InstallmentTxRow>(
+    `SELECT id, installment_plan_id, installment_number, cycle_id, type::text AS type, account_id,
+            category_id, split_rule_id, description, amount_cents, occurred_on, due_date
+       FROM transactions
+      WHERE workspace_id = $1 AND deleted_at IS NULL
+        AND installment_plan_id = ANY($2::uuid[]) AND cycle_id = ANY($3::uuid[])
+      ORDER BY installment_plan_id, installment_number`,
+    [workspaceId, planIds, cycleIds],
+  );
+  return rows;
+}
+
+/** Campos de um lançamento de parcela que a geração controla. */
+export interface InstallmentFields {
+  cycle_id: string;
+  account_id: string;
+  category_id: string | null;
+  split_rule_id: string | null;
+  description: string;
+  amount_cents: number;
+  installment_plan_id: string;
+  installment_number: number;
+  occurred_on: IsoDate;
+  due_date: IsoDate | null;
+}
+
+/**
+ * Grava a parcela como despesa pendente (`settled_at` nulo), criada pelo usuário da requisição.
+ * Se a parcela `(plano, número)` já existe (não excluída), nada muda e devolve `undefined`.
+ */
+export async function insertInstallment(
+  tx: Tx,
+  workspaceId: string,
+  f: InstallmentFields,
+): Promise<string | undefined> {
+  const { rows } = await tx.query<{ id: string }>(
+    `INSERT INTO transactions (workspace_id, cycle_id, type, account_id, category_id, split_rule_id,
+                               description, amount_cents, installment_plan_id, installment_number,
+                               occurred_on, due_date, created_by)
+     VALUES ($1, $2, 'expense', $3, $4, $5, $6, $7, $8, $9, $10, $11, current_app_user())
+     ON CONFLICT (installment_plan_id, installment_number) WHERE deleted_at IS NULL DO NOTHING
+     RETURNING id`,
+    [
+      workspaceId,
+      f.cycle_id,
+      f.account_id,
+      f.category_id,
+      f.split_rule_id,
+      f.description,
+      f.amount_cents,
+      f.installment_plan_id,
+      f.installment_number,
+      f.occurred_on,
+      f.due_date,
+    ],
+  );
+  return rows[0]?.id;
+}
+
+/** Atualiza os campos controlados pela geração (nunca `notes`, `settled_at` nem o número). */
+export async function updateInstallment(
+  tx: Tx,
+  workspaceId: string,
+  transactionId: string,
+  f: InstallmentFields,
+): Promise<void> {
+  await tx.query(
+    `UPDATE transactions
+        SET type = 'expense', account_id = $3, category_id = $4, split_rule_id = $5,
+            description = $6, amount_cents = $7, occurred_on = $8, due_date = $9
+      WHERE workspace_id = $1 AND id = $2`,
+    [
+      workspaceId,
+      transactionId,
+      f.account_id,
+      f.category_id,
+      f.split_rule_id,
+      f.description,
+      f.amount_cents,
+      f.occurred_on,
+      f.due_date,
+    ],
+  );
+}
+
+/** Exclusão suave dos lançamentos dados. */
+export async function softDeleteTransactions(
+  tx: Tx,
+  workspaceId: string,
+  transactionIds: string[],
+): Promise<void> {
+  if (transactionIds.length === 0) return;
+  await tx.query(
+    `UPDATE transactions SET deleted_at = now()
+      WHERE workspace_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL`,
+    [workspaceId, transactionIds],
+  );
+}
+
+/** Resumo de um plano para o detalhe da parcela (BE-072), cancelado ou não. */
+export interface InstallmentPlanSummaryRow {
+  id: string;
+  description: string;
+  installments_count: number;
+  installment_amount_cents: number;
+}
+
+export async function findInstallmentPlanSummary(
+  tx: Tx,
+  workspaceId: string,
+  planId: string,
+): Promise<InstallmentPlanSummaryRow | undefined> {
+  const { rows } = await tx.query<InstallmentPlanSummaryRow>(
+    `SELECT id, description, installments_count::int AS installments_count,
+            installment_amount_cents::int8 AS installment_amount_cents
+       FROM installment_plans
+      WHERE workspace_id = $1 AND id = $2`,
+    [workspaceId, planId],
+  );
+  return rows[0];
+}

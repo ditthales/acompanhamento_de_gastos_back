@@ -4,14 +4,490 @@
 // `deleteWritableStatements`) e BE-034 o que o arquivamento precisa (`currentReferenceMonth`,
 // `deleteEmptyPlannedStatements`);
 // o módulo de ciclos (M4, BE-050 em diante) completa o resto.
+import { buildPatch } from '../../db/patch.js';
 import type { Tx } from '../../db/tx.js';
 import type { IsoDate } from '../../lib/dates.js';
+import type { CycleStatusValue } from './schemas.js';
+
+/** Linha de `cycles` como a API devolve (BE-050 em diante). */
+export interface CycleRow {
+  id: string;
+  label: string;
+  reference_month: IsoDate;
+  start_date: IsoDate;
+  end_date: IsoDate;
+  status: CycleStatusValue;
+  notes: string | null;
+  created_at: Date;
+  closed_at: Date | null;
+}
+
+/** Colunas de `CycleRow`, para reusar nos `SELECT`/`RETURNING` do módulo. */
+export const CYCLE_COLUMNS =
+  'id, label, reference_month, start_date, end_date, status, notes, created_at, closed_at';
+
+/**
+ * Ciclos do workspace, mais novo primeiro (BE-050). `statuses` vazio ou ausente = todos; `from` e
+ * `to` limitam o `reference_month` (inclusive).
+ */
+export async function listCycles(
+  tx: Tx,
+  workspaceId: string,
+  filter: {
+    status?: CycleStatusValue[] | undefined;
+    from?: IsoDate | undefined;
+    to?: IsoDate | undefined;
+    limit: number;
+  },
+): Promise<CycleRow[]> {
+  const { rows } = await tx.query<CycleRow>(
+    `SELECT ${CYCLE_COLUMNS}
+       FROM cycles
+      WHERE workspace_id = $1
+        AND ($2::cycle_status[] IS NULL OR status = ANY($2::cycle_status[]))
+        AND ($3::date IS NULL OR reference_month >= $3::date)
+        AND ($4::date IS NULL OR reference_month <= $4::date)
+      ORDER BY reference_month DESC
+      LIMIT $5`,
+    [
+      workspaceId,
+      filter.status?.length ? filter.status : null,
+      filter.from ?? null,
+      filter.to ?? null,
+      filter.limit,
+    ],
+  );
+  return rows;
+}
 
 /** O que as regras de fatura precisam de um ciclo. */
 export interface CycleDatesRow {
   id: string;
   start_date: IsoDate;
   end_date: IsoDate;
+}
+
+/** Ciclo com os vizinhos pelo `reference_month` (BE-053). */
+export interface CycleWithNeighborsRow extends CycleRow {
+  previous_id: string | null;
+  next_id: string | null;
+}
+
+/**
+ * Um ciclo do workspace com o anterior e o seguinte pelo `reference_month` (BE-053). `undefined`
+ * se não existe no workspace (ou o RLS o esconde).
+ */
+export async function findCycleWithNeighbors(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+): Promise<CycleWithNeighborsRow | undefined> {
+  const { rows } = await tx.query<CycleWithNeighborsRow>(
+    `SELECT c.id, c.label, c.reference_month, c.start_date, c.end_date, c.status, c.notes,
+            c.created_at, c.closed_at,
+            (SELECT p.id FROM cycles p
+              WHERE p.workspace_id = c.workspace_id AND p.reference_month < c.reference_month
+              ORDER BY p.reference_month DESC LIMIT 1) AS previous_id,
+            (SELECT n.id FROM cycles n
+              WHERE n.workspace_id = c.workspace_id AND n.reference_month > c.reference_month
+              ORDER BY n.reference_month ASC LIMIT 1) AS next_id
+       FROM cycles c
+      WHERE c.workspace_id = $1 AND c.id = $2`,
+    [workspaceId, cycleId],
+  );
+  return rows[0];
+}
+
+/** O ciclo `open` do workspace, travado até o fim da transação (BE-052). */
+export async function findOpenCycleForUpdate(
+  tx: Tx,
+  workspaceId: string,
+): Promise<{ id: string } | undefined> {
+  const { rows } = await tx.query<{ id: string }>(
+    `SELECT id FROM cycles WHERE workspace_id = $1 AND status = 'open' FOR UPDATE`,
+    [workspaceId],
+  );
+  return rows[0];
+}
+
+/** Fecha o ciclo: `status = closed` e `closed_at = now()`. Devolve a linha atualizada. */
+export async function closeCycle(tx: Tx, workspaceId: string, cycleId: string): Promise<CycleRow> {
+  const { rows } = await tx.query<CycleRow>(
+    `UPDATE cycles SET status = 'closed', closed_at = now() WHERE workspace_id = $1 AND id = $2
+     RETURNING ${CYCLE_COLUMNS}`,
+    [workspaceId, cycleId],
+  );
+  return rows[0]!;
+}
+
+/** Reabre o ciclo (BE-057): volta a `planned`, com `closed_at = null`. Devolve a linha atualizada. */
+export async function reopenCycle(tx: Tx, workspaceId: string, cycleId: string): Promise<CycleRow> {
+  const { rows } = await tx.query<CycleRow>(
+    `UPDATE cycles SET status = 'planned', closed_at = NULL WHERE workspace_id = $1 AND id = $2
+     RETURNING ${CYCLE_COLUMNS}`,
+    [workspaceId, cycleId],
+  );
+  return rows[0]!;
+}
+
+/** Totais do Resumo do mês (BE-058), já com `NULL` → 0. */
+export interface CycleSummaryRow {
+  pending_income_cents: number;
+  pending_expense_cents: number;
+  projected_balance_cents: number;
+  total_income_cents: number;
+  total_expense_cents: number;
+  pending_count: number;
+  items_count: number;
+}
+
+/**
+ * Resumo do ciclo (BE-058) a partir das views `cycle_summary` e `cycle_checklist`. `undefined` se o
+ * ciclo não existe no workspace (as views não distinguem ciclo vazio de ciclo inexistente).
+ */
+export async function findCycleSummary(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+): Promise<CycleSummaryRow | undefined> {
+  const { rows } = await tx.query<CycleSummaryRow>(
+    `SELECT COALESCE(s.pending_income_cents, 0)::int8    AS pending_income_cents,
+            COALESCE(s.pending_expense_cents, 0)::int8   AS pending_expense_cents,
+            COALESCE(s.projected_balance_cents, 0)::int8 AS projected_balance_cents,
+            k.total_income_cents, k.total_expense_cents, k.pending_count, k.items_count
+       FROM cycles c
+       LEFT JOIN cycle_summary s ON s.workspace_id = c.workspace_id AND s.cycle_id = c.id
+       CROSS JOIN LATERAL (
+         SELECT COALESCE(SUM(amount_cents) FILTER (WHERE type = 'income'), 0)::int8  AS total_income_cents,
+                COALESCE(SUM(amount_cents) FILTER (WHERE type = 'expense'), 0)::int8 AS total_expense_cents,
+                (count(*) FILTER (WHERE NOT is_settled))::int                         AS pending_count,
+                count(*)::int                                                         AS items_count
+           FROM cycle_checklist
+          WHERE workspace_id = c.workspace_id AND cycle_id = c.id
+       ) k
+      WHERE c.workspace_id = $1 AND c.id = $2`,
+    [workspaceId, cycleId],
+  );
+  return rows[0];
+}
+
+/** Total de despesas de uma categoria no ciclo (BE-060). `category_id = null`: sem categoria. */
+export interface CategoryTotalRow {
+  category_id: string | null;
+  code: string | null;
+  name: string | null;
+  color: string | null;
+  amount_cents: number;
+  my_amount_cents: number;
+}
+
+/**
+ * Totais de despesas por categoria no ciclo (BE-060), da view `cycle_category_totals`. Com
+ * `byParent`, subcategorias somam na categoria-pai. Subcategoria sem cor herda a do pai (BE-035).
+ */
+export async function listCategoryTotals(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+  byParent: boolean,
+): Promise<CategoryTotalRow[]> {
+  const { rows } = await tx.query<CategoryTotalRow>(
+    byParent
+      ? `SELECT g.id AS category_id, g.code, g.name, g.color,
+                SUM(t.amount_cents)::int8 AS amount_cents,
+                SUM(t.my_amount_cents)::int8 AS my_amount_cents
+           FROM cycle_category_totals t
+           LEFT JOIN categories c ON c.id = t.category_id
+           LEFT JOIN categories g ON g.id = COALESCE(c.parent_id, c.id)
+          WHERE t.workspace_id = $1 AND t.cycle_id = $2
+          GROUP BY g.id, g.code, g.name, g.color`
+      : `SELECT c.id AS category_id, c.code, c.name, COALESCE(c.color, p.color) AS color,
+                t.amount_cents::int8 AS amount_cents, t.my_amount_cents::int8 AS my_amount_cents
+           FROM cycle_category_totals t
+           LEFT JOIN categories c ON c.id = t.category_id
+           LEFT JOIN categories p ON p.id = c.parent_id
+          WHERE t.workspace_id = $1 AND t.cycle_id = $2`,
+    [workspaceId, cycleId],
+  );
+  return rows;
+}
+
+/** Item do checklist do ciclo (BE-059), já com os campos extras de cada `item_kind`. */
+export interface ChecklistItemRow extends PendingItemRow {
+  is_settled: boolean;
+  account_id: string | null;
+  settled_amount_cents: number | null;
+  category_id: string | null;
+  owed_cents: number | null;
+  settled_cents: number | null;
+}
+
+/**
+ * Checklist do ciclo (BE-059): a view `cycle_checklist` com os filtros e, por `item_kind`, os
+ * campos para marcar como pago. Os extras vêm em `LEFT JOIN`s na mesma consulta (sem N+1): fatura
+ * → `account_statements`, lançamento → `transactions`, valor a receber → `person_cycle_balances`.
+ */
+export async function listChecklistItems(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+  filters: { type: 'expense' | 'income' | undefined; pendingOnly: boolean },
+): Promise<ChecklistItemRow[]> {
+  const { rows } = await tx.query<ChecklistItemRow>(
+    `SELECT k.item_kind, k.item_id, k.label, k.type::text AS type, k.due_date,
+            k.amount_cents::int8 AS amount_cents, k.is_settled,
+            COALESCE(s.account_id, t.account_id) AS account_id,
+            s.settled_amount_cents::int8 AS settled_amount_cents,
+            t.category_id,
+            b.owed_cents::int8 AS owed_cents, b.settled_cents::int8 AS settled_cents
+       FROM cycle_checklist k
+       LEFT JOIN account_statements s ON k.item_kind = 'statement' AND s.id = k.item_id
+       LEFT JOIN transactions t ON k.item_kind = 'transaction' AND t.id = k.item_id
+       LEFT JOIN person_cycle_balances b
+              ON k.item_kind = 'receivable' AND b.workspace_id = k.workspace_id
+             AND b.cycle_id = k.cycle_id AND b.person_id = k.item_id
+      WHERE k.workspace_id = $1 AND k.cycle_id = $2
+        AND ($3::entry_type IS NULL OR k.type = $3::entry_type)
+        AND (NOT $4 OR NOT k.is_settled)
+      ORDER BY k.type DESC, k.is_settled, k.due_date NULLS LAST, k.label, k.item_id`,
+    [workspaceId, cycleId, filters.type ?? null, filters.pendingOnly],
+  );
+  return rows;
+}
+
+/** Item pendente do checklist do ciclo (BE-056). */
+export interface PendingItemRow {
+  item_kind: 'statement' | 'transaction' | 'receivable';
+  item_id: string;
+  label: string;
+  type: 'expense' | 'income';
+  due_date: IsoDate | null;
+  amount_cents: number;
+}
+
+/**
+ * Itens do checklist do ciclo ainda não quitados (`NOT is_settled` na view `cycle_checklist`):
+ * receitas primeiro, depois por vencimento e nome.
+ */
+export async function listPendingItems(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+): Promise<PendingItemRow[]> {
+  const { rows } = await tx.query<PendingItemRow>(
+    `SELECT item_kind, item_id, label, type::text AS type, due_date,
+            amount_cents::int8 AS amount_cents
+       FROM cycle_checklist
+      WHERE workspace_id = $1 AND cycle_id = $2 AND NOT is_settled
+      ORDER BY type DESC, due_date NULLS LAST, label, item_id`,
+    [workspaceId, cycleId],
+  );
+  return rows;
+}
+
+/** O fim do ciclo anterior (maior `reference_month` menor que o dado), se houver (BE-052). */
+export async function previousCycleEnd(
+  tx: Tx,
+  workspaceId: string,
+  referenceMonth: IsoDate,
+): Promise<IsoDate | undefined> {
+  const { rows } = await tx.query<{ end_date: IsoDate }>(
+    `SELECT end_date FROM cycles
+      WHERE workspace_id = $1 AND reference_month < $2::date
+      ORDER BY reference_month DESC LIMIT 1`,
+    [workspaceId, referenceMonth],
+  );
+  return rows[0]?.end_date;
+}
+
+export interface InsertCycleInput {
+  id?: string | undefined;
+  label: string;
+  reference_month: IsoDate;
+  start_date: IsoDate;
+  end_date: IsoDate;
+  status: 'planned' | 'open';
+  notes: string | null;
+}
+
+/**
+ * Grava o ciclo (`id` do cliente ou gerado pelo banco). Datas que cruzam outro ciclo viram
+ * `409 CYCLE_OVERLAP`; mês repetido, `409 REFERENCE_MONTH_TAKEN` (BE-005).
+ */
+export async function insertCycle(
+  tx: Tx,
+  workspaceId: string,
+  input: InsertCycleInput,
+): Promise<CycleRow> {
+  const { rows } = await tx.query<CycleRow>(
+    `INSERT INTO cycles (id, workspace_id, label, reference_month, start_date, end_date, status,
+                         notes)
+     VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7::cycle_status, $8)
+     RETURNING ${CYCLE_COLUMNS}`,
+    [
+      input.id ?? null,
+      workspaceId,
+      input.label,
+      input.reference_month,
+      input.start_date,
+      input.end_date,
+      input.status,
+      input.notes,
+    ],
+  );
+  return rows[0]!;
+}
+
+/** Cartão ativo, com o que as datas da fatura precisam. */
+export interface ActiveCardRow {
+  id: string;
+  closing_day: number | null;
+  due_day: number | null;
+}
+
+/** Cartões de crédito não arquivados do workspace (BE-052: um por fatura do ciclo novo). */
+export async function listActiveCards(tx: Tx, workspaceId: string): Promise<ActiveCardRow[]> {
+  const { rows } = await tx.query<ActiveCardRow>(
+    `SELECT id, closing_day, due_day FROM accounts
+      WHERE workspace_id = $1 AND kind = 'credit_card' AND archived_at IS NULL
+      ORDER BY sort_order, id`,
+    [workspaceId],
+  );
+  return rows;
+}
+
+/** O ciclo do workspace, travado até o fim da transação (BE-054). */
+export async function findCycleForUpdate(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+): Promise<CycleRow | undefined> {
+  const { rows } = await tx.query<CycleRow>(
+    `SELECT ${CYCLE_COLUMNS} FROM cycles WHERE workspace_id = $1 AND id = $2 FOR UPDATE`,
+    [workspaceId, cycleId],
+  );
+  return rows[0];
+}
+
+export interface UpdateCycleFields {
+  label?: string | undefined;
+  notes?: string | null | undefined;
+  start_date?: IsoDate | undefined;
+  end_date?: IsoDate | undefined;
+}
+
+/**
+ * `PATCH` parcial do ciclo (BE-054): só os campos enviados mudam. Datas que cruzam outro ciclo
+ * viram `409 CYCLE_OVERLAP`. Sem campos, devolve a linha como está.
+ */
+export async function updateCycle(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+  fields: UpdateCycleFields,
+): Promise<CycleRow> {
+  const patch = buildPatch({ ...fields }, 3);
+  if (!patch) return (await findCycleForUpdate(tx, workspaceId, cycleId))!;
+  const { rows } = await tx.query<CycleRow>(
+    `UPDATE cycles SET ${patch.set} WHERE workspace_id = $1 AND id = $2
+     RETURNING ${CYCLE_COLUMNS}`,
+    [workspaceId, cycleId, ...patch.values],
+  );
+  return rows[0]!;
+}
+
+/** Fatura não paga do ciclo, com os dias do cartão (BE-054: recalcular as datas). */
+export interface UnpaidStatementRow {
+  id: string;
+  closing_day: number | null;
+  due_day: number | null;
+}
+
+/** Faturas não pagas (`settled_at IS NULL`) do ciclo, com os dias de fechamento e vencimento. */
+export async function listUnpaidStatementsOfCycle(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+): Promise<UnpaidStatementRow[]> {
+  const { rows } = await tx.query<UnpaidStatementRow>(
+    `SELECT s.id, a.closing_day, a.due_day
+       FROM account_statements s
+       JOIN accounts a ON a.workspace_id = s.workspace_id AND a.id = s.account_id
+      WHERE s.workspace_id = $1 AND s.cycle_id = $2 AND s.settled_at IS NULL
+      ORDER BY s.id`,
+    [workspaceId, cycleId],
+  );
+  return rows;
+}
+
+/** Lançamentos não excluídos do ciclo com `occurred_on` fora de `[start, end]` (BE-054). */
+export async function countTransactionsOutside(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+  start: IsoDate,
+  end: IsoDate,
+): Promise<number> {
+  const { rows } = await tx.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM transactions
+      WHERE workspace_id = $1 AND cycle_id = $2 AND deleted_at IS NULL
+        AND (occurred_on < $3::date OR occurred_on > $4::date)`,
+    [workspaceId, cycleId, start, end],
+  );
+  return rows[0]!.n;
+}
+
+/** Torna o ciclo `open` (BE-055). O chamador fecha o aberto antes (índice único de `open`). */
+export async function openCycle(tx: Tx, workspaceId: string, cycleId: string): Promise<CycleRow> {
+  const { rows } = await tx.query<CycleRow>(
+    `UPDATE cycles SET status = 'open' WHERE workspace_id = $1 AND id = $2
+     RETURNING ${CYCLE_COLUMNS}`,
+    [workspaceId, cycleId],
+  );
+  return rows[0]!;
+}
+
+/** O ciclo do workspace que contém `date` (`start_date ≤ date ≤ end_date`), se houver (BE-051). */
+export async function findCycleContaining(
+  tx: Tx,
+  workspaceId: string,
+  date: IsoDate,
+): Promise<CycleRow | undefined> {
+  const { rows } = await tx.query<CycleRow>(
+    `SELECT ${CYCLE_COLUMNS}
+       FROM cycles
+      WHERE workspace_id = $1 AND start_date <= $2::date AND end_date >= $2::date`,
+    [workspaceId, date],
+  );
+  return rows[0];
+}
+
+/** O ciclo do workspace com esse mês de referência, se houver (BE-051). */
+export async function findCycleByReferenceMonth(
+  tx: Tx,
+  workspaceId: string,
+  referenceMonth: IsoDate,
+): Promise<CycleRow | undefined> {
+  const { rows } = await tx.query<CycleRow>(
+    `SELECT ${CYCLE_COLUMNS} FROM cycles WHERE workspace_id = $1 AND reference_month = $2::date`,
+    [workspaceId, referenceMonth],
+  );
+  return rows[0];
+}
+
+/** Data de fechamento gravada na fatura do cartão no ciclo, se a fatura existir (BE-051). */
+export async function findStatementClosingDate(
+  tx: Tx,
+  workspaceId: string,
+  accountId: string,
+  cycleId: string,
+): Promise<IsoDate | undefined> {
+  const { rows } = await tx.query<{ closing_date: IsoDate }>(
+    `SELECT closing_date FROM account_statements
+      WHERE workspace_id = $1 AND account_id = $2 AND cycle_id = $3`,
+    [workspaceId, accountId, cycleId],
+  );
+  return rows[0]?.closing_date;
 }
 
 /**

@@ -1,2 +1,814 @@
 // Schemas Zod de entrada e saída: fonte única para validação, tipos e OpenAPI.
-export {};
+import { z } from 'zod';
+import { boolQuery, date, month, multi, uuid } from '../../lib/schemas.js';
+
+/** Estado do ciclo (enum `cycle_status` do banco). */
+export const CycleStatus = z
+  .enum(['planned', 'open', 'closed'], {
+    error: () => "must be one of 'planned', 'open', 'closed'",
+  })
+  .describe(
+    '`planned` (ciclo futuro em simulação, ou fechado que foi reaberto), `open` (o ciclo atual, ' +
+      'no máximo um por workspace) ou `closed` (somente leitura).',
+  );
+
+export type CycleStatusValue = z.output<typeof CycleStatus>;
+
+/**
+ * Ciclo de fatura: o equivalente a uma aba mensal da planilha. Reusado pelas rotas de ciclos
+ * (BE-050 a BE-064).
+ */
+export const Cycle = z
+  .object({
+    id: uuid,
+    label: z.string().describe('Nome do ciclo, como o da aba (`dez-26-jan-27`).'),
+    reference_month: month.describe('Dia 1 do mês em que o ciclo começa. Único no workspace.'),
+    start_date: date.describe('Primeiro dia do ciclo.'),
+    end_date: date.describe('Último dia do ciclo (inclusive).'),
+    status: CycleStatus,
+    notes: z.string().nullable().describe('Observações livres.'),
+    created_at: z.iso.datetime({ offset: true }).describe('Quando o ciclo foi criado.'),
+    closed_at: z.iso
+      .datetime({ offset: true })
+      .nullable()
+      .describe('Quando o ciclo foi fechado; `null` se não está fechado.'),
+  })
+  .meta({
+    id: 'Cycle',
+    description: 'Ciclo de fatura (uma aba mensal da planilha).',
+    examples: [
+      {
+        id: 'e4000000-0000-4000-8000-000000000001',
+        label: 'dez-26-jan-27',
+        reference_month: '2026-12-01',
+        start_date: '2026-12-05',
+        end_date: '2027-01-04',
+        status: 'open',
+        notes: null,
+        created_at: '2026-12-05T10:00:00Z',
+        closed_at: null,
+      },
+    ],
+  });
+
+export type CycleBody = z.output<typeof Cycle>;
+
+/** Resposta de `GET {ws}/cycles` (BE-050). */
+export const CycleList = z
+  .object({
+    items: z
+      .array(Cycle)
+      .describe('Mais novo primeiro (`reference_month` decrescente), como as abas da planilha.'),
+  })
+  .meta({
+    id: 'CycleList',
+    description: 'Ciclos do workspace, do mais novo para o mais antigo.',
+    examples: [
+      {
+        items: [
+          {
+            id: 'e4000000-0000-4000-8000-000000000002',
+            label: 'jan-fev-27',
+            reference_month: '2027-01-01',
+            start_date: '2027-01-05',
+            end_date: '2027-02-04',
+            status: 'planned',
+            notes: null,
+            created_at: '2026-12-05T10:00:00Z',
+            closed_at: null,
+          },
+          {
+            id: 'e4000000-0000-4000-8000-000000000001',
+            label: 'dez-26-jan-27',
+            reference_month: '2026-12-01',
+            start_date: '2026-12-05',
+            end_date: '2027-01-04',
+            status: 'open',
+            notes: null,
+            created_at: '2026-12-05T10:00:00Z',
+            closed_at: null,
+          },
+        ],
+      },
+    ],
+  });
+
+export type CycleListBody = z.output<typeof CycleList>;
+
+/** Query de `GET {ws}/cycles` (BE-050). */
+export const ListCyclesQuery = z.strictObject({
+  status: multi(CycleStatus)
+    .optional()
+    .describe('Filtra pelo estado. Aceita vários: `status=open&status=planned`. Sem ele, todos.'),
+  from: month
+    .optional()
+    .describe('Só ciclos com `reference_month` ≥ este mês (dia 1, `YYYY-MM-01`).'),
+  to: month
+    .optional()
+    .describe(
+      'Só ciclos com `reference_month` ≤ este mês (dia 1, `YYYY-MM-01`). Para ver ciclos mais ' +
+        'antigos, peça de novo com `to` = mês anterior ao último recebido.',
+    ),
+  limit: z.coerce
+    .number({ error: () => 'must be an integer between 1 and 120' })
+    .int('must be an integer between 1 and 120')
+    .min(1, 'must be an integer between 1 and 120')
+    .max(120, 'must be an integer between 1 and 120')
+    .default(24)
+    .describe('Quantos ciclos devolver, de 1 a 120. Padrão 24.'),
+});
+
+export type ListCyclesInput = z.output<typeof ListCyclesQuery>;
+
+/** Query de `GET {ws}/cycles/suggest` (BE-051). */
+export const SuggestCycleQuery = z.strictObject({
+  date: date.describe('Data do lançamento (`YYYY-MM-DD`). Obrigatória.'),
+  account_id: uuid
+    .optional()
+    .describe(
+      'Conta do lançamento (opcional). Se for cartão de crédito, uma compra depois do ' +
+        'fechamento da fatura cai no ciclo seguinte. Conta de outro workspace dá ' +
+        '`422 INVALID_REFERENCE`.',
+    ),
+});
+
+export type SuggestCycleInput = z.output<typeof SuggestCycleQuery>;
+
+/** Referência ao ciclo sugerido (BE-051). */
+export const CycleRef = Cycle.pick({
+  id: true,
+  label: true,
+  reference_month: true,
+  status: true,
+}).meta({ id: 'CycleRef', description: 'Referência a um ciclo: id, nome, mês e estado.' });
+
+export type CycleRefBody = z.output<typeof CycleRef>;
+
+/** Motivo da sugestão de ciclo (BE-051). */
+export const SuggestReason = z
+  .enum(['date_in_cycle', 'after_card_closing', 'no_cycle_for_date'])
+  .describe(
+    '`date_in_cycle`: o ciclo que contém a data. `after_card_closing`: compra no cartão depois ' +
+      'do fechamento da fatura, vai para o ciclo seguinte (`cycle` pode ser `null` se ele ainda ' +
+      'não existe). `no_cycle_for_date`: nenhum ciclo contém a data.',
+  );
+
+export type SuggestReasonValue = z.output<typeof SuggestReason>;
+
+/** Resposta de `GET {ws}/cycles/suggest` (BE-051). */
+export const CycleSuggestion = z
+  .object({
+    cycle: CycleRef.nullable().describe(
+      'O ciclo sugerido, ou `null` quando ele ainda não existe (o frontend oferece "criar ciclo").',
+    ),
+    reference_month: month.describe(
+      'Mês de referência do ciclo sugerido. Quando `cycle` é `null` por `no_cycle_for_date`, é ' +
+        'uma aproximação: o dia 1 do mês da data (a API não sabe em que dia os ciclos começam).',
+    ),
+    reason: SuggestReason,
+  })
+  .meta({
+    id: 'CycleSuggestion',
+    description: 'Em qual ciclo cai um lançamento, pela data e pelo cartão.',
+    examples: [
+      {
+        cycle: {
+          id: 'e4000000-0000-4000-8000-000000000003',
+          label: 'jan-fev-27',
+          reference_month: '2027-01-01',
+          status: 'planned',
+        },
+        reference_month: '2027-01-01',
+        reason: 'after_card_closing',
+      },
+      { cycle: null, reference_month: '2027-03-01', reason: 'no_cycle_for_date' },
+    ],
+  });
+
+export type CycleSuggestionBody = z.output<typeof CycleSuggestion>;
+
+/** Resposta de `GET {ws}/cycles/{id}` (BE-053): o ciclo e os vizinhos para navegar entre meses. */
+export const CycleDetail = Cycle.extend({
+  previous_id: uuid
+    .nullable()
+    .describe('Ciclo anterior pelo `reference_month`; `null` se este é o primeiro.'),
+  next_id: uuid
+    .nullable()
+    .describe('Ciclo seguinte pelo `reference_month`; `null` se este é o último.'),
+}).meta({
+  id: 'CycleDetail',
+  description: 'Ciclo com os ids do anterior e do seguinte, para navegar entre os meses.',
+  examples: [
+    {
+      id: 'e4000000-0000-4000-8000-000000000001',
+      label: 'dez-26-jan-27',
+      reference_month: '2026-12-01',
+      start_date: '2026-12-05',
+      end_date: '2027-01-04',
+      status: 'open',
+      notes: null,
+      created_at: '2026-12-05T10:00:00Z',
+      closed_at: null,
+      previous_id: 'e4000000-0000-4000-8000-000000000000',
+      next_id: 'e4000000-0000-4000-8000-000000000002',
+    },
+  ],
+});
+
+export type CycleDetailBody = z.output<typeof CycleDetail>;
+
+/** Corpo de `POST {ws}/cycles` (BE-052). */
+export const CreateCycleBody = z
+  .strictObject({
+    id: uuid.optional().describe('Gerado pelo cliente (opcional). Repetido dá `409 DUPLICATE_ID`.'),
+    reference_month: month.describe(
+      'Dia 1 do mês em que o ciclo começa (`YYYY-MM-01`). Único no workspace ' +
+        '(`409 REFERENCE_MONTH_TAKEN`).',
+    ),
+    start_date: date
+      .optional()
+      .describe(
+        'Primeiro dia. Padrão: o dia seguinte ao fim do ciclo anterior; sem anterior, o próprio ' +
+          '`reference_month`.',
+      ),
+    end_date: date.optional().describe('Último dia. Padrão: `start_date` + 1 mês − 1 dia.'),
+    label: z
+      .string({ error: () => 'must be a string' })
+      .trim()
+      .min(1, 'must be at least 1 character')
+      .max(40, 'must be at most 40 characters')
+      .optional()
+      .describe('Nome do ciclo. Padrão: como as abas (`dez-26`, `nov-dez-26`, `dez-26-jan-27`).'),
+    status: z
+      .enum(['planned', 'open'], { error: () => "must be one of 'planned', 'open'" })
+      .default('planned')
+      .describe('`planned` (padrão) ou `open`. Só pode haver um `open` por workspace.'),
+    close_current: z
+      .boolean({ error: () => 'must be a boolean' })
+      .default(false)
+      .describe(
+        'Com `status = open`: fecha o ciclo aberto atual na mesma transação. Sem isso, havendo ' +
+          'um aberto, dá `409 OPEN_CYCLE_EXISTS`.',
+      ),
+    notes: z
+      .string({ error: () => 'must be a string' })
+      .max(1000, 'must be at most 1000 characters')
+      .nullable()
+      .optional()
+      .describe('Observações livres, até 1000 caracteres.'),
+  })
+  .refine((c) => !c.start_date || !c.end_date || c.end_date >= c.start_date, {
+    path: ['end_date'],
+    message: 'must not be before start_date',
+  })
+  .meta({
+    id: 'CreateCycle',
+    description: 'Abre um ciclo novo. Só `reference_month` é obrigatório.',
+    examples: [{ reference_month: '2027-01-01', status: 'planned' }],
+  });
+
+export type CreateCycleInput = z.output<typeof CreateCycleBody>;
+
+/** Resposta de `POST {ws}/cycles` (BE-052): o ciclo e o que foi gerado nele. */
+export const CreatedCycle = z
+  .object({
+    cycle: Cycle,
+    generated: z
+      .object({
+        statements: z.number().int().describe('Faturas criadas, uma por cartão ativo.'),
+        recurring_transactions: z
+          .number()
+          .int()
+          .describe('Lançamentos criados a partir dos recorrentes ativos no mês.'),
+        installment_transactions: z
+          .number()
+          .int()
+          .describe('Parcelas de parcelamentos que caem no mês.'),
+      })
+      .describe('Contadores do que o ciclo novo ganhou.'),
+  })
+  .meta({
+    id: 'CreatedCycle',
+    description: 'Ciclo criado, com as faturas, recorrentes e parcelas geradas.',
+    examples: [
+      {
+        cycle: {
+          id: 'e4000000-0000-4000-8000-000000000003',
+          label: 'jan-fev-27',
+          reference_month: '2027-01-01',
+          start_date: '2027-01-05',
+          end_date: '2027-02-04',
+          status: 'planned',
+          notes: null,
+          created_at: '2026-12-15T12:00:00Z',
+          closed_at: null,
+        },
+        generated: { statements: 6, recurring_transactions: 9, installment_transactions: 23 },
+      },
+    ],
+  });
+
+export type CreatedCycleBody = z.output<typeof CreatedCycle>;
+
+/**
+ * Corpo de `PATCH {ws}/cycles/{id}` (BE-054). Todos opcionais; `{}` devolve o ciclo como está.
+ * `reference_month` e `status` não mudam por aqui (`400`): o status tem rotas próprias.
+ */
+export const UpdateCycleBody = z
+  .strictObject({
+    label: z
+      .string({ error: () => 'must be a string' })
+      .trim()
+      .min(1, 'must be at least 1 character')
+      .max(40, 'must be at most 40 characters')
+      .optional()
+      .describe('Nome novo. Pode mudar mesmo com o ciclo fechado.'),
+    notes: z
+      .string({ error: () => 'must be a string' })
+      .max(1000, 'must be at most 1000 characters')
+      .nullable()
+      .optional()
+      .describe('Observações, até 1000 caracteres. `null` apaga. Pode mudar com o ciclo fechado.'),
+    start_date: date.optional().describe('Novo primeiro dia. Ciclo fechado dá `409 CYCLE_CLOSED`.'),
+    end_date: date.optional().describe('Novo último dia. Ciclo fechado dá `409 CYCLE_CLOSED`.'),
+  })
+  .meta({
+    id: 'UpdateCycle',
+    description: 'Edita nome, notas e datas de um ciclo. Só os campos enviados mudam.',
+    examples: [{ notes: 'fatura do Inter atrasou' }, { end_date: '2027-01-06' }],
+  });
+
+export type UpdateCycleInput = z.output<typeof UpdateCycleBody>;
+
+/** Resposta de `PATCH {ws}/cycles/{id}` (BE-054). */
+export const UpdatedCycle = Cycle.extend({
+  transactions_outside_range: z
+    .number()
+    .int()
+    .describe(
+      'Lançamentos do ciclo cuja data ficou fora do novo intervalo. Eles **não** são movidos; o ' +
+        'frontend avisa. 0 quando as datas não mudaram.',
+    ),
+}).meta({
+  id: 'UpdatedCycle',
+  description: 'Ciclo editado, com quantos lançamentos ficaram fora das novas datas.',
+  examples: [
+    {
+      id: 'e4000000-0000-4000-8000-000000000001',
+      label: 'dez-26-jan-27',
+      reference_month: '2026-12-01',
+      start_date: '2026-12-05',
+      end_date: '2027-01-02',
+      status: 'open',
+      notes: null,
+      created_at: '2026-12-05T10:00:00Z',
+      closed_at: null,
+      transactions_outside_range: 2,
+    },
+  ],
+});
+
+export type UpdatedCycleBody = z.output<typeof UpdatedCycle>;
+
+/** Corpo (opcional) de `POST {ws}/cycles/{id}/open` (BE-055). */
+export const OpenCycleBody = z
+  .strictObject({
+    close_current: z
+      .boolean({ error: () => 'must be a boolean' })
+      .default(false)
+      .describe(
+        'Fecha o ciclo aberto atual na mesma transação. Sem isso, havendo outro aberto, dá ' +
+          '`409 OPEN_CYCLE_EXISTS`.',
+      ),
+  })
+  .nullish()
+  .meta({
+    id: 'OpenCycle',
+    description: 'Opções para tornar um ciclo planejado o atual. O corpo pode ser omitido.',
+    examples: [{ close_current: true }],
+  });
+
+export type OpenCycleInput = z.output<typeof OpenCycleBody>;
+
+/** Query de `POST {ws}/cycles/{id}/close` (BE-056). */
+export const CloseCycleQuery = z.strictObject({
+  dry_run: boolQuery
+    .default(false)
+    .describe('`true` não fecha: devolve o ciclo e os itens pendentes, para conferir antes.'),
+});
+
+export type CloseCycleQueryInput = z.output<typeof CloseCycleQuery>;
+
+/** Item do checklist ainda não quitado (BE-056). */
+export const PendingItem = z
+  .object({
+    item_kind: z
+      .enum(['statement', 'transaction', 'receivable'])
+      .describe(
+        '`statement` (fatura de cartão), `transaction` (conta, empréstimo ou receita fora do ' +
+          'cartão) ou `receivable` (valor a receber de uma pessoa).',
+      ),
+    item_id: uuid.describe('Id da fatura, do lançamento ou da pessoa, conforme `item_kind`.'),
+    label: z.string().describe('Nome do cartão, descrição do lançamento ou nome da pessoa.'),
+    type: z.enum(['expense', 'income']).describe('`expense` (a pagar) ou `income` (a receber).'),
+    due_date: date.nullable().describe('Vencimento, quando houver.'),
+    amount_cents: z.number().int().describe('Valor em centavos.'),
+  })
+  .meta({ id: 'PendingItem', description: 'Item do checklist do ciclo ainda não quitado.' });
+
+/** Resposta de `POST {ws}/cycles/{id}/close` (BE-056). */
+export const ClosedCycle = z
+  .object({
+    cycle: Cycle,
+    pending_items: z
+      .array(PendingItem)
+      .describe(
+        'Itens não quitados do ciclo. Não impedem o fechamento; o frontend avisa. Receitas ' +
+          'primeiro, depois por vencimento.',
+      ),
+  })
+  .meta({
+    id: 'ClosedCycle',
+    description: 'Ciclo fechado (ou que seria fechado, com `dry_run`) e o que ficou pendente.',
+    examples: [
+      {
+        cycle: {
+          id: 'e4000000-0000-4000-8000-000000000002',
+          label: 'nov-dez-26',
+          reference_month: '2026-11-01',
+          start_date: '2026-11-05',
+          end_date: '2026-12-04',
+          status: 'closed',
+          notes: null,
+          created_at: '2026-11-05T10:00:00Z',
+          closed_at: '2026-12-15T12:00:00Z',
+        },
+        pending_items: [
+          {
+            item_kind: 'statement',
+            item_id: 'f5000000-0000-4000-8000-000000000001',
+            label: 'Nubank',
+            type: 'expense',
+            due_date: '2026-12-10',
+            amount_cents: 154320,
+          },
+        ],
+      },
+    ],
+  });
+
+export type ClosedCycleBody = z.output<typeof ClosedCycle>;
+
+const cents = (description: string) => z.number().int().describe(description);
+
+/** Resposta de `GET {ws}/cycles/{id}/summary` (BE-058): o Resumo do mês da planilha. */
+export const CycleSummary = z
+  .object({
+    cycle_id: z.uuid(),
+    pending_income_cents: cents(
+      'Receitas ainda não recebidas (inclui valores a receber de pessoas).',
+    ),
+    pending_expense_cents: cents('Despesas ainda não pagas (faturas e contas).'),
+    projected_balance_cents: cents('`pending_income_cents − pending_expense_cents`.'),
+    total_income_cents: cents('Todas as receitas do ciclo, recebidas ou não.'),
+    total_expense_cents: cents('Todas as despesas do ciclo, pagas ou não.'),
+    pending_count: z.number().int().describe('Itens do checklist ainda não quitados.'),
+    items_count: z.number().int().describe('Total de itens do checklist.'),
+  })
+  .meta({
+    id: 'CycleSummary',
+    description:
+      'Resumo do mês: o que falta receber, o que falta pagar e o saldo projetado. Valores em ' +
+      'centavos; tudo 0 num ciclo vazio.',
+    examples: [
+      {
+        cycle_id: 'e4000000-0000-4000-8000-000000000001',
+        pending_income_cents: 1250000,
+        pending_expense_cents: 980000,
+        projected_balance_cents: 270000,
+        total_income_cents: 1400000,
+        total_expense_cents: 1210000,
+        pending_count: 9,
+        items_count: 17,
+      },
+    ],
+  });
+
+export type CycleSummaryBody = z.output<typeof CycleSummary>;
+
+/** Query de `GET {ws}/cycles/{id}/checklist` (BE-059). */
+export const ChecklistQuery = z.strictObject({
+  type: z
+    .enum(['expense', 'income'], { error: () => "must be one of 'expense', 'income'" })
+    .optional()
+    .describe('Só despesas (`expense`) ou só receitas (`income`). Sem ele, as duas listas.'),
+  pending_only: boolQuery.default(false).describe('`true` traz só os itens ainda não quitados.'),
+});
+
+export type ChecklistQueryInput = z.output<typeof ChecklistQuery>;
+
+const checklistBase = {
+  item_id: uuid,
+  label: z.string().describe('Nome do cartão, descrição do lançamento ou nome da pessoa.'),
+  type: z.enum(['expense', 'income']).describe('`expense` (a pagar) ou `income` (a receber).'),
+  due_date: date.nullable().describe('Vencimento, quando houver.'),
+  amount_cents: z.number().int().describe('Valor em centavos.'),
+  is_settled: z.boolean().describe('Já marcado como pago (a coluna `pg` da planilha).'),
+};
+
+/** Fatura de cartão no checklist (BE-059). Marca-se paga com `POST {ws}/statements/{id}/settle`. */
+export const ChecklistStatementItem = z
+  .object({
+    item_kind: z.literal('statement'),
+    ...checklistBase,
+    item_id: uuid.describe('Id da fatura (`account_statements.id`).'),
+    account_id: uuid.describe('O cartão.'),
+    settled_amount_cents: z
+      .number()
+      .int()
+      .nullable()
+      .describe('Valor efetivamente pago, quando difere da soma; `null` se não informado.'),
+  })
+  .meta({
+    id: 'ChecklistStatementItem',
+    description: 'Fatura de cartão. Marcar como paga: `POST {ws}/statements/{id}/settle`.',
+  });
+
+/** Lançamento fora do cartão (BE-059). Marca-se pago com `POST {ws}/transactions/{id}/settle`. */
+export const ChecklistTransactionItem = z
+  .object({
+    item_kind: z.literal('transaction'),
+    ...checklistBase,
+    item_id: uuid.describe('Id do lançamento (`transactions.id`).'),
+    account_id: uuid.nullable().describe('A conta, se houver.'),
+    category_id: uuid.nullable().describe('A categoria, se houver.'),
+  })
+  .meta({
+    id: 'ChecklistTransactionItem',
+    description:
+      'Conta, empréstimo ou receita fora do cartão. Marcar como pago: ' +
+      '`POST {ws}/transactions/{id}/settle`.',
+  });
+
+/** Valor a receber de uma pessoa (BE-059). Quita-se com `POST {ws}/settlements` pelo saldo. */
+export const ChecklistReceivableItem = z
+  .object({
+    item_kind: z.literal('receivable'),
+    ...checklistBase,
+    item_id: uuid.describe('Id da pessoa (`people.id`).'),
+    owed_cents: z.number().int().describe('Quanto a pessoa deve no ciclo (soma das partes).'),
+    settled_cents: z.number().int().describe('Quanto ela já acertou no ciclo.'),
+  })
+  .meta({
+    id: 'ChecklistReceivableItem',
+    description:
+      'Valor a receber de uma pessoa: `amount_cents = owed_cents − settled_cents`. Quitar: ' +
+      '`POST {ws}/settlements` com o saldo. Saldo negativo (eu devo a ela) vem como quitado.',
+  });
+
+export const ChecklistItem = z.discriminatedUnion('item_kind', [
+  ChecklistStatementItem,
+  ChecklistTransactionItem,
+  ChecklistReceivableItem,
+]);
+
+export type ChecklistItemBody = z.output<typeof ChecklistItem>;
+
+/** Resposta de `GET {ws}/cycles/{id}/checklist` (BE-059). */
+export const CycleChecklist = z
+  .object({
+    expenses: z
+      .array(ChecklistItem)
+      .describe('Despesas: pendentes primeiro, depois por vencimento e nome.'),
+    incomes: z
+      .array(ChecklistItem)
+      .describe('Receitas: pendentes primeiro, depois por vencimento e nome.'),
+  })
+  .meta({
+    id: 'CycleChecklist',
+    description:
+      'Checklist de despesas e receitas do ciclo (a coluna `pg` da planilha). Cada item diz, ' +
+      'por `item_kind`, como marcá-lo como pago.',
+    examples: [
+      {
+        expenses: [
+          {
+            item_kind: 'statement',
+            item_id: '60000000-0000-4000-8000-000000000001',
+            label: 'Inter',
+            type: 'expense',
+            due_date: '2027-01-10',
+            amount_cents: 412350,
+            is_settled: false,
+            account_id: 'c2000000-0000-4000-8000-000000000001',
+            settled_amount_cents: null,
+          },
+          {
+            item_kind: 'transaction',
+            item_id: '70000000-0000-4000-8000-000000000010',
+            label: 'Condomínio',
+            type: 'expense',
+            due_date: '2026-12-10',
+            amount_cents: 65000,
+            is_settled: true,
+            account_id: 'c2000000-0000-4000-8000-000000000003',
+            category_id: 'd3000000-0000-4000-8000-000000000002',
+          },
+        ],
+        incomes: [
+          {
+            item_kind: 'transaction',
+            item_id: '70000000-0000-4000-8000-000000000020',
+            label: 'Salário',
+            type: 'income',
+            due_date: '2026-12-05',
+            amount_cents: 900000,
+            is_settled: true,
+            account_id: 'c2000000-0000-4000-8000-000000000003',
+            category_id: 'd3000000-0000-4000-8000-000000000013',
+          },
+          {
+            item_kind: 'receivable',
+            item_id: 'a1000000-0000-4000-8000-000000000002',
+            label: 'Parceira',
+            type: 'income',
+            due_date: null,
+            amount_cents: 48210,
+            is_settled: false,
+            owed_cents: 68210,
+            settled_cents: 20000,
+          },
+        ],
+      },
+    ],
+  });
+
+export type CycleChecklistBody = z.output<typeof CycleChecklist>;
+
+/** Query de `GET {ws}/cycles/{id}/category-totals` (BE-060). */
+export const CategoryTotalsQuery = z.strictObject({
+  group_by: z
+    .enum(['category', 'parent'], { error: () => "must be one of 'category', 'parent'" })
+    .default('category')
+    .describe(
+      '`category` (padrão): uma linha por categoria. `parent`: subcategorias somam na ' +
+        'categoria-pai (Gasolina e Uber viram Transporte).',
+    ),
+  share: z
+    .enum(['total', 'mine'], { error: () => "must be one of 'total', 'mine'" })
+    .default('total')
+    .describe(
+      '`total` (padrão): o valor cheio. `mine`: só a minha parte. Escolhe o valor usado em ' +
+        '`total_cents`, `percent` e na ordenação.',
+    ),
+});
+
+export type CategoryTotalsQueryInput = z.output<typeof CategoryTotalsQuery>;
+
+/** Linha de `GET {ws}/cycles/{id}/category-totals` (BE-060). */
+export const CategoryTotal = z
+  .object({
+    category_id: uuid.nullable().describe('A categoria; `null` para lançamentos sem categoria.'),
+    code: z.string().nullable(),
+    name: z.string().describe('Nome da categoria, ou "Sem categoria".'),
+    color: z.string().nullable().describe('Cor `#RRGGBB`; subcategoria sem cor herda a do pai.'),
+    amount_cents: z.number().int().describe('Valor cheio das despesas, em centavos.'),
+    my_amount_cents: z.number().int().describe('A minha parte das despesas, em centavos.'),
+    percent: z
+      .number()
+      .describe('Valor (do `share` escolhido) ÷ `total_cents`, com 3 casas. 0 se o total é 0.'),
+  })
+  .meta({ id: 'CategoryTotal', description: 'Total de despesas de uma categoria no ciclo.' });
+
+/** Resposta de `GET {ws}/cycles/{id}/category-totals` (BE-060). */
+export const CategoryTotals = z
+  .object({
+    share: z.enum(['total', 'mine']),
+    items: z
+      .array(CategoryTotal)
+      .describe('Por valor (do `share` escolhido), do maior para o menor.'),
+    total_cents: z.number().int().describe('Soma dos valores do `share` escolhido.'),
+    positive_balance_cents: z
+      .number()
+      .int()
+      .describe(
+        'A fatia "Saldo positivo" da pizza: `max(projected_balance_cents, 0)` do resumo. Não é ' +
+          'categoria e não entra em `total_cents`.',
+      ),
+  })
+  .meta({
+    id: 'CategoryTotals',
+    description:
+      'Totais de despesas por categoria do ciclo, para a tabela e a pizza. Lançamentos de todas ' +
+      'as contas entram; receitas não.',
+    examples: [
+      {
+        share: 'total',
+        items: [
+          {
+            category_id: 'd3000000-0000-4000-8000-000000000007',
+            code: 'CF',
+            name: 'Comer fora',
+            color: '#E06666',
+            amount_cents: 182000,
+            my_amount_cents: 121000,
+            percent: 0.231,
+          },
+          {
+            category_id: 'd3000000-0000-4000-8000-000000000008',
+            code: 'AM',
+            name: 'Mercado',
+            color: '#C27BA0',
+            amount_cents: 150000,
+            my_amount_cents: 90000,
+            percent: 0.19,
+          },
+          {
+            category_id: null,
+            code: null,
+            name: 'Sem categoria',
+            color: null,
+            amount_cents: 1200,
+            my_amount_cents: 1200,
+            percent: 0.002,
+          },
+        ],
+        total_cents: 788000,
+        positive_balance_cents: 270000,
+      },
+    ],
+  });
+
+export type CategoryTotalsBody = z.output<typeof CategoryTotals>;
+
+/** Fatura de um cartão num ciclo (BE-061; também a resposta de BE-062/BE-063). */
+export const Statement = z
+  .object({
+    id: uuid,
+    account_id: uuid.describe('O cartão.'),
+    account_name: z.string().describe('Nome do cartão.'),
+    closing_date: date.nullable().describe('Fechamento da fatura.'),
+    due_date: date.nullable().describe('Vencimento da fatura.'),
+    amount_cents: z
+      .number()
+      .int()
+      .describe('Soma das despesas do cartão no ciclo (estornos reduzem); 0 sem lançamentos.'),
+    transactions_count: z.number().int().describe('Quantidade de lançamentos somados.'),
+    settled_at: z.iso
+      .datetime({ offset: true })
+      .nullable()
+      .describe('Quando foi marcada como paga ("pg"); `null` se não foi.'),
+    settled_amount_cents: z
+      .number()
+      .int()
+      .nullable()
+      .describe('Valor efetivamente pago, quando informado.'),
+  })
+  .meta({
+    id: 'Statement',
+    description: 'Fatura de um cartão num ciclo, com valor e situação.',
+    examples: [
+      {
+        id: '60000000-0000-4000-8000-000000000001',
+        account_id: 'c2000000-0000-4000-8000-000000000001',
+        account_name: 'Inter',
+        closing_date: '2027-01-03',
+        due_date: '2027-01-10',
+        amount_cents: 412350,
+        transactions_count: 38,
+        settled_at: null,
+        settled_amount_cents: null,
+      },
+    ],
+  });
+
+export type StatementBody = z.output<typeof Statement>;
+
+/** Resposta de `GET {ws}/cycles/{id}/statements` (BE-061). */
+export const StatementList = z
+  .object({ items: z.array(Statement).describe('Pela ordem das contas (`sort_order`, nome).') })
+  .meta({ id: 'StatementList', description: 'As faturas dos cartões no ciclo.' });
+
+export type StatementListBody = z.output<typeof StatementList>;
+
+/** Corpo (opcional) de `POST {ws}/statements/{id}/settle` (BE-062). */
+export const SettleStatementBody = z
+  .strictObject({
+    settled_amount_cents: z
+      .number()
+      .int()
+      .optional()
+      .describe('Valor pago, em centavos. Padrão: o valor atual da fatura.'),
+    settled_at: z.iso
+      .datetime({ offset: true })
+      .optional()
+      .describe('Quando foi paga. Padrão: agora.'),
+  })
+  .nullish()
+  .meta({
+    id: 'SettleStatement',
+    description: 'Dados do pagamento da fatura. O corpo pode ser omitido.',
+    examples: [{}, { settled_amount_cents: 400000, settled_at: '2027-01-10T12:00:00Z' }],
+  });
+
+export type SettleStatementInput = z.output<typeof SettleStatementBody>;

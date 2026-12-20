@@ -183,8 +183,10 @@ const expectedViews = [
 ];
 
 const expectedFunctions = [
+  'assert_cycle_open',
   'bootstrap_user',
   'current_app_user',
+  'guard_cycle_closed',
   'installment_status',
   'is_member',
   'self_ratio',

@@ -1,2 +1,513 @@
 // Só SQL. Funções pequenas, nomeadas pelo que fazem.
-export {};
+import type { Tx } from '../../db/tx.js';
+import type { IsoDate } from '../../lib/dates.js';
+
+/** Linha de lançamento como a API precisa (sem as partes, que vêm de `load.ts`). */
+export interface TransactionRow {
+  id: string;
+  cycle_id: string;
+  type: 'expense' | 'income';
+  account_id: string | null;
+  category_id: string | null;
+  description: string;
+  amount_cents: number;
+  occurred_on: IsoDate;
+  due_date: IsoDate | null;
+  settled_at: Date | null;
+  is_settled: boolean;
+  counterparty_person_id: string | null;
+  split_rule_id: string | null;
+  my_amount_cents: number;
+  installment_plan_id: string | null;
+  installment_number: number | null;
+  installments_count: number | null;
+  recurring_template_id: string | null;
+  notes: string | null;
+  created_by: string | null;
+  created_at: Date;
+  updated_at: Date;
+  /** `created_at` com microssegundos, para o cursor (BE-070). */
+  created_at_text: string;
+}
+
+/** Filtros de `GET {ws}/transactions`, já normalizados pelo serviço. */
+export interface TransactionFilters {
+  cycleId?: string | undefined;
+  accountIds?: string[] | undefined;
+  accountNone?: boolean | undefined;
+  categoryIds?: string[] | undefined;
+  categoryNone?: boolean | undefined;
+  type?: 'expense' | 'income' | undefined;
+  personId?: string | undefined;
+  installments?: 'only' | 'exclude' | undefined;
+  pendingOnly?: boolean | undefined;
+  q?: string | undefined;
+  from?: IsoDate | undefined;
+  to?: IsoDate | undefined;
+}
+
+/** Posição na ordenação `(occurred_on, created_at, id) DESC`. */
+export interface TransactionCursor {
+  o: IsoDate;
+  c: string;
+  i: string;
+}
+
+/**
+ * `FROM` comum à página e aos totais. A view `transactions_effective` já tira os excluídos e dá
+ * `my_amount_cents`; a fatura do cartão (`st`) diz se o lançamento de cartão está pago.
+ */
+const FROM = `
+  FROM transactions_effective t
+  LEFT JOIN accounts a ON a.id = t.account_id
+  LEFT JOIN account_statements st
+         ON a.kind = 'credit_card' AND st.account_id = t.account_id AND st.cycle_id = t.cycle_id`;
+
+/**
+ * Pago: com fatura (cartão), a fatura está paga; sem fatura, `settled_at`. Não é o `COALESCE` da
+ * especificação: `st.settled_at IS NOT NULL` dá `false` (e não `NULL`) quando não há fatura, e o
+ * `COALESCE` nunca chegaria ao `settled_at` das outras contas.
+ */
+const IS_SETTLED = `CASE WHEN st.id IS NOT NULL THEN st.settled_at IS NOT NULL
+                         ELSE t.settled_at IS NOT NULL END`;
+
+/** `%`, `_` e `\` viram literais num `ILIKE`. */
+const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
+
+/** Monta o `WHERE` dos filtros; aplicado igual na página e nos totais. */
+function buildWhere(workspaceId: string, f: TransactionFilters) {
+  const params: unknown[] = [workspaceId];
+  const p = (v: unknown) => {
+    params.push(v);
+    return `$${params.length}`;
+  };
+  const conds = ['t.workspace_id = $1'];
+
+  if (f.cycleId) conds.push(`t.cycle_id = ${p(f.cycleId)}`);
+  if (f.accountIds || f.accountNone) {
+    conds.push(
+      `(t.account_id = ANY(${p(f.accountIds ?? [])}::uuid[])` +
+        (f.accountNone ? ' OR t.account_id IS NULL)' : ')'),
+    );
+  }
+  if (f.categoryIds || f.categoryNone) {
+    const ids = p(f.categoryIds ?? []);
+    conds.push(
+      `(t.category_id IN (SELECT id FROM categories
+                           WHERE workspace_id = $1
+                             AND (id = ANY(${ids}::uuid[]) OR parent_id = ANY(${ids}::uuid[])))` +
+        (f.categoryNone ? ' OR t.category_id IS NULL)' : ')'),
+    );
+  }
+  if (f.type) conds.push(`t.type = ${p(f.type)}::entry_type`);
+  if (f.personId) {
+    conds.push(
+      `EXISTS (SELECT 1 FROM transaction_shares sh
+                WHERE sh.transaction_id = t.id AND sh.person_id = ${p(f.personId)})`,
+    );
+  }
+  if (f.installments === 'only') conds.push('t.installment_plan_id IS NOT NULL');
+  if (f.installments === 'exclude') conds.push('t.installment_plan_id IS NULL');
+  if (f.pendingOnly) conds.push(`NOT ${IS_SETTLED}`);
+  if (f.q) {
+    conds.push(`unaccent(t.description) ILIKE '%' || unaccent(${p(escapeLike(f.q))}) || '%'`);
+  }
+  if (f.from) conds.push(`t.occurred_on >= ${p(f.from)}::date`);
+  if (f.to) conds.push(`t.occurred_on <= ${p(f.to)}::date`);
+
+  return { where: conds.join('\n    AND '), params, p };
+}
+
+/** Colunas do objeto Lançamento (menos as partes). */
+const COLUMNS = `
+  t.id, t.cycle_id, t.type::text AS type, t.account_id, t.category_id, t.description,
+  t.amount_cents::int8 AS amount_cents, t.occurred_on, t.due_date, t.settled_at,
+  ${IS_SETTLED} AS is_settled, t.counterparty_person_id, t.split_rule_id,
+  t.my_amount_cents::int8 AS my_amount_cents, t.installment_plan_id, t.installment_number,
+  p.installments_count::int AS installments_count, t.recurring_template_id, t.notes, t.created_by,
+  t.created_at, t.updated_at,
+  to_char(t.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_text`;
+
+/**
+ * Uma página de lançamentos em `(occurred_on, created_at, id) DESC`, depois do `cursor`. Busca
+ * `limit + 1` linhas: a sobra diz se há próxima página.
+ */
+export async function listTransactionRows(
+  tx: Tx,
+  workspaceId: string,
+  filters: TransactionFilters,
+  limit: number,
+  cursor?: TransactionCursor,
+): Promise<TransactionRow[]> {
+  const { where, params, p } = buildWhere(workspaceId, filters);
+  const after = cursor
+    ? `\n    AND (t.occurred_on, t.created_at, t.id) < (${p(cursor.o)}::date, ${p(cursor.c)}::timestamptz, ${p(cursor.i)}::uuid)`
+    : '';
+  const { rows } = await tx.query<TransactionRow>(
+    `SELECT ${COLUMNS}
+     ${FROM}
+       LEFT JOIN installment_plans p ON p.id = t.installment_plan_id
+      WHERE ${where}${after}
+      ORDER BY t.occurred_on DESC, t.created_at DESC, t.id DESC
+      LIMIT ${p(limit + 1)}`,
+    params,
+  );
+  return rows;
+}
+
+export interface TotalsRow {
+  account_id: string | null;
+  count: number;
+  amount_cents: number;
+  my_amount_cents: number;
+}
+
+/**
+ * Totais do filtro inteiro (sem cursor nem limite): o geral e por conta, com `GROUPING SETS`.
+ * `is_total` marca a linha do total geral. Por conta: ordem das contas, sem conta por último.
+ */
+export async function transactionTotals(
+  tx: Tx,
+  workspaceId: string,
+  filters: TransactionFilters,
+): Promise<{ total: TotalsRow; byAccount: TotalsRow[] }> {
+  const { where, params } = buildWhere(workspaceId, filters);
+  const { rows } = await tx.query<TotalsRow & { is_total: boolean }>(
+    `SELECT t.account_id, GROUPING(t.account_id) = 1 AS is_total,
+            count(*)::int AS count,
+            COALESCE(SUM(t.amount_cents), 0)::int8 AS amount_cents,
+            COALESCE(SUM(t.my_amount_cents), 0)::int8 AS my_amount_cents
+     ${FROM}
+      WHERE ${where}
+      GROUP BY GROUPING SETS ((), (t.account_id, a.sort_order, a.name))
+      ORDER BY GROUPING(t.account_id) DESC, a.sort_order NULLS LAST, a.name, t.account_id`,
+    params,
+  );
+  const strip = (r: TotalsRow & { is_total: boolean }): TotalsRow => ({
+    account_id: r.account_id,
+    count: r.count,
+    amount_cents: r.amount_cents,
+    my_amount_cents: r.my_amount_cents,
+  });
+  const totalRow = rows.find((r) => r.is_total);
+  return {
+    total: totalRow
+      ? strip(totalRow)
+      : { account_id: null, count: 0, amount_cents: 0, my_amount_cents: 0 },
+    byAccount: rows.filter((r) => !r.is_total).map(strip),
+  };
+}
+
+export interface ShareRow {
+  transaction_id: string;
+  person_id: string;
+  person_name: string;
+  amount_cents: number;
+}
+
+/** Partes dos lançamentos dados, numa consulta só, por nome da pessoa. */
+export async function listShares(tx: Tx, transactionIds: string[]): Promise<ShareRow[]> {
+  if (transactionIds.length === 0) return [];
+  const { rows } = await tx.query<ShareRow>(
+    `SELECT s.transaction_id, s.person_id, p.name AS person_name,
+            s.amount_cents::int8 AS amount_cents
+       FROM transaction_shares s
+       JOIN people p ON p.id = s.person_id
+      WHERE s.transaction_id = ANY($1::uuid[])
+      ORDER BY p.name, s.person_id`,
+    [transactionIds],
+  );
+  return rows;
+}
+
+/** Um lançamento (não excluído) do workspace, no formato da API, sem as partes. */
+export async function findTransactionRow(
+  tx: Tx,
+  workspaceId: string,
+  transactionId: string,
+): Promise<TransactionRow | undefined> {
+  const { rows } = await tx.query<TransactionRow>(
+    `SELECT ${COLUMNS}
+     ${FROM}
+       LEFT JOIN installment_plans p ON p.id = t.installment_plan_id
+      WHERE t.workspace_id = $1 AND t.id = $2`,
+    [workspaceId, transactionId],
+  );
+  return rows[0];
+}
+
+/** Referência citada por um lançamento: existe no workspace e está arquivada? */
+export interface RefRow {
+  id: string;
+  archived: boolean;
+}
+
+/** Conta citada por um lançamento (BE-071/073): tipo e dias, para fatura e pagamento. */
+export interface AccountRefRow extends RefRow {
+  kind: string;
+  closing_day: number | null;
+  due_day: number | null;
+}
+
+/** Categoria citada por um lançamento: o `scope` decide se serve para o `type`. */
+export interface CategoryRefRow extends RefRow {
+  scope: 'expense' | 'income' | 'both';
+}
+
+/**
+ * Conta, categoria, pessoa contraparte e regra citadas por um lançamento, travadas com
+ * `FOR SHARE` até o fim da transação (ninguém as arquiva no meio da gravação). `undefined` =
+ * não existe no workspace.
+ */
+export async function findTransactionRefs(
+  tx: Tx,
+  workspaceId: string,
+  ids: {
+    accountId: string | null;
+    categoryId: string | null;
+    personId: string | null;
+    ruleId: string | null;
+  },
+): Promise<{
+  account: AccountRefRow | undefined;
+  category: CategoryRefRow | undefined;
+  person: RefRow | undefined;
+  rule: RefRow | undefined;
+}> {
+  const one = async <R extends RefRow>(sql: string, id: string | null) =>
+    id ? (await tx.query<R>(sql, [workspaceId, id])).rows[0] : undefined;
+  return {
+    account: await one<AccountRefRow>(
+      `SELECT id, kind::text AS kind, closing_day, due_day, archived_at IS NOT NULL AS archived
+         FROM accounts WHERE workspace_id = $1 AND id = $2 FOR SHARE`,
+      ids.accountId,
+    ),
+    category: await one<CategoryRefRow>(
+      `SELECT id, scope::text AS scope, archived_at IS NOT NULL AS archived
+         FROM categories WHERE workspace_id = $1 AND id = $2 FOR SHARE`,
+      ids.categoryId,
+    ),
+    person: await one<RefRow>(
+      `SELECT id, archived_at IS NOT NULL AS archived
+         FROM people WHERE workspace_id = $1 AND id = $2 FOR SHARE`,
+      ids.personId,
+    ),
+    rule: await one<RefRow>(
+      `SELECT id, archived_at IS NOT NULL AS archived
+         FROM split_rules WHERE workspace_id = $1 AND id = $2 FOR SHARE`,
+      ids.ruleId,
+    ),
+  };
+}
+
+export interface InsertTransactionFields {
+  id: string | undefined;
+  cycle_id: string;
+  type: 'expense' | 'income';
+  account_id: string | null;
+  category_id: string | null;
+  description: string;
+  amount_cents: number;
+  occurred_on: IsoDate;
+  due_date: IsoDate | null;
+  settled_at: Date | null;
+  counterparty_person_id: string | null;
+  split_rule_id: string | null;
+  notes: string | null;
+}
+
+/**
+ * Grava o lançamento (`id` do cliente ou gerado), com `created_by = current_app_user()`, e
+ * devolve o `id`. `id` repetido lança `23505 transactions_pkey` (`409 DUPLICATE_ID`).
+ */
+export async function insertTransaction(
+  tx: Tx,
+  workspaceId: string,
+  f: InsertTransactionFields,
+): Promise<string> {
+  const { rows } = await tx.query<{ id: string }>(
+    `INSERT INTO transactions (id, workspace_id, cycle_id, type, account_id, category_id,
+                               description, amount_cents, occurred_on, due_date, settled_at,
+                               counterparty_person_id, split_rule_id, notes, created_by)
+     VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4::entry_type, $5, $6, $7, $8, $9,
+             $10, $11, $12, $13, $14, current_app_user())
+     RETURNING id`,
+    [
+      f.id ?? null,
+      workspaceId,
+      f.cycle_id,
+      f.type,
+      f.account_id,
+      f.category_id,
+      f.description,
+      f.amount_cents,
+      f.occurred_on,
+      f.due_date,
+      f.settled_at,
+      f.counterparty_person_id,
+      f.split_rule_id,
+      f.notes,
+    ],
+  );
+  return rows[0]!.id;
+}
+
+/** Colunas gravadas de um lançamento, travado para edição (BE-073). */
+export interface TransactionForUpdateRow {
+  id: string;
+  cycle_id: string;
+  type: 'expense' | 'income';
+  account_id: string | null;
+  category_id: string | null;
+  description: string;
+  amount_cents: number;
+  occurred_on: IsoDate;
+  due_date: IsoDate | null;
+  settled_at: Date | null;
+  counterparty_person_id: string | null;
+  split_rule_id: string | null;
+  installment_plan_id: string | null;
+  notes: string | null;
+}
+
+/** O lançamento não excluído, com `FOR UPDATE` (BE-073). */
+export async function findTransactionForUpdate(
+  tx: Tx,
+  workspaceId: string,
+  transactionId: string,
+): Promise<TransactionForUpdateRow | undefined> {
+  const { rows } = await tx.query<TransactionForUpdateRow>(
+    `SELECT id, cycle_id, type::text AS type, account_id, category_id, description,
+            amount_cents::int8 AS amount_cents, occurred_on, due_date, settled_at,
+            counterparty_person_id, split_rule_id, installment_plan_id, notes
+       FROM transactions
+      WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL
+      FOR UPDATE`,
+    [workspaceId, transactionId],
+  );
+  return rows[0];
+}
+
+/** Grava os campos editáveis do lançamento; `updated_at` fica com o gatilho (BE-073). */
+export async function updateTransaction(
+  tx: Tx,
+  workspaceId: string,
+  transactionId: string,
+  f: Omit<InsertTransactionFields, 'id'>,
+): Promise<void> {
+  await tx.query(
+    `UPDATE transactions
+        SET cycle_id = $3, type = $4::entry_type, account_id = $5, category_id = $6,
+            description = $7, amount_cents = $8, occurred_on = $9, due_date = $10,
+            settled_at = $11, counterparty_person_id = $12, split_rule_id = $13, notes = $14
+      WHERE workspace_id = $1 AND id = $2`,
+    [
+      workspaceId,
+      transactionId,
+      f.cycle_id,
+      f.type,
+      f.account_id,
+      f.category_id,
+      f.description,
+      f.amount_cents,
+      f.occurred_on,
+      f.due_date,
+      f.settled_at,
+      f.counterparty_person_id,
+      f.split_rule_id,
+      f.notes,
+    ],
+  );
+}
+
+/** Partes gravadas de um lançamento, como entrada de `validateManualShares` (BE-073). */
+export async function listShareInputs(
+  tx: Tx,
+  transactionId: string,
+): Promise<{ person_id: string; amount_cents: number }[]> {
+  const { rows } = await tx.query<{ person_id: string; amount_cents: number }>(
+    `SELECT person_id, amount_cents::int8 AS amount_cents
+       FROM transaction_shares WHERE transaction_id = $1 ORDER BY person_id`,
+    [transactionId],
+  );
+  return rows;
+}
+
+/** Exclusão suave (BE-074): as partes ficam, e as views ignoram o lançamento excluído. */
+export async function softDeleteTransaction(
+  tx: Tx,
+  workspaceId: string,
+  transactionId: string,
+): Promise<void> {
+  await tx.query('UPDATE transactions SET deleted_at = now() WHERE workspace_id = $1 AND id = $2', [
+    workspaceId,
+    transactionId,
+  ]);
+}
+
+/** A fatura do cartão no ciclo, se existe (BE-075: o `statement_id` do erro). */
+export async function findStatementId(
+  tx: Tx,
+  workspaceId: string,
+  accountId: string,
+  cycleId: string,
+): Promise<string | null> {
+  const { rows } = await tx.query<{ id: string }>(
+    `SELECT id FROM account_statements
+      WHERE workspace_id = $1 AND account_id = $2 AND cycle_id = $3`,
+    [workspaceId, accountId, cycleId],
+  );
+  return rows[0]?.id ?? null;
+}
+
+/** Marca (`settledAt`) ou desmarca (`null`) o pagamento do lançamento (BE-075, BE-076). */
+export async function setTransactionSettledAt(
+  tx: Tx,
+  workspaceId: string,
+  transactionId: string,
+  settledAt: Date | string | null,
+): Promise<void> {
+  await tx.query('UPDATE transactions SET settled_at = $3 WHERE workspace_id = $1 AND id = $2', [
+    workspaceId,
+    transactionId,
+    settledAt,
+  ]);
+}
+
+/** Lançamento para restaurar (BE-077), excluído ou não, travado. */
+export interface DeletedTransactionRow {
+  id: string;
+  cycle_id: string;
+  installment_plan_id: string | null;
+  deleted: boolean;
+  /** Excluído há mais de 24 horas, pelo relógio do banco. */
+  expired: boolean;
+}
+
+export async function findTransactionIncludingDeleted(
+  tx: Tx,
+  workspaceId: string,
+  transactionId: string,
+): Promise<DeletedTransactionRow | undefined> {
+  const { rows } = await tx.query<DeletedTransactionRow>(
+    `SELECT id, cycle_id, installment_plan_id, deleted_at IS NOT NULL AS deleted,
+            COALESCE(deleted_at <= now() - interval '24 hours', false) AS expired
+       FROM transactions
+      WHERE workspace_id = $1 AND id = $2
+      FOR UPDATE`,
+    [workspaceId, transactionId],
+  );
+  return rows[0];
+}
+
+/** Desfaz a exclusão suave (BE-077): partes, regra, recorrente e pagamento ficaram na linha. */
+export async function restoreTransaction(
+  tx: Tx,
+  workspaceId: string,
+  transactionId: string,
+): Promise<void> {
+  await tx.query('UPDATE transactions SET deleted_at = NULL WHERE workspace_id = $1 AND id = $2', [
+    workspaceId,
+    transactionId,
+  ]);
+}

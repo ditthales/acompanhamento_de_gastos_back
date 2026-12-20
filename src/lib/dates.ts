@@ -89,3 +89,74 @@ export function statementDueDate(
   if (sameMonth > closing) return sameMonth;
   return onDay(addMonths(onDay(closing, 1), 1), account.due_day);
 }
+
+/**
+ * Meses entre dois meses de referência (`a − b`), ignorando o dia:
+ * `monthsBetween('2026-12-01', '2026-07-01')` = 5; negativo quando `a` vem antes de `b`.
+ */
+export function monthsBetween(a: IsoDate, b: IsoDate): number {
+  const x = parse(a);
+  const y = parse(b);
+  return (x.year - y.year) * 12 + (x.month - y.month);
+}
+
+/**
+ * Dia `day` dentro do ciclo: o primeiro dia `≥ start_date` cujo dia é `clampDay(day)`; se passar
+ * de `end_date`, `end_date`. Usado no vencimento de parcelas fora do cartão (BE-087) e dos
+ * recorrentes (BE-094). Ex.: ciclo 2026-12-05 → 2027-01-04, dia 15 → `2026-12-15`; dia 3 →
+ * `2027-01-03`.
+ */
+export function dayInCycle(
+  cycle: { start_date: IsoDate; end_date: IsoDate },
+  day: number,
+): IsoDate {
+  let candidate = onDay(cycle.start_date, day);
+  if (candidate < cycle.start_date)
+    candidate = onDay(addMonths(onDay(cycle.start_date, 1), 1), day);
+  return candidate > cycle.end_date ? cycle.end_date : candidate;
+}
+
+/** Soma `n` dias (pode ser negativo): `addDays('2027-01-04', 1)` = `'2027-01-05'`. */
+export function addDays(date: IsoDate, n: number): IsoDate {
+  const d = parse(date);
+  const t = new Date(Date.UTC(d.year, d.month - 1, d.day + n));
+  return format({ year: t.getUTCFullYear(), month: t.getUTCMonth() + 1, day: t.getUTCDate() });
+}
+
+/**
+ * Fim padrão de um ciclo que começa em `start` (BE-052): um mês depois, menos um dia, com o dia
+ * limitado ao fim do mês. `2027-01-05` → `2027-02-04`; `2026-12-01` → `2026-12-31`;
+ * `2027-01-31` → `2027-02-27` (31/01 + 1 mês = 28/02).
+ */
+export function defaultEnd(start: IsoDate): IsoDate {
+  return addDays(addMonths(start, 1), -1);
+}
+
+const MONTH_ABBR = [
+  'jan',
+  'fev',
+  'mar',
+  'abr',
+  'mai',
+  'jun',
+  'jul',
+  'ago',
+  'set',
+  'out',
+  'nov',
+  'dez',
+];
+
+/**
+ * Nome padrão do ciclo (BE-052), como as abas da planilha: mesmo mês → `dez-26`; anos iguais →
+ * `nov-dez-26`; anos diferentes → `dez-26-jan-27`.
+ */
+export function defaultLabel(start: IsoDate, end: IsoDate): string {
+  const s = parse(start);
+  const e = parse(end);
+  const m = (d: Ymd) => MONTH_ABBR[d.month - 1]!;
+  const y = (d: Ymd) => String(d.year % 100).padStart(2, '0');
+  if (s.year === e.year && s.month === e.month) return `${m(s)}-${y(s)}`;
+  if (s.year === e.year) return `${m(s)}-${m(e)}-${y(e)}`;
+  return `${m(s)}-${y(s)}-${m(e)}-${y(e)}`;
+}

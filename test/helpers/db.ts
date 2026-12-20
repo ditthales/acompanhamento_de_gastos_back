@@ -16,6 +16,39 @@ export async function asOwner<R extends pg.QueryResultRow = pg.QueryResultRow>(
   return ownerPool.query<R>(sql, params);
 }
 
+/** Tabelas com o gatilho de ciclo fechado (BE-064, migração 007). */
+const CYCLE_GUARDED = ['transactions', 'transaction_shares', 'account_statements', 'settlements'];
+
+/**
+ * Como `asOwner`, mas com o gatilho de ciclo fechado (BE-064) desligado durante o comando, numa
+ * transação. Só para montar histórico de ciclos `closed` nos testes (dados que, na vida real,
+ * foram gravados antes do fechamento). O `ALTER TABLE ... DISABLE TRIGGER` vale só dentro da
+ * transação, que o religa antes do COMMIT.
+ */
+export async function asOwnerUnguarded<R extends pg.QueryResultRow = pg.QueryResultRow>(
+  sql: string,
+  params: unknown[] = [],
+): Promise<pg.QueryResult<R>> {
+  const client = await ownerPool.connect();
+  try {
+    await client.query('BEGIN');
+    for (const t of CYCLE_GUARDED) {
+      await client.query(`ALTER TABLE ${t} DISABLE TRIGGER ${t}_cycle_guard`);
+    }
+    const result = await client.query<R>(sql, params);
+    for (const t of CYCLE_GUARDED) {
+      await client.query(`ALTER TABLE ${t} ENABLE TRIGGER ${t}_cycle_guard`);
+    }
+    await client.query('COMMIT');
+    return result;
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
 /** Esvazia todas as tabelas do schema public (menos a de controle de migrações). */
 export async function resetDb(): Promise<void> {
   const { rows } = await asOwner<{ tablename: string }>(

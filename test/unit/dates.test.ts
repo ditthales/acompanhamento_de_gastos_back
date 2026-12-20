@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  addDays,
   addMonths,
   clampDay,
+  dayInCycle,
   daysInMonth,
+  defaultEnd,
+  defaultLabel,
+  monthsBetween,
   statementClosingDate,
   statementDueDate,
 } from '../../src/lib/dates.js';
@@ -106,5 +111,71 @@ describe('lib/dates (BE-031)', () => {
     it('sem due_day: null', () => {
       expect(statementDueDate('2027-01-03', { due_day: null })).toBeNull();
     });
+  });
+});
+
+describe('monthsBetween (BE-050)', () => {
+  it('mesmo ano', () => {
+    expect(monthsBetween('2026-12-01', '2026-07-01')).toBe(5);
+    expect(monthsBetween('2026-07-01', '2026-07-01')).toBe(0);
+  });
+
+  it('virada de ano', () => {
+    expect(monthsBetween('2027-02-01', '2026-11-01')).toBe(3);
+    expect(monthsBetween('2028-01-01', '2026-01-01')).toBe(24);
+  });
+
+  it('negativo quando o primeiro vem antes', () => {
+    expect(monthsBetween('2026-07-01', '2026-12-01')).toBe(-5);
+    expect(monthsBetween('2026-11-01', '2027-02-01')).toBe(-3);
+  });
+});
+
+describe('dayInCycle (BE-087)', () => {
+  const dez = { start_date: '2026-12-05', end_date: '2027-01-04' };
+
+  it('dia depois do início cai no mesmo mês', () => {
+    expect(dayInCycle(dez, 15)).toBe('2026-12-15');
+    expect(dayInCycle(dez, 5)).toBe('2026-12-05');
+  });
+
+  it('dia antes do início cai no mês seguinte', () => {
+    expect(dayInCycle(dez, 3)).toBe('2027-01-03');
+    expect(dayInCycle(dez, 4)).toBe('2027-01-04');
+  });
+
+  it('passa do fim do ciclo: usa end_date', () => {
+    expect(dayInCycle({ start_date: '2026-12-05', end_date: '2026-12-20' }, 25)).toBe('2026-12-20');
+    expect(dayInCycle({ start_date: '2026-12-05', end_date: '2026-12-31' }, 2)).toBe('2026-12-31');
+  });
+
+  it('dia 31 limitado ao fim do mês', () => {
+    expect(dayInCycle({ start_date: '2027-02-01', end_date: '2027-02-28' }, 31)).toBe('2027-02-28');
+    expect(dayInCycle({ start_date: '2027-01-05', end_date: '2027-02-04' }, 31)).toBe('2027-01-31');
+  });
+});
+
+describe('datas padrão do ciclo (BE-052)', () => {
+  it('addDays atravessa mês e ano', () => {
+    expect(addDays('2027-01-04', 1)).toBe('2027-01-05');
+    expect(addDays('2026-12-31', 1)).toBe('2027-01-01');
+    expect(addDays('2027-03-01', -1)).toBe('2027-02-28');
+  });
+
+  it('defaultEnd: um mês depois menos um dia', () => {
+    expect(defaultEnd('2026-12-01')).toBe('2026-12-31');
+    expect(defaultEnd('2027-01-05')).toBe('2027-02-04');
+    expect(defaultEnd('2026-12-05')).toBe('2027-01-04');
+  });
+
+  it('defaultEnd de 31/01: 31/01 + 1 mês = 28/02, fim 27/02', () => {
+    expect(defaultEnd('2027-01-31')).toBe('2027-02-27');
+  });
+
+  it('defaultLabel', () => {
+    expect(defaultLabel('2026-12-01', '2026-12-31')).toBe('dez-26');
+    expect(defaultLabel('2026-11-05', '2026-12-04')).toBe('nov-dez-26');
+    expect(defaultLabel('2026-12-05', '2027-01-04')).toBe('dez-26-jan-27');
+    expect(defaultLabel('2027-01-05', '2027-02-04')).toBe('jan-fev-27');
   });
 });

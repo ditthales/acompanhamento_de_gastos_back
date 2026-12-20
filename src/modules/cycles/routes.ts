@@ -1,2 +1,401 @@
 // Registra as rotas no Fastify: papel mínimo, schemas e chamada ao serviço. Sem SQL.
-export {};
+import type { FastifyPluginCallback } from 'fastify';
+import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { created } from '../../lib/http.js';
+import { errorResponses, WsIdParams, WsParams } from '../../lib/schemas.js';
+import { withWorkspace } from '../../plugins/workspace.js';
+import {
+  CloseCycleQuery,
+  ClosedCycle,
+  CreateCycleBody,
+  CreatedCycle,
+  CycleDetail,
+  CycleList,
+  CycleSuggestion,
+  CycleSummary,
+  ChecklistQuery,
+  CategoryTotalsQuery,
+  CategoryTotals,
+  StatementList,
+  SettleStatementBody,
+  Statement,
+  CycleChecklist,
+  Cycle,
+  ListCyclesQuery,
+  OpenCycleBody,
+  SuggestCycleQuery,
+  UpdateCycleBody,
+  UpdatedCycle,
+} from './schemas.js';
+import * as service from './service.js';
+import { listCycleStatements, settleStatement, unsettleStatement } from './statements.js';
+
+/** Rotas de `{ws}/cycles` (BE-050 em diante). */
+export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
+  const app = instance.withTypeProvider<ZodTypeProvider>();
+
+  app.get(
+    '/v1/workspaces/:workspaceId/cycles',
+    {
+      config: { minRole: 'viewer' },
+      schema: {
+        summary: 'Listar ciclos',
+        description:
+          'Ciclos do workspace (as abas mensais), do mais novo para o mais antigo ' +
+          '(`reference_month` decrescente). Filtros: `status` (aceita vários), `from` e `to` ' +
+          '(mês de referência, dia 1, inclusive) e `limit` (padrão 24, máximo 120). Não há ' +
+          'cursor: para ver ciclos mais antigos, peça de novo com `to` = mês anterior ao último ' +
+          'recebido.',
+        tags: ['cycles'],
+        params: WsParams,
+        querystring: ListCyclesQuery,
+        response: {
+          200: CycleList,
+          ...errorResponses(400, 401, 404, 429),
+        },
+      },
+    },
+    (req) => withWorkspace(req, ({ tx, ws }) => service.listCycles(tx, ws.id, req.query)),
+  );
+
+  app.post(
+    '/v1/workspaces/:workspaceId/cycles',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Abrir ciclo',
+        description:
+          'Abre um ciclo novo, o equivalente a "duplicar a aba". Só `reference_month` é ' +
+          'obrigatório: o ciclo começa no dia seguinte ao fim do anterior (ou no próprio mês, se ' +
+          'for o primeiro), termina um mês depois menos um dia e ganha o nome das abas. Na mesma ' +
+          'transação, cria uma fatura por cartão ativo, os lançamentos dos recorrentes ativos no ' +
+          'mês e as parcelas que caem nele; `generated` traz os contadores. `status: "open"` com ' +
+          'outro ciclo aberto dá `409 OPEN_CYCLE_EXISTS`, a menos que `close_current: true`, que ' +
+          'fecha o atual. Datas que cruzam outro ciclo dão `409 CYCLE_OVERLAP`; mês repetido, ' +
+          '`409 REFERENCE_MONTH_TAKEN`. Devolve `201` com o cabeçalho `Location`.',
+        tags: ['cycles'],
+        params: WsParams,
+        body: CreateCycleBody,
+        response: {
+          201: CreatedCycle,
+          ...errorResponses(400, 401, 403, 404, 409, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      const result = await withWorkspace(req, ({ tx, ws }) =>
+        service.createCycle(tx, ws.id, req.body),
+      );
+      return created(
+        reply,
+        `/v1/workspaces/${req.params.workspaceId}/cycles/${result.cycle.id}`,
+        result,
+      );
+    },
+  );
+
+  app.get(
+    '/v1/workspaces/:workspaceId/cycles/suggest',
+    {
+      config: { minRole: 'viewer' },
+      schema: {
+        summary: 'Sugerir ciclo de um lançamento',
+        description:
+          'Diz em qual ciclo cai um lançamento, pela data e pela conta, para o formulário ' +
+          'pré-selecionar (o usuário pode trocar). O ciclo base é o que contém `date`. Se a conta ' +
+          'é cartão de crédito e `date` é depois do fechamento da fatura no ciclo base, a compra ' +
+          'vai para o ciclo seguinte (`after_card_closing`). Se o ciclo calculado não existe, ' +
+          '`cycle` é `null` e `reference_month` diz o mês esperado, para o frontend oferecer ' +
+          '"criar ciclo". Sem ciclo que contenha a data (`no_cycle_for_date`), `reference_month` ' +
+          'é uma aproximação: o dia 1 do mês da data. Conta de outro workspace dá ' +
+          '`422 INVALID_REFERENCE`.',
+        tags: ['cycles'],
+        params: WsParams,
+        querystring: SuggestCycleQuery,
+        response: {
+          200: CycleSuggestion,
+          ...errorResponses(400, 401, 404, 422, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) =>
+        service.suggestCycle(tx, ws.id, req.query.date, req.query.account_id),
+      ),
+  );
+
+  app.get(
+    '/v1/workspaces/:workspaceId/cycles/:id',
+    {
+      config: { minRole: 'viewer' },
+      schema: {
+        summary: 'Ver ciclo',
+        description:
+          'O ciclo, com `previous_id` e `next_id`: os ciclos anterior e seguinte pelo ' +
+          '`reference_month`, para navegar entre os meses (`null` nas pontas). Ciclo que não ' +
+          'existe no workspace dá `404 NOT_FOUND`.',
+        tags: ['cycles'],
+        params: WsIdParams,
+        response: {
+          200: CycleDetail,
+          ...errorResponses(400, 401, 404, 429),
+        },
+      },
+    },
+    (req) => withWorkspace(req, ({ tx, ws }) => service.getCycle(tx, ws.id, req.params.id)),
+  );
+
+  app.get(
+    '/v1/workspaces/:workspaceId/cycles/:id/summary',
+    {
+      config: { minRole: 'viewer' },
+      schema: {
+        summary: 'Resumo do ciclo',
+        description:
+          'O Resumo do mês da planilha: quanto falta receber (`pending_income_cents`), quanto ' +
+          'falta pagar (`pending_expense_cents`) e o saldo projetado, mais os totais e contagens ' +
+          'do checklist (faturas, contas e valores a receber de pessoas). Marcar um item como ' +
+          'pago reduz o `pending_*` pelo valor dele. Ciclo vazio devolve tudo 0. Ciclo que não ' +
+          'existe no workspace dá `404 NOT_FOUND`.',
+        tags: ['cycles'],
+        params: WsIdParams,
+        response: {
+          200: CycleSummary,
+          ...errorResponses(400, 401, 404, 429),
+        },
+      },
+    },
+    (req) => withWorkspace(req, ({ tx, ws }) => service.getCycleSummary(tx, ws.id, req.params.id)),
+  );
+
+  app.get(
+    '/v1/workspaces/:workspaceId/cycles/:id/checklist',
+    {
+      config: { minRole: 'viewer' },
+      schema: {
+        summary: 'Checklist do ciclo',
+        description:
+          'O checklist de despesas e receitas da planilha (a coluna `pg`): faturas de cartão, ' +
+          'lançamentos fora do cartão e valores a receber de pessoas, cada um com `is_settled`. ' +
+          'Cada item diz, por `item_kind`, como marcá-lo como pago: `statement` → ' +
+          '`POST {ws}/statements/{id}/settle`; `transaction` → `POST {ws}/transactions/{id}/settle`; ' +
+          '`receivable` → `POST {ws}/settlements` com o saldo. Pendentes primeiro, depois por ' +
+          'vencimento e nome. Filtros `type` e `pending_only`. O total pendente bate com o resumo ' +
+          '(`GET {ws}/cycles/{id}/summary`). Ciclo que não existe no workspace dá `404 NOT_FOUND`.',
+        tags: ['cycles'],
+        params: WsIdParams,
+        querystring: ChecklistQuery,
+        response: {
+          200: CycleChecklist,
+          ...errorResponses(400, 401, 404, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) =>
+        service.getCycleChecklist(tx, ws.id, req.params.id, req.query),
+      ),
+  );
+
+  app.get(
+    '/v1/workspaces/:workspaceId/cycles/:id/category-totals',
+    {
+      config: { minRole: 'viewer' },
+      schema: {
+        summary: 'Totais por categoria do ciclo',
+        description:
+          'Os totais de despesas por categoria e a pizza da planilha, com os lançamentos de ' +
+          'todas as contas (receitas não entram). `group_by=parent` soma as subcategorias na ' +
+          'categoria-pai. `amount_cents` é sempre o valor cheio e `my_amount_cents` a minha ' +
+          'parte; `share` escolhe qual dos dois entra em `total_cents`, `percent` e na ordenação. ' +
+          'Lançamentos sem categoria vêm como "Sem categoria" (`category_id: null`). ' +
+          '`positive_balance_cents` é a fatia "Saldo positivo" (`max(saldo projetado, 0)`), que ' +
+          'não é categoria. Estornos podem deixar uma linha negativa: a API devolve o valor real. ' +
+          'Ciclo que não existe no workspace dá `404 NOT_FOUND`.',
+        tags: ['cycles'],
+        params: WsIdParams,
+        querystring: CategoryTotalsQuery,
+        response: {
+          200: CategoryTotals,
+          ...errorResponses(400, 401, 404, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) =>
+        service.getCategoryTotals(tx, ws.id, req.params.id, req.query),
+      ),
+  );
+
+  app.get(
+    '/v1/workspaces/:workspaceId/cycles/:id/statements',
+    {
+      config: { minRole: 'viewer' },
+      schema: {
+        summary: 'Faturas do ciclo',
+        description:
+          'As faturas dos cartões no ciclo, com valor e situação. `amount_cents` soma as ' +
+          'despesas não excluídas do cartão no ciclo (estornos reduzem; receitas, como cashback, ' +
+          'não entram) e `transactions_count` conta esses lançamentos. Fatura sem lançamentos ' +
+          'vem com 0. Pela ordem das contas. Ciclo que não existe no workspace dá ' +
+          '`404 NOT_FOUND`.',
+        tags: ['cycles'],
+        params: WsIdParams,
+        response: {
+          200: StatementList,
+          ...errorResponses(400, 401, 404, 429),
+        },
+      },
+    },
+    (req) => withWorkspace(req, ({ tx, ws }) => listCycleStatements(tx, ws.id, req.params.id)),
+  );
+
+  app.patch(
+    '/v1/workspaces/:workspaceId/cycles/:id',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Editar ciclo',
+        description:
+          'Edita `label`, `notes` (`null` apaga) e as datas. Só os campos enviados mudam; `{}` ' +
+          'devolve o ciclo como está. `reference_month` e `status` não mudam por aqui (`400`). ' +
+          'Ciclo fechado aceita só `label` e `notes`: datas dão `409 CYCLE_CLOSED`. Datas que ' +
+          'cruzam outro ciclo dão `409 CYCLE_OVERLAP`. Mudar datas recalcula fechamento e ' +
+          'vencimento das faturas não pagas; lançamentos que ficam fora do novo intervalo não são ' +
+          'movidos, e `transactions_outside_range` diz quantos são.',
+        tags: ['cycles'],
+        params: WsIdParams,
+        body: UpdateCycleBody,
+        response: {
+          200: UpdatedCycle,
+          ...errorResponses(400, 401, 403, 404, 409, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) => service.updateCycle(tx, ws.id, req.params.id, req.body)),
+  );
+
+  app.post(
+    '/v1/workspaces/:workspaceId/cycles/:id/open',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Tornar ciclo o atual',
+        description:
+          'Torna um ciclo `planned` o atual (`open`): a aba `(s)` vira `(a)`. Havendo outro ' +
+          'aberto, dá `409 OPEN_CYCLE_EXISTS`, a menos que `close_current: true`, que o fecha ' +
+          'antes, na mesma transação. Ciclo já aberto devolve `200` sem mudança. Ciclo fechado ' +
+          'dá `422 BUSINESS_RULE` (`issue: "use_reopen"`): use a reabertura. O corpo é opcional.',
+        tags: ['cycles'],
+        params: WsIdParams,
+        body: OpenCycleBody,
+        response: {
+          200: Cycle,
+          ...errorResponses(400, 401, 403, 404, 409, 422, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) => service.openCycle(tx, ws.id, req.params.id, req.body)),
+  );
+
+  app.post(
+    '/v1/workspaces/:workspaceId/cycles/:id/close',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Fechar ciclo',
+        description:
+          'Fecha o ciclo: ele vira somente leitura (`status: "closed"`, `closed_at`). Ciclo ' +
+          '`open` ou `planned` pode ser fechado. Itens pendentes no checklist (faturas e contas ' +
+          'não pagas, valores a receber) não impedem: a resposta traz `pending_items` para o ' +
+          'frontend avisar. Com `dry_run=true` devolve o mesmo sem fechar, para conferir antes. ' +
+          'Fechar um ciclo já fechado devolve `200` com o estado atual.',
+        tags: ['cycles'],
+        params: WsIdParams,
+        querystring: CloseCycleQuery,
+        response: {
+          200: ClosedCycle,
+          ...errorResponses(400, 401, 403, 404, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) =>
+        service.closeCycleById(tx, ws.id, req.params.id, req.query.dry_run),
+      ),
+  );
+
+  app.post(
+    '/v1/workspaces/:workspaceId/cycles/:id/reopen',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Reabrir ciclo',
+        description:
+          'Reabre um ciclo fechado para corrigir algo (lançamento esquecido, valor errado). Ele ' +
+          'volta como `planned`, não como `open`, para não disputar com o ciclo atual, e ' +
+          '`closed_at` vira `null`. O frontend mostra "Reaberto" quando um ciclo `planned` é ' +
+          'anterior ao `open`. Ciclo que não está fechado dá `422 BUSINESS_RULE` ' +
+          '(`issue: "not_closed"`). Para fechar de novo, use `POST {ws}/cycles/{id}/close`.',
+        tags: ['cycles'],
+        params: WsIdParams,
+        response: {
+          200: Cycle,
+          ...errorResponses(401, 403, 404, 422, 429),
+        },
+      },
+    },
+    (req) => withWorkspace(req, ({ tx, ws }) => service.reopenCycle(tx, ws.id, req.params.id)),
+  );
+
+  app.post(
+    '/v1/workspaces/:workspaceId/statements/:id/settle',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Marcar fatura como paga',
+        description:
+          'Marca a fatura do cartão como paga (o `pg` no checklist). `settled_amount_cents` é ' +
+          'opcional (padrão: o valor atual da fatura; informe outro para pagamento parcial) e ' +
+          '`settled_at` também (padrão: agora). O corpo é opcional. Fatura já paga devolve `200` ' +
+          'com o estado atual, sem mudança. Fatura de ciclo fechado dá `409 CYCLE_CLOSED`. ' +
+          'Resposta no formato de `GET {ws}/cycles/{id}/statements`.',
+        tags: ['statements'],
+        params: WsIdParams,
+        body: SettleStatementBody,
+        response: {
+          200: Statement,
+          ...errorResponses(400, 401, 403, 404, 409, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) => settleStatement(tx, ws.id, req.params.id, req.body)),
+  );
+
+  app.delete(
+    '/v1/workspaces/:workspaceId/statements/:id/settle',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Desfazer pagamento da fatura',
+        description:
+          'Desfaz o `pg` da fatura (marcou errado): `settled_at` e `settled_amount_cents` voltam ' +
+          'a `null`, e o valor volta a contar como pendente no resumo. Fatura que não está paga ' +
+          'devolve `200` sem mudança. Fatura de ciclo fechado dá `409 CYCLE_CLOSED`. Resposta no ' +
+          'formato de `GET {ws}/cycles/{id}/statements`.',
+        tags: ['statements'],
+        params: WsIdParams,
+        response: {
+          200: Statement,
+          ...errorResponses(400, 401, 403, 404, 409, 429),
+        },
+      },
+    },
+    (req) => withWorkspace(req, ({ tx, ws }) => unsettleStatement(tx, ws.id, req.params.id)),
+  );
+
+  done();
+};
