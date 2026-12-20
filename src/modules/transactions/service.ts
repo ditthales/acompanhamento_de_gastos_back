@@ -14,9 +14,11 @@ import {
   findTransactionForUpdate,
   findTransactionRefs,
   findStatementId,
+  findTransactionIncludingDeleted,
   findTransactionRow,
   insertTransaction,
   listShareInputs,
+  restoreTransaction as restoreTransactionRow,
   setTransactionSettledAt,
   softDeleteTransaction,
   listTransactionRows,
@@ -482,4 +484,26 @@ async function rejectCreditCard(
   throw businessRule('settle_statement_instead', {
     statement_id: await findStatementId(tx, workspaceId, account.id, t.cycle_id),
   });
+}
+
+/**
+ * `POST {ws}/transactions/{id}/restore` (BE-077): o "Desfazer" da exclusão. Volta a mesma linha,
+ * com as partes, a regra, o recorrente e o pagamento. Não excluído: `200` sem mudança. Excluído
+ * há mais de 24 horas: `422 restore_expired`. Parcela (excluída pelo plano):
+ * `422 managed_by_installment_plan`. Ciclo fechado: `409 CYCLE_CLOSED`.
+ */
+export async function restoreTransaction(
+  tx: Tx,
+  workspaceId: string,
+  transactionId: string,
+): Promise<TransactionBody> {
+  const cur = await findTransactionIncludingDeleted(tx, workspaceId, transactionId);
+  if (!cur) throw notFound();
+  if (cur.deleted) {
+    if (cur.installment_plan_id) throw businessRule('managed_by_installment_plan');
+    if (cur.expired) throw businessRule('restore_expired');
+    await assertCycleWritable(tx, workspaceId, cur.cycle_id);
+    await restoreTransactionRow(tx, workspaceId, transactionId);
+  }
+  return (await loadTransaction(tx, workspaceId, transactionId))!;
 }
