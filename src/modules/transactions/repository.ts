@@ -351,3 +351,84 @@ export async function insertTransaction(
   );
   return rows[0]!.id;
 }
+
+/** Colunas gravadas de um lançamento, travado para edição (BE-073). */
+export interface TransactionForUpdateRow {
+  id: string;
+  cycle_id: string;
+  type: 'expense' | 'income';
+  account_id: string | null;
+  category_id: string | null;
+  description: string;
+  amount_cents: number;
+  occurred_on: IsoDate;
+  due_date: IsoDate | null;
+  settled_at: Date | null;
+  counterparty_person_id: string | null;
+  split_rule_id: string | null;
+  installment_plan_id: string | null;
+  notes: string | null;
+}
+
+/** O lançamento não excluído, com `FOR UPDATE` (BE-073). */
+export async function findTransactionForUpdate(
+  tx: Tx,
+  workspaceId: string,
+  transactionId: string,
+): Promise<TransactionForUpdateRow | undefined> {
+  const { rows } = await tx.query<TransactionForUpdateRow>(
+    `SELECT id, cycle_id, type::text AS type, account_id, category_id, description,
+            amount_cents::int8 AS amount_cents, occurred_on, due_date, settled_at,
+            counterparty_person_id, split_rule_id, installment_plan_id, notes
+       FROM transactions
+      WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL
+      FOR UPDATE`,
+    [workspaceId, transactionId],
+  );
+  return rows[0];
+}
+
+/** Grava os campos editáveis do lançamento; `updated_at` fica com o gatilho (BE-073). */
+export async function updateTransaction(
+  tx: Tx,
+  workspaceId: string,
+  transactionId: string,
+  f: Omit<InsertTransactionFields, 'id'>,
+): Promise<void> {
+  await tx.query(
+    `UPDATE transactions
+        SET cycle_id = $3, type = $4::entry_type, account_id = $5, category_id = $6,
+            description = $7, amount_cents = $8, occurred_on = $9, due_date = $10,
+            settled_at = $11, counterparty_person_id = $12, split_rule_id = $13, notes = $14
+      WHERE workspace_id = $1 AND id = $2`,
+    [
+      workspaceId,
+      transactionId,
+      f.cycle_id,
+      f.type,
+      f.account_id,
+      f.category_id,
+      f.description,
+      f.amount_cents,
+      f.occurred_on,
+      f.due_date,
+      f.settled_at,
+      f.counterparty_person_id,
+      f.split_rule_id,
+      f.notes,
+    ],
+  );
+}
+
+/** Partes gravadas de um lançamento, como entrada de `validateManualShares` (BE-073). */
+export async function listShareInputs(
+  tx: Tx,
+  transactionId: string,
+): Promise<{ person_id: string; amount_cents: number }[]> {
+  const { rows } = await tx.query<{ person_id: string; amount_cents: number }>(
+    `SELECT person_id, amount_cents::int8 AS amount_cents
+       FROM transaction_shares WHERE transaction_id = $1 ORDER BY person_id`,
+    [transactionId],
+  );
+  return rows;
+}

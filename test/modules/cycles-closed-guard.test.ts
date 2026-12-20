@@ -130,8 +130,26 @@ describe('guarda de ciclo fechado (BE-064)', () => {
       expect(res.statusCode).toBe(409);
       expect(res.json<{ error: { code: string } }>().error.code).toBe('CYCLE_CLOSED');
     });
-    it.todo('PATCH {ws}/transactions/{id} (BE-073): editar lançamento do ciclo fechado');
-    it.todo('PATCH {ws}/transactions/{id} (BE-073): mover lançamento do aberto para o fechado');
+    it.each([
+      { what: 'editar lançamento do ciclo fechado', target: 'closedTx' as const, payload: {} },
+      {
+        what: 'mover lançamento do aberto para o fechado',
+        target: 'openTx' as const,
+        payload: { move: true },
+      },
+    ])('PATCH {ws}/transactions/{id} (BE-073): $what', async ({ target, payload }) => {
+      const s = await setup();
+
+      const res = await app.inject({
+        method: 'PATCH',
+        url: `/v1/workspaces/${s.ana.workspaceId}/transactions/${s[target]}`,
+        headers: await login(s.ana),
+        payload: 'move' in payload ? { cycle_id: s.nov.id } : { notes: 'corrigido' },
+      });
+
+      expect(res.statusCode).toBe(409);
+      expect(res.json<{ error: { code: string } }>().error.code).toBe('CYCLE_CLOSED');
+    });
     it.todo('DELETE {ws}/transactions/{id} (BE-074): excluir lançamento do ciclo fechado');
     it.todo('POST/DELETE {ws}/transactions/{id}/settle (BE-075/076): marcar e desmarcar pago');
     it.todo('POST {ws}/settlements (BE-101): criar acerto no ciclo fechado');

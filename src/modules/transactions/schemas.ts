@@ -251,6 +251,21 @@ export const ShareInput = z.strictObject({
 
 export type ShareInputValue = z.output<typeof ShareInput>;
 
+/** Repetir a pessoa nas partes manuais dá `400`. */
+function noRepeatedPerson(shares: ShareInputValue[] | undefined, ctx: z.RefinementCtx) {
+  const seen = new Set<string>();
+  shares?.forEach((s, i) => {
+    if (seen.has(s.person_id)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['shares', i, 'person_id'],
+        message: 'must not repeat a person',
+      });
+    }
+    seen.add(s.person_id);
+  });
+}
+
 /** Corpo de `POST {ws}/transactions` (BE-071). */
 export const CreateTransactionBody = z
   .strictObject({
@@ -298,6 +313,7 @@ export const CreateTransactionBody = z
       .optional(),
   })
   .superRefine((t, ctx) => {
+    noRepeatedPerson(t.shares, ctx);
     if (t.type === 'income' && t.amount_cents < 0) {
       ctx.addIssue({
         code: 'custom',
@@ -305,17 +321,6 @@ export const CreateTransactionBody = z
         message: 'must be positive for income',
       });
     }
-    const seen = new Set<string>();
-    t.shares?.forEach((s, i) => {
-      if (seen.has(s.person_id)) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['shares', i, 'person_id'],
-          message: 'must not repeat a person',
-        });
-      }
-      seen.add(s.person_id);
-    });
   })
   .meta({
     id: 'CreateTransaction',
@@ -371,3 +376,47 @@ export const CreateTransactionBody = z
   });
 
 export type CreateTransactionInput = z.output<typeof CreateTransactionBody>;
+
+/**
+ * Corpo de `PATCH {ws}/transactions/{id}` (BE-073): os campos de BE-071, todos opcionais, sem
+ * `id`. O sinal (receita positiva) é conferido no serviço, com o estado final.
+ */
+export const UpdateTransactionBody = z
+  .strictObject(CreateTransactionBody.shape)
+  .omit({ id: true })
+  .partial()
+  .extend({
+    cycle_id: uuid
+      .optional()
+      .describe('Move para outro ciclo. O atual e o de destino precisam aceitar escrita.'),
+    settled: z
+      .boolean({ error: () => 'must be a boolean' })
+      .optional()
+      .describe(
+        'Pago. Ausente: mantém. No cartão, `true` dá `422 settle_statement_instead` (pague a ' +
+          'fatura).',
+      ),
+    split_rule_id: uuid
+      .nullable()
+      .optional()
+      .describe('Regra de divisão: recalcula as partes. `null` com `shares: []`: 100% meu.'),
+    shares: z
+      .array(ShareInput)
+      .max(10, 'must have at most 10 items')
+      .optional()
+      .describe('Partes manuais das outras pessoas (substituem as atuais). `[]`: sem partes.'),
+  })
+  .superRefine((t, ctx) => noRepeatedPerson(t.shares, ctx))
+  .meta({
+    id: 'UpdateTransaction',
+    description:
+      'Corrige um lançamento. Parcela: só `notes` e `occurred_on` (o resto é do parcelamento).',
+    examples: [
+      { amount_cents: 26000 },
+      { split_rule_id: null, shares: [] },
+      { cycle_id: 'e4000000-0000-4000-8000-000000000002' },
+      { notes: 'Pago pela Parceira no Pix' },
+    ],
+  });
+
+export type UpdateTransactionInput = z.output<typeof UpdateTransactionBody>;
