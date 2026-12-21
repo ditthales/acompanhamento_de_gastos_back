@@ -1,5 +1,6 @@
 // Regras de negócio. Recebe o `tx` da transação e chama o repositório.
 import type { Tx } from '../../db/tx.js';
+import { decodeCursor, encodeCursor } from '../../lib/cursor.js';
 import { ApiError, businessRule } from '../../lib/errors.js';
 import { assertCycleWritable } from '../cycles/guard.js';
 import {
@@ -7,6 +8,7 @@ import {
   findPersonForSettlement,
   findSettlement,
   insertSettlement,
+  listSettlementRows,
   personCycleBalance,
   todayForUser,
   type SettlementRow,
@@ -14,6 +16,8 @@ import {
 import type {
   CreateSettlementInput,
   CreateSettlementResultBody,
+  ListSettlementsInput,
+  SettlementListBody,
   SettlementBody,
 } from './schemas.js';
 
@@ -77,4 +81,32 @@ export async function createSettlement(
 
   const row = (await findSettlement(tx, workspaceId, id))!;
   return { settlement: toSettlementBody(row), balance_after_cents: balanceBefore - amount };
+}
+
+/**
+ * `GET {ws}/settlements` (BE-100): uma página de acertos em `(settled_on, created_at, id) DESC`,
+ * filtrada por pessoa e por ciclo. O `id` desempata linhas com a mesma data e o mesmo instante.
+ */
+export async function listSettlements(
+  tx: Tx,
+  workspaceId: string,
+  query: ListSettlementsInput,
+): Promise<SettlementListBody> {
+  const cursor = query.cursor === undefined ? undefined : decodeCursor(query.cursor);
+  const rows = await listSettlementRows(
+    tx,
+    workspaceId,
+    { personId: query.person_id, cycleId: query.cycle_id },
+    query.limit,
+    cursor,
+  );
+  const page = rows.slice(0, query.limit);
+  const last = page[page.length - 1];
+  return {
+    items: page.map(toSettlementBody),
+    next_cursor:
+      rows.length > query.limit && last
+        ? encodeCursor({ o: last.settled_on, c: last.created_at_text, i: last.id })
+        : null,
+  };
 }

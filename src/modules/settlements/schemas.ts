@@ -108,3 +108,33 @@ export const CreateSettlementResult = z
   });
 
 export type CreateSettlementResultBody = z.output<typeof CreateSettlementResult>;
+
+/** Query de `GET {ws}/settlements` (BE-100). */
+export const ListSettlementsQuery = z.strictObject({
+  person_id: uuid.optional().describe('Só os acertos desta pessoa.'),
+  cycle_id: uuid.optional().describe('Só os acertos deste ciclo.'),
+  limit: z.coerce
+    .number({ error: () => 'must be an integer between 1 and 500' })
+    .int('must be an integer between 1 and 500')
+    .min(1, 'must be an integer between 1 and 500')
+    .max(500, 'must be an integer between 1 and 500')
+    .default(100)
+    .describe('Itens por página. Padrão 100, máximo 500.'),
+  cursor: z.string().optional().describe('O `next_cursor` da página anterior.'),
+});
+
+export type ListSettlementsInput = z.output<typeof ListSettlementsQuery>;
+
+/** Resposta de `GET {ws}/settlements` (BE-100). */
+export const SettlementList = z
+  .object({
+    items: z.array(Settlement).describe('Do mais recente para o mais antigo (`settled_on`).'),
+    next_cursor: z.string().nullable().describe('Cursor da próxima página; `null` na última.'),
+  })
+  .meta({
+    id: 'SettlementList',
+    description: 'Uma página do histórico de acertos.',
+    examples: [{ items: [], next_cursor: null }],
+  });
+
+export type SettlementListBody = z.output<typeof SettlementList>;
