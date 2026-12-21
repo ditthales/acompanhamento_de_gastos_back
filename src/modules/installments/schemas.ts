@@ -398,3 +398,69 @@ export const CancelInstallmentPlanResult = z
   });
 
 export type CancelInstallmentPlanResultBody = z.output<typeof CancelInstallmentPlanResult>;
+
+/** Query de `GET {ws}/installments/projection` (BE-085). */
+export const ProjectionQuery = z.strictObject({
+  from: month
+    .optional()
+    .describe('Primeiro mês (dia 1). Padrão: o do ciclo aberto, ou o mês corrente.'),
+  months: z.coerce
+    .number({ error: () => 'must be an integer between 1 and 120' })
+    .int('must be an integer between 1 and 120')
+    .min(1, 'must be an integer between 1 and 120')
+    .max(120, 'must be an integer between 1 and 120')
+    .default(24)
+    .describe('Quantos meses. Padrão 24, máximo 120.'),
+});
+
+export type ProjectionInput = z.output<typeof ProjectionQuery>;
+
+/** Resposta de `GET {ws}/installments/projection` (BE-085). */
+export const Projection = z
+  .object({
+    from: date.describe('Primeiro mês da projeção.'),
+    items: z
+      .array(
+        z.object({
+          month: date.describe('Mês (dia 1).'),
+          total_cents: int.describe('Quanto de parcela se paga no mês.'),
+          my_cents: int.describe('A minha parte disso, pela proporção real da regra.'),
+          ending_cents: int.describe(
+            'Parcelas que terminam neste mês (a coluna "total" da planilha). No mês seguinte, ' +
+              '`total_cents` cai por esse valor.',
+          ),
+          my_ending_cents: int.describe('A minha parte das que terminam.'),
+          ending_count: int.describe('Quantos planos terminam neste mês.'),
+        }),
+      )
+      .describe('Exatamente `months` meses consecutivos, sem repetir.'),
+  })
+  .meta({
+    id: 'InstallmentProjection',
+    description: 'Projeção de término das prestações: quanto se paga e quanto alivia em cada mês.',
+    examples: [
+      {
+        from: '2026-12-01',
+        items: [
+          {
+            month: '2026-12-01',
+            total_cents: 214500,
+            my_cents: 161200,
+            ending_cents: 18990,
+            my_ending_cents: 18990,
+            ending_count: 1,
+          },
+          {
+            month: '2027-01-01',
+            total_cents: 195510,
+            my_cents: 142210,
+            ending_cents: 0,
+            my_ending_cents: 0,
+            ending_count: 0,
+          },
+        ],
+      },
+    ],
+  });
+
+export type ProjectionBody = z.output<typeof Projection>;

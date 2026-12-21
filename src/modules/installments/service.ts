@@ -13,6 +13,7 @@ import {
   listCyclesToSync,
   listPlanInstallments,
   listPlans as listPlanRows,
+  projection as projectionRows,
   softDeleteInstallmentsFrom,
   updatePlan as updatePlanRow,
   type PlanRow,
@@ -27,6 +28,8 @@ import type {
   InstallmentPlanBody,
   InstallmentPlanListBody,
   ListInstallmentPlansInput,
+  ProjectionBody,
+  ProjectionInput,
   UpdateInstallmentPlanInput,
   UpdateInstallmentPlanResultBody,
 } from './schemas.js';
@@ -323,4 +326,17 @@ export async function cancelPlan(
 
   const row = (await findPlan(tx, workspaceId, planId))!;
   return { plan: toPlanBody(row, month), deleted };
+}
+
+/**
+ * Projeção de término (BE-085): em cada mês, quanto se paga de parcelas e quanto alivia porque
+ * algum plano terminou. Planos cancelados não entram.
+ */
+export async function getProjection(
+  tx: Tx,
+  workspaceId: string,
+  query: ProjectionInput,
+): Promise<ProjectionBody> {
+  const from = query.from ?? (await currentReferenceMonth(tx, workspaceId));
+  return { from, items: await projectionRows(tx, workspaceId, from, query.months) };
 }
