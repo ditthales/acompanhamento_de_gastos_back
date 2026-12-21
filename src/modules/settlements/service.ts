@@ -1,9 +1,10 @@
 // Regras de negócio. Recebe o `tx` da transação e chama o repositório.
 import type { Tx } from '../../db/tx.js';
 import { decodeCursor, encodeCursor } from '../../lib/cursor.js';
-import { ApiError, businessRule } from '../../lib/errors.js';
+import { ApiError, businessRule, notFound } from '../../lib/errors.js';
 import { assertCycleWritable } from '../cycles/guard.js';
 import {
+  deleteSettlement as deleteSettlementRow,
   findAccountForSettlement,
   findPersonForSettlement,
   findSettlement,
@@ -109,4 +110,15 @@ export async function listSettlements(
         ? encodeCursor({ o: last.settled_on, c: last.created_at_text, i: last.id })
         : null,
   };
+}
+
+/**
+ * `DELETE {ws}/settlements/{id}` (BE-102): apaga de vez um acerto lançado errado; o saldo da
+ * pessoa no ciclo volta ao que era. Acerto que não existe: `404`. Ciclo fechado: `409`.
+ */
+export async function deleteSettlement(tx: Tx, workspaceId: string, id: string): Promise<void> {
+  const row = await findSettlement(tx, workspaceId, id);
+  if (!row) throw notFound();
+  await assertCycleWritable(tx, workspaceId, row.cycle_id);
+  await deleteSettlementRow(tx, workspaceId, id);
 }

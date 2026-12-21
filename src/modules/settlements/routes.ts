@@ -1,8 +1,9 @@
 // Registra as rotas no Fastify: papel mínimo, schemas e chamada ao serviço. Sem SQL.
 import type { FastifyPluginCallback } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { z } from 'zod';
 import { created } from '../../lib/http.js';
-import { errorResponses, WsParams } from '../../lib/schemas.js';
+import { errorResponses, WsIdParams, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
 import {
   CreateSettlementBody,
@@ -73,6 +74,30 @@ export const settlementRoutes: FastifyPluginCallback = (instance, _opts, done) =
         `/v1/workspaces/${req.params.workspaceId}/settlements/${result.settlement.id}`,
         result,
       );
+    },
+  );
+
+  app.delete(
+    '/v1/workspaces/:workspaceId/settlements/:id',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Apagar acerto',
+        description:
+          'Apaga de vez um acerto lançado errado (acertos não têm exclusão suave): o saldo da ' +
+          'pessoa no ciclo volta ao que era. Devolve `204`. Ciclo fechado dá `409 CYCLE_CLOSED`; ' +
+          'acerto que não existe, `404`.',
+        tags: ['settlements'],
+        params: WsIdParams,
+        response: {
+          204: z.null().describe('Acerto apagado.'),
+          ...errorResponses(401, 403, 404, 409, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      await withWorkspace(req, ({ tx, ws }) => service.deleteSettlement(tx, ws.id, req.params.id));
+      return reply.code(204).send(null);
     },
   );
 
