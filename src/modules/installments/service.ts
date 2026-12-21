@@ -1,13 +1,22 @@
 // Regras de negócio. Recebe o `tx` da transação e chama o repositório.
 import type { Tx } from '../../db/tx.js';
 import { addMonths, type IsoDate } from '../../lib/dates.js';
-import { businessRule } from '../../lib/errors.js';
+import { businessRule, notFound } from '../../lib/errors.js';
 import { currentReferenceMonth } from '../cycles/repository.js';
 import { validateRefs } from '../transactions/refs.js';
-import { findPlan, insertPlan, listPlans as listPlanRows, type PlanRow } from './repository.js';
+import {
+  findPlan,
+  insertPlan,
+  listCycleMonths,
+  listPlanInstallments,
+  listPlans as listPlanRows,
+  type PlanRow,
+} from './repository.js';
 import type {
   CreateInstallmentPlanInput,
   CreateInstallmentPlanResultBody,
+  GetInstallmentPlanInput,
+  InstallmentPlanDetailBody,
   InstallmentPlanBody,
   InstallmentPlanListBody,
   ListInstallmentPlansInput,
@@ -149,4 +158,59 @@ export async function listPlans(
     items: query.state === 'all' ? plans : plans.filter((p) => p.status.state === query.state),
     totals,
   };
+}
+
+/**
+ * Detalhe do plano (BE-082): o Plano e cada parcela, da 1ª à última, com o lançamento quando
+ * gerado. Sem lançamento, a parcela é `not_generated` se não vai mais nascer (mês antes do
+ * primeiro ciclo do workspace, ciclo do mês que existe mas não recebeu, ou plano cancelado) e
+ * `future` se o ciclo do mês ainda não existe.
+ */
+export async function getPlan(
+  tx: Tx,
+  workspaceId: string,
+  planId: string,
+  query: GetInstallmentPlanInput,
+): Promise<InstallmentPlanDetailBody> {
+  const row = await findPlan(tx, workspaceId, planId);
+  if (!row) throw notFound();
+  const month = query.month ?? (await currentReferenceMonth(tx, workspaceId));
+
+  const generated = new Map(
+    (await listPlanInstallments(tx, workspaceId, planId)).map((t) => [t.installment_number, t]),
+  );
+  const cycleMonths = new Set(
+    (await listCycleMonths(tx, workspaceId)).map((c) => c.reference_month),
+  );
+  const firstCycleMonth = [...cycleMonths][0];
+
+  const installments: InstallmentPlanDetailBody['installments'] = [];
+  for (let n = 1; n <= row.installments_count; n++) {
+    const referenceMonth = addMonths(row.first_reference_month, n - 1);
+    const t = generated.get(n);
+    if (t) {
+      installments.push({
+        number: n,
+        reference_month: referenceMonth,
+        transaction_id: t.id,
+        cycle_id: t.cycle_id,
+        state: 'generated',
+        is_settled: t.is_settled,
+      });
+      continue;
+    }
+    const gone =
+      row.cancelled_at != null ||
+      cycleMonths.has(referenceMonth) ||
+      (firstCycleMonth !== undefined && referenceMonth < firstCycleMonth);
+    installments.push({
+      number: n,
+      reference_month: referenceMonth,
+      transaction_id: null,
+      cycle_id: null,
+      state: gone ? 'not_generated' : 'future',
+    });
+  }
+
+  return { ...toPlanBody(row, month), installments };
 }

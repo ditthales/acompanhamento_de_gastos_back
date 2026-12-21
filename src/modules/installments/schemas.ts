@@ -228,3 +228,101 @@ export const InstallmentPlanList = z
   });
 
 export type InstallmentPlanListBody = z.output<typeof InstallmentPlanList>;
+
+/** Query de `GET {ws}/installment-plans/{id}` (BE-082). */
+export const GetInstallmentPlanQuery = z.strictObject({
+  month: ListInstallmentPlansQuery.shape.month,
+});
+
+export type GetInstallmentPlanInput = z.output<typeof GetInstallmentPlanQuery>;
+
+/** Uma parcela do plano no detalhe (BE-082). */
+export const PlanInstallment = z
+  .object({
+    number: int.describe('Número da parcela, de 1 a `installments_count`.'),
+    reference_month: date.describe('Mês da parcela (dia 1).'),
+    transaction_id: uuid.nullable().describe('O lançamento da parcela, quando gerado.'),
+    cycle_id: uuid.nullable().describe('O ciclo do lançamento, quando gerado.'),
+    state: z
+      .enum(['generated', 'future', 'not_generated'])
+      .describe(
+        '`generated` (virou lançamento), `future` (o ciclo do mês ainda não existe) ou ' +
+          '`not_generated` (mês antes do primeiro ciclo do app, ciclo fechado ou plano ' +
+          'cancelado: não vai ser gerada).',
+      ),
+    is_settled: z
+      .boolean()
+      .optional()
+      .describe('Só em `generated`: pago (no cartão, a fatura do ciclo está paga).'),
+  })
+  .meta({ id: 'PlanInstallment', description: 'Uma parcela do plano e se já virou lançamento.' });
+
+/** Resposta de `GET {ws}/installment-plans/{id}` (BE-082): o Plano e as parcelas. */
+export const InstallmentPlanDetail = InstallmentPlan.extend({
+  installments: z.array(PlanInstallment).describe('Todas as parcelas, da 1ª à última.'),
+}).meta({
+  id: 'InstallmentPlanDetail',
+  description: 'Parcelamento com a lista de parcelas e quais já viraram lançamento.',
+  examples: [
+    {
+      id: '80000000-0000-4000-8000-000000000001',
+      description: 'Notebook',
+      account_id: 'c2000000-0000-4000-8000-000000000001',
+      account_name: 'Inter',
+      category_id: 'd3000000-0000-4000-8000-000000000004',
+      split_rule_id: null,
+      installment_amount_cents: 28063,
+      installments_count: 4,
+      first_reference_month: '2026-11-01',
+      last_reference_month: '2027-02-01',
+      total_amount_cents: 112252,
+      purchase_date: '2026-11-08',
+      cancelled_at: null,
+      status: {
+        reference_month: '2026-12-01',
+        state: 'active',
+        current_number: 2,
+        remaining: 2,
+        outstanding_cents: 56126,
+        my_ratio: 1,
+        my_installment_cents: 28063,
+        my_outstanding_cents: 56126,
+        responsibility: 'mine',
+      },
+      installments: [
+        {
+          number: 1,
+          reference_month: '2026-11-01',
+          transaction_id: null,
+          cycle_id: null,
+          state: 'not_generated',
+        },
+        {
+          number: 2,
+          reference_month: '2026-12-01',
+          transaction_id: '70000000-0000-4000-8000-000000000101',
+          cycle_id: 'e4000000-0000-4000-8000-000000000001',
+          state: 'generated',
+          is_settled: false,
+        },
+        {
+          number: 3,
+          reference_month: '2027-01-01',
+          transaction_id: '70000000-0000-4000-8000-000000000102',
+          cycle_id: 'e4000000-0000-4000-8000-000000000003',
+          state: 'generated',
+          is_settled: false,
+        },
+        {
+          number: 4,
+          reference_month: '2027-02-01',
+          transaction_id: null,
+          cycle_id: null,
+          state: 'future',
+        },
+      ],
+    },
+  ],
+});
+
+export type InstallmentPlanDetailBody = z.output<typeof InstallmentPlanDetail>;
