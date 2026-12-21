@@ -5,6 +5,7 @@ import { businessRule, notFound } from '../../lib/errors.js';
 import { currentReferenceMonth } from '../cycles/repository.js';
 import { validateRefs } from '../transactions/refs.js';
 import {
+  cancelPlan as cancelPlanRow,
   findPlan,
   insertPlan,
   listClosedInstallmentNumbers,
@@ -12,10 +13,13 @@ import {
   listCyclesToSync,
   listPlanInstallments,
   listPlans as listPlanRows,
+  softDeleteInstallmentsFrom,
   updatePlan as updatePlanRow,
   type PlanRow,
 } from './repository.js';
 import type {
+  CancelInstallmentPlanInput,
+  CancelInstallmentPlanResultBody,
   CreateInstallmentPlanInput,
   CreateInstallmentPlanResultBody,
   GetInstallmentPlanInput,
@@ -295,4 +299,28 @@ export async function updatePlan(
   const row = (await findPlan(tx, workspaceId, planId))!;
   const month = await currentReferenceMonth(tx, workspaceId);
   return { plan: toPlanBody(row, month), ...result };
+}
+
+/**
+ * Quitação antecipada ou cancelamento (BE-084): o plano para de gerar parcelas e sai da projeção.
+ * As parcelas a partir de `effective_reference_month` (padrão: o mês seguinte ao do ciclo aberto)
+ * em ciclos não fechados são excluídas (suave). Cancelar de novo não muda nada.
+ */
+export async function cancelPlan(
+  tx: Tx,
+  workspaceId: string,
+  planId: string,
+  input: CancelInstallmentPlanInput,
+): Promise<CancelInstallmentPlanResultBody> {
+  const current = await findPlan(tx, workspaceId, planId, { forUpdate: true });
+  if (!current) throw notFound();
+  const month = await currentReferenceMonth(tx, workspaceId);
+  if (current.cancelled_at) return { plan: toPlanBody(current, month), deleted: 0 };
+
+  const effective = input?.effective_reference_month ?? addMonths(month, 1);
+  await cancelPlanRow(tx, workspaceId, planId);
+  const deleted = await softDeleteInstallmentsFrom(tx, workspaceId, planId, effective);
+
+  const row = (await findPlan(tx, workspaceId, planId))!;
+  return { plan: toPlanBody(row, month), deleted };
 }

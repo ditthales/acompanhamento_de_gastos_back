@@ -366,3 +366,35 @@ export const UpdateInstallmentPlanResult = z
   });
 
 export type UpdateInstallmentPlanResultBody = z.output<typeof UpdateInstallmentPlanResult>;
+
+/** Corpo (opcional) de `POST {ws}/installment-plans/{id}/cancel` (BE-084). */
+export const CancelInstallmentPlanBody = z
+  .strictObject({
+    effective_reference_month: month
+      .optional()
+      .describe(
+        'A partir de qual mês (dia 1) as parcelas deixam de existir. Padrão: o mês seguinte ao ' +
+          'do ciclo aberto (a parcela do mês atual fica).',
+      ),
+  })
+  .nullish()
+  .meta({
+    id: 'CancelInstallmentPlan',
+    description: 'Quando o cancelamento vale. O corpo pode ser omitido.',
+    examples: [{}, { effective_reference_month: '2026-12-01' }],
+  });
+
+export type CancelInstallmentPlanInput = z.output<typeof CancelInstallmentPlanBody>;
+
+/** Resposta de `POST {ws}/installment-plans/{id}/cancel` (BE-084). */
+export const CancelInstallmentPlanResult = z
+  .object({
+    plan: InstallmentPlan,
+    deleted: int.describe('Parcelas excluídas (0 se o plano já estava cancelado).'),
+  })
+  .meta({
+    id: 'CancelInstallmentPlanResult',
+    description: 'O plano cancelado e quantas parcelas saíram dos ciclos abertos e planejados.',
+  });
+
+export type CancelInstallmentPlanResultBody = z.output<typeof CancelInstallmentPlanResult>;
