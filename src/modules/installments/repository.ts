@@ -1,6 +1,6 @@
 // Só SQL. Funções pequenas, nomeadas pelo que fazem.
-// BE-087 criou o que a geração de parcelas (`sync.ts`) precisa; as rotas de parcelamentos (BE-080
-// em diante) completam o resto.
+// BE-087 criou o que a geração de parcelas (`sync.ts`) precisa; BE-081 em diante, o que as rotas
+// de parcelamentos precisam.
 import type { Tx } from '../../db/tx.js';
 import type { IsoDate } from '../../lib/dates.js';
 
@@ -211,4 +211,89 @@ export async function findInstallmentPlanSummary(
     [workspaceId, planId],
   );
   return rows[0];
+}
+
+/** Plano gravado, com o nome da conta e a minha proporção pela regra (`self_ratio`). */
+export interface PlanRow {
+  id: string;
+  description: string;
+  account_id: string;
+  account_name: string;
+  category_id: string | null;
+  split_rule_id: string | null;
+  installment_amount_cents: number;
+  installments_count: number;
+  first_reference_month: IsoDate;
+  total_amount_cents: number | null;
+  purchase_date: IsoDate | null;
+  cancelled_at: Date | null;
+  /** `numeric` do PostgreSQL, como texto (`'0.6000'`). */
+  my_ratio: string;
+}
+
+const PLAN_COLUMNS = `p.id, p.description, p.account_id, a.name AS account_name, p.category_id,
+       p.split_rule_id, p.installment_amount_cents::int8 AS installment_amount_cents,
+       p.installments_count::int AS installments_count, p.first_reference_month,
+       p.total_amount_cents::int8 AS total_amount_cents, p.purchase_date, p.cancelled_at,
+       self_ratio(p.split_rule_id)::text AS my_ratio`;
+
+/** Um plano do workspace (cancelado ou não), com a conta e a minha proporção. */
+export async function findPlan(
+  tx: Tx,
+  workspaceId: string,
+  planId: string,
+): Promise<PlanRow | undefined> {
+  const { rows } = await tx.query<PlanRow>(
+    `SELECT ${PLAN_COLUMNS}
+       FROM installment_plans p
+       JOIN accounts a ON a.workspace_id = p.workspace_id AND a.id = p.account_id
+      WHERE p.workspace_id = $1 AND p.id = $2`,
+    [workspaceId, planId],
+  );
+  return rows[0];
+}
+
+export interface InsertPlanFields {
+  id: string | undefined;
+  description: string;
+  account_id: string;
+  category_id: string | null;
+  split_rule_id: string | null;
+  installment_amount_cents: number;
+  installments_count: number;
+  first_reference_month: IsoDate;
+  total_amount_cents: number | null;
+  purchase_date: IsoDate | null;
+}
+
+/**
+ * Grava o plano (`id` do cliente ou gerado) e devolve o `id`. `id` repetido lança
+ * `23505 installment_plans_pkey` (`409 DUPLICATE_ID`).
+ */
+export async function insertPlan(
+  tx: Tx,
+  workspaceId: string,
+  f: InsertPlanFields,
+): Promise<string> {
+  const { rows } = await tx.query<{ id: string }>(
+    `INSERT INTO installment_plans (id, workspace_id, account_id, category_id, split_rule_id,
+                                    description, installment_amount_cents, installments_count,
+                                    first_reference_month, total_amount_cents, purchase_date)
+     VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+     RETURNING id`,
+    [
+      f.id ?? null,
+      workspaceId,
+      f.account_id,
+      f.category_id,
+      f.split_rule_id,
+      f.description,
+      f.installment_amount_cents,
+      f.installments_count,
+      f.first_reference_month,
+      f.total_amount_cents,
+      f.purchase_date,
+    ],
+  );
+  return rows[0]!.id;
 }

@@ -1,2 +1,163 @@
 // Schemas Zod de entrada e saída: fonte única para validação, tipos e OpenAPI.
-export {};
+import { z } from 'zod';
+import { date, month, positiveCents, uuid } from '../../lib/schemas.js';
+
+const int = z.number().int();
+const timestamp = z.iso.datetime({ offset: true });
+
+/** Situação do plano num mês de referência (BE-080 a BE-082). */
+export const InstallmentPlanStatus = z
+  .object({
+    reference_month: date.describe('Mês de referência da "foto" (dia 1).'),
+    state: z
+      .enum(['active', 'not_started', 'finished', 'cancelled'])
+      .describe(
+        '`active` (1 ≤ atual ≤ total), `not_started` (atual < 1), `finished` (atual > total) ou ' +
+          '`cancelled`.',
+      ),
+    current_number: int.nullable().describe('Parcela do mês; `null` fora do intervalo.'),
+    remaining: int.describe('Parcelas que faltam depois da atual (todas, em `not_started`).'),
+    outstanding_cents: int.describe('Saldo devedor: `remaining × installment_amount_cents`.'),
+    my_ratio: z
+      .number()
+      .describe('Minha proporção pela regra: 1 sem regra, 0 numa regra sem "eu" ("100% Mãe").'),
+    my_installment_cents: int.describe('`round(installment_amount_cents × my_ratio)`.'),
+    my_outstanding_cents: int.describe('`round(outstanding_cents × my_ratio)`.'),
+    responsibility: z
+      .enum(['mine', 'shared', 'others'])
+      .describe('`mine` (my_ratio = 1), `shared` (entre 0 e 1) ou `others` (my_ratio = 0).'),
+  })
+  .meta({ id: 'InstallmentPlanStatus', description: 'Parcela atual, restantes e saldo no mês.' });
+
+/** Objeto Plano (BE-080 a BE-084). */
+export const InstallmentPlan = z
+  .object({
+    id: uuid,
+    description: z.string().describe('Sem o `X/Y`: o número da parcela é calculado.'),
+    account_id: uuid,
+    account_name: z.string(),
+    category_id: uuid.nullable(),
+    split_rule_id: uuid.nullable().describe('`null` = 100% meu.'),
+    installment_amount_cents: int.describe('Valor de cada parcela, em centavos.'),
+    installments_count: int.describe('Total de parcelas (1 a 480).'),
+    first_reference_month: date.describe('Mês da parcela 1 (dia 1).'),
+    last_reference_month: date.describe('Mês da última parcela (dia 1).'),
+    total_amount_cents: int.nullable().describe('Valor da compra, informativo.'),
+    purchase_date: date.nullable(),
+    cancelled_at: timestamp.nullable().describe('Quitado antecipadamente ou cancelado.'),
+    status: InstallmentPlanStatus,
+  })
+  .meta({
+    id: 'InstallmentPlan',
+    description: 'Parcelamento ou empréstimo: uma linha da tabela de Prestações.',
+    examples: [
+      {
+        id: '80000000-0000-4000-8000-000000000001',
+        description: 'Notebook',
+        account_id: 'c2000000-0000-4000-8000-000000000001',
+        account_name: 'Inter',
+        category_id: 'd3000000-0000-4000-8000-000000000004',
+        split_rule_id: null,
+        installment_amount_cents: 28063,
+        installments_count: 12,
+        first_reference_month: '2026-07-01',
+        last_reference_month: '2027-06-01',
+        total_amount_cents: 336751,
+        purchase_date: '2026-07-02',
+        cancelled_at: null,
+        status: {
+          reference_month: '2026-12-01',
+          state: 'active',
+          current_number: 6,
+          remaining: 6,
+          outstanding_cents: 168378,
+          my_ratio: 1,
+          my_installment_cents: 28063,
+          my_outstanding_cents: 168378,
+          responsibility: 'mine',
+        },
+      },
+    ],
+  });
+
+export type InstallmentPlanBody = z.output<typeof InstallmentPlan>;
+
+/** "Notebook 6/12": o `X/Y` da planilha, que aqui é calculado. */
+const COUNTER = /\b\d{1,3}\s*\/\s*\d{1,3}\b/;
+
+/** Corpo de `POST {ws}/installment-plans` (BE-081). */
+export const CreateInstallmentPlanBody = z
+  .strictObject({
+    id: uuid.optional().describe('Gerado pelo cliente (opcional). Repetido dá `409 DUPLICATE_ID`.'),
+    description: z
+      .string({ error: () => 'must be a string' })
+      .trim()
+      .min(1, 'must be at least 1 character')
+      .max(140, 'must be at most 140 characters')
+      .refine((s) => !COUNTER.test(s), 'must not contain the installment counter (X/Y)')
+      .describe('1 a 140 caracteres, **sem** o `X/Y` ("Notebook", não "Notebook 6/12").'),
+    account_id: uuid.describe('Conta ativa: cartão, loja, empréstimo ou conta.'),
+    category_id: uuid.nullable().optional().describe('Categoria ativa de despesa.'),
+    split_rule_id: uuid.nullable().optional().describe('Regra ativa. Sem regra = 100% meu.'),
+    installments_count: z
+      .number({ error: () => 'must be an integer between 1 and 480' })
+      .int('must be an integer between 1 and 480')
+      .min(1, 'must be an integer between 1 and 480')
+      .max(480, 'must be an integer between 1 and 480')
+      .describe('Número de parcelas, 1 a 480.'),
+    installment_amount_cents: positiveCents
+      .optional()
+      .describe('Valor de cada parcela. Este ou `total_amount_cents`.'),
+    total_amount_cents: positiveCents
+      .optional()
+      .describe(
+        'Valor da compra. Sozinho, a parcela é `round(total / installments_count)`; a diferença ' +
+          'de centavos não é distribuída.',
+      ),
+    first_reference_month: month
+      .optional()
+      .describe(
+        'Mês da parcela 1 (dia 1). Este ou `current_installment` + `current_reference_month`.',
+      ),
+    current_installment: z
+      .number({ error: () => 'must be an integer' })
+      .int('must be an integer')
+      .min(1, 'must be at least 1')
+      .optional()
+      .describe('Compra antiga: a parcela em que está em `current_reference_month`.'),
+    current_reference_month: month
+      .optional()
+      .describe('Compra antiga: o mês (dia 1) em que está na `current_installment`.'),
+    purchase_date: date.nullable().optional().describe('Data da compra.'),
+  })
+  .meta({
+    examples: [
+      {
+        description: 'Notebook',
+        account_id: 'c2000000-0000-4000-8000-000000000001',
+        category_id: 'd3000000-0000-4000-8000-000000000004',
+        installments_count: 12,
+        total_amount_cents: 336751,
+        current_installment: 6,
+        current_reference_month: '2026-12-01',
+        purchase_date: '2026-07-02',
+      },
+    ],
+  });
+
+export type CreateInstallmentPlanInput = z.output<typeof CreateInstallmentPlanBody>;
+
+/** Resposta de `POST {ws}/installment-plans` (BE-081). */
+export const CreateInstallmentPlanResult = z
+  .object({
+    plan: InstallmentPlan,
+    generated_transactions: int.describe(
+      'Parcelas criadas agora, nos ciclos que já existem e aceitam escrita.',
+    ),
+  })
+  .meta({
+    id: 'CreateInstallmentPlanResult',
+    description: 'O plano criado e quantas parcelas já viraram lançamento.',
+  });
+
+export type CreateInstallmentPlanResultBody = z.output<typeof CreateInstallmentPlanResult>;
