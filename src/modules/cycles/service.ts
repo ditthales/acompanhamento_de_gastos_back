@@ -38,8 +38,10 @@ import {
   findStatementClosingDate,
   listCycles as listCycleRows,
   type CycleRow,
+  listCyclePeopleBalances,
 } from './repository.js';
 import type {
+  CyclePeopleBalancesBody,
   ClosedCycleBody,
   OpenCycleInput,
   UpdateCycleInput,
@@ -450,4 +452,17 @@ export async function reopenCycle(
   if (!cycle) throw notFound();
   if (cycle.status !== 'closed') throw businessRule('not_closed');
   return toCycle(await reopenCycleRow(tx, workspaceId, cycleId));
+}
+
+/**
+ * `GET {ws}/cycles/{id}/people-balances` (BE-104): quanto cada pessoa me deve neste ciclo e o que
+ * ficou dos ciclos anteriores (`previous_balance_cents`). Ciclo inexistente: `404`.
+ */
+export async function getCyclePeopleBalances(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+): Promise<CyclePeopleBalancesBody> {
+  if (!(await findCycleWithNeighbors(tx, workspaceId, cycleId))) throw notFound();
+  return { items: await listCyclePeopleBalances(tx, workspaceId, cycleId) };
 }
