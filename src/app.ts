@@ -18,6 +18,7 @@ import { installmentRoutes } from './modules/installments/routes.js';
 import { meRoutes } from './modules/me/routes.js';
 import { peopleRoutes } from './modules/people/routes.js';
 import { recurringRoutes } from './modules/recurring/routes.js';
+import { settlementRoutes } from './modules/settlements/routes.js';
 import { splitRuleRoutes } from './modules/split-rules/routes.js';
 import { transactionRoutes } from './modules/transactions/routes.js';
 import { workspaceRoutes } from './modules/workspaces/routes.js';
@@ -121,6 +122,9 @@ export async function buildApp(config: Config, options: BuildAppOptions = {}) {
 
   // BE-091: {ws}/recurring-templates.
   await app.register(recurringRoutes);
+
+  // BE-101: {ws}/settlements.
+  await app.register(settlementRoutes);
 
   // Rotas de /v1 (BE-022 em diante) são registradas aqui pelas próximas issues.
 
