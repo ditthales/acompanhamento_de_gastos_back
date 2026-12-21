@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ERROR_CODES } from './errors.js';
 
 /**
  * Peças reutilizáveis dos schemas de entrada (BE-005). Todo corpo usa `z.strictObject({...})`,
@@ -64,7 +65,12 @@ export const multi = <T extends z.ZodType>(schema: T) =>
 export const ErrorResponse = z
   .object({
     error: z.object({
-      code: z.string(),
+      code: z
+        .enum(ERROR_CODES)
+        .describe(
+          'Código estável, em inglês: o frontend decide o que fazer por ele (catálogo do BE-005). ' +
+            'Em `BUSINESS_RULE`, o motivo está em `details[].issue`.',
+        ),
       message: z.string(),
       details: z
         .array(

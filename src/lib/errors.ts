@@ -5,7 +5,7 @@
  * pelo `details[].issue`). `message` é em português e pode ser mostrada ao usuário, mas nenhum
  * código deve depender do texto dela.
  */
-export const MESSAGES: Record<string, string> = {
+export const MESSAGES = {
   VALIDATION_ERROR: 'Alguns campos são inválidos.',
   UNAUTHENTICATED: 'Sessão inválida. Entre novamente.',
   TOKEN_EXPIRED: 'Sua sessão expirou. Entre novamente.',
@@ -28,7 +28,13 @@ export const MESSAGES: Record<string, string> = {
   RATE_LIMITED: 'Muitas requisições. Aguarde um pouco e tente novamente.',
   INTERNAL: 'Erro inesperado.',
   TIMEOUT: 'A operação demorou demais. Tente novamente.',
-};
+} as const satisfies Record<string, string>;
+
+/** Os `code` que a API devolve (catálogo do BE-005). Viram o `enum` de `ErrorResponse` (#91). */
+export type ErrorCode = keyof typeof MESSAGES;
+
+/** `ErrorCode` em lista, na ordem do catálogo, para o `z.enum` do OpenAPI. */
+export const ERROR_CODES = Object.keys(MESSAGES) as [ErrorCode, ...ErrorCode[]];
 
 export interface ErrorDetail {
   field?: string;
@@ -39,11 +45,11 @@ export interface ErrorDetail {
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
-    public readonly code: string,
+    public readonly code: ErrorCode,
     message?: string,
     public readonly details?: ErrorDetail[],
   ) {
-    super(message ?? MESSAGES[code] ?? 'Erro.');
+    super(message ?? MESSAGES[code]);
     this.name = 'ApiError';
   }
 }
