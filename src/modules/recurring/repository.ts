@@ -1,6 +1,6 @@
 // Só SQL. Funções pequenas, nomeadas pelo que fazem.
-// BE-094 criou o que a aplicação de recorrentes (`apply.ts`) precisa; as rotas de recorrentes
-// (BE-090 em diante) completam o resto.
+// BE-094 criou o que a aplicação de recorrentes (`apply.ts`) precisa; BE-091 em diante, o que as
+// rotas de recorrentes precisam.
 import type { Tx } from '../../db/tx.js';
 import type { IsoDate } from '../../lib/dates.js';
 
@@ -102,4 +102,97 @@ export async function insertRecurringTransaction(
     ],
   );
   return rows[0]?.id;
+}
+
+/** Modelo recorrente gravado (BE-090 a BE-093). */
+export interface TemplateRow {
+  id: string;
+  type: 'expense' | 'income';
+  description: string;
+  amount_cents: number;
+  account_id: string | null;
+  category_id: string | null;
+  counterparty_person_id: string | null;
+  split_rule_id: string | null;
+  day_of_month: number | null;
+  starts_on_month: IsoDate;
+  ends_on_month: IsoDate | null;
+  archived_at: Date | null;
+}
+
+const TEMPLATE_COLUMNS = `id, type::text AS type, description, amount_cents::int8 AS amount_cents,
+       account_id, category_id, counterparty_person_id, split_rule_id,
+       day_of_month::int AS day_of_month, starts_on_month, ends_on_month, archived_at`;
+
+/** Um modelo do workspace (arquivado ou não). `forUpdate` trava a linha. */
+export async function findTemplate(
+  tx: Tx,
+  workspaceId: string,
+  templateId: string,
+  opts: { forUpdate?: boolean } = {},
+): Promise<TemplateRow | undefined> {
+  const { rows } = await tx.query<TemplateRow>(
+    `SELECT ${TEMPLATE_COLUMNS}
+       FROM recurring_templates
+      WHERE workspace_id = $1 AND id = $2${opts.forUpdate ? ' FOR UPDATE' : ''}`,
+    [workspaceId, templateId],
+  );
+  return rows[0];
+}
+
+export interface InsertTemplateFields {
+  id: string | undefined;
+  type: 'expense' | 'income';
+  description: string;
+  amount_cents: number;
+  account_id: string | null;
+  category_id: string | null;
+  counterparty_person_id: string | null;
+  split_rule_id: string | null;
+  day_of_month: number | null;
+  starts_on_month: IsoDate;
+  ends_on_month: IsoDate | null;
+}
+
+/**
+ * Grava o modelo (`id` do cliente ou gerado) e devolve o `id`. `id` repetido lança
+ * `23505 recurring_templates_pkey` (`409 DUPLICATE_ID`).
+ */
+export async function insertTemplate(
+  tx: Tx,
+  workspaceId: string,
+  f: InsertTemplateFields,
+): Promise<string> {
+  const { rows } = await tx.query<{ id: string }>(
+    `INSERT INTO recurring_templates (id, workspace_id, type, description, amount_cents,
+                                      account_id, category_id, counterparty_person_id,
+                                      split_rule_id, day_of_month, starts_on_month, ends_on_month)
+     VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3::entry_type, $4, $5, $6, $7, $8, $9,
+             $10, $11, $12)
+     RETURNING id`,
+    [
+      f.id ?? null,
+      workspaceId,
+      f.type,
+      f.description,
+      f.amount_cents,
+      f.account_id,
+      f.category_id,
+      f.counterparty_person_id,
+      f.split_rule_id,
+      f.day_of_month,
+      f.starts_on_month,
+      f.ends_on_month,
+    ],
+  );
+  return rows[0]!.id;
+}
+
+/** Ids dos ciclos que aceitam escrita (`open`/`planned`), em ordem de mês. */
+export async function listWritableCycleIds(tx: Tx, workspaceId: string): Promise<string[]> {
+  const { rows } = await tx.query<{ id: string }>(
+    `SELECT id FROM cycles WHERE workspace_id = $1 AND status <> 'closed' ORDER BY reference_month`,
+    [workspaceId],
+  );
+  return rows.map((r) => r.id);
 }

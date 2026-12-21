@@ -1,2 +1,102 @@
 // Regras de negócio. Recebe o `tx` da transação e chama o repositório.
-export {};
+import type { Tx } from '../../db/tx.js';
+import type { IsoDate } from '../../lib/dates.js';
+import { businessRule } from '../../lib/errors.js';
+import { currentReferenceMonth } from '../cycles/repository.js';
+import { validateRefs } from '../transactions/refs.js';
+import { applyRecurring } from './apply.js';
+import {
+  findTemplate,
+  insertTemplate,
+  listWritableCycleIds,
+  type TemplateRow,
+} from './repository.js';
+import type {
+  CreateRecurringTemplateInput,
+  CreateRecurringTemplateResultBody,
+  RecurringTemplateBody,
+} from './schemas.js';
+
+/** Linha do banco → objeto Modelo. `month` é o do ciclo aberto (ou o corrente). */
+export function toTemplateBody(row: TemplateRow, month: IsoDate): RecurringTemplateBody {
+  return {
+    id: row.id,
+    type: row.type,
+    description: row.description,
+    amount_cents: row.amount_cents,
+    account_id: row.account_id,
+    category_id: row.category_id,
+    counterparty_person_id: row.counterparty_person_id,
+    split_rule_id: row.split_rule_id,
+    day_of_month: row.day_of_month,
+    starts_on_month: row.starts_on_month,
+    ends_on_month: row.ends_on_month,
+    archived_at: row.archived_at ? row.archived_at.toISOString() : null,
+    is_active_now:
+      row.archived_at == null &&
+      row.starts_on_month <= month &&
+      (row.ends_on_month == null || month <= row.ends_on_month),
+  };
+}
+
+/**
+ * Confere as referências como num lançamento (BE-071) e que receita não se divide. `changed`
+ * (BE-092) limita o `archived_reference` aos campos alterados.
+ */
+export async function validateTemplateRefs(
+  tx: Tx,
+  workspaceId: string,
+  t: {
+    type: 'expense' | 'income';
+    account_id: string | null;
+    category_id: string | null;
+    counterparty_person_id: string | null;
+    split_rule_id: string | null;
+  },
+  changed?: ReadonlySet<string>,
+): Promise<void> {
+  await validateRefs(tx, workspaceId, t, changed);
+  if (t.type === 'income' && t.split_rule_id) {
+    throw businessRule('income_cannot_be_split', { field: 'split_rule_id' });
+  }
+}
+
+/**
+ * Cria o modelo (BE-091) e, com `apply_to_open_cycles` (padrão), já gera o lançamento nos ciclos
+ * abertos e planejados cujo mês está no intervalo (BE-094).
+ */
+export async function createTemplate(
+  tx: Tx,
+  workspaceId: string,
+  input: CreateRecurringTemplateInput,
+): Promise<CreateRecurringTemplateResultBody> {
+  const fields = {
+    type: input.type,
+    account_id: input.account_id ?? null,
+    category_id: input.category_id ?? null,
+    counterparty_person_id: input.counterparty_person_id ?? null,
+    split_rule_id: input.split_rule_id ?? null,
+  };
+  await validateTemplateRefs(tx, workspaceId, fields);
+
+  const id = await insertTemplate(tx, workspaceId, {
+    id: input.id,
+    ...fields,
+    description: input.description,
+    amount_cents: input.amount_cents,
+    day_of_month: input.day_of_month ?? null,
+    starts_on_month: input.starts_on_month,
+    ends_on_month: input.ends_on_month ?? null,
+  });
+
+  let generated = 0;
+  if (input.apply_to_open_cycles) {
+    for (const cycleId of await listWritableCycleIds(tx, workspaceId)) {
+      generated += await applyRecurring(tx, { wsId: workspaceId, cycleId, templateId: id });
+    }
+  }
+
+  const row = (await findTemplate(tx, workspaceId, id))!;
+  const month = await currentReferenceMonth(tx, workspaceId);
+  return { template: toTemplateBody(row, month), generated_transactions: generated };
+}
