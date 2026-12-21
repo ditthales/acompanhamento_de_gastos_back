@@ -1,2 +1,51 @@
 // Registra as rotas no Fastify: papel mínimo, schemas e chamada ao serviço. Sem SQL.
-export {};
+import type { FastifyPluginCallback } from 'fastify';
+import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { created } from '../../lib/http.js';
+import { errorResponses, WsParams } from '../../lib/schemas.js';
+import { withWorkspace } from '../../plugins/workspace.js';
+import { CreateRecurringTemplateBody, CreateRecurringTemplateResult } from './schemas.js';
+import * as service from './service.js';
+
+/** Rotas de `{ws}/recurring-templates` (BE-090 a BE-093). */
+export const recurringRoutes: FastifyPluginCallback = (instance, _opts, done) => {
+  const app = instance.withTypeProvider<ZodTypeProvider>();
+
+  app.post(
+    '/v1/workspaces/:workspaceId/recurring-templates',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Criar modelo recorrente',
+        description:
+          'Salário, mesada, condomínio, assinatura: o que se repete todo ciclo. Com ' +
+          '`apply_to_open_cycles` (padrão `true`), já cria o lançamento nos ciclos abertos e ' +
+          'planejados cujo mês está entre `starts_on_month` e `ends_on_month` ' +
+          '(`generated_transactions`); os próximos ciclos recebem o item ao serem criados. O ' +
+          'lançamento nasce pendente, com vencimento no `day_of_month` (sem vencimento no ' +
+          'cartão). Referências como em `POST {ws}/transactions`. `ends_on_month` antes do ' +
+          'início dá `400`. Erros de negócio em `422 BUSINESS_RULE`: `income_cannot_be_split`, ' +
+          '`archived_reference`, `category_scope_mismatch`.',
+        tags: ['recurring'],
+        params: WsParams,
+        body: CreateRecurringTemplateBody,
+        response: {
+          201: CreateRecurringTemplateResult,
+          ...errorResponses(400, 401, 403, 404, 409, 422, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      const result = await withWorkspace(req, ({ tx, ws }) =>
+        service.createTemplate(tx, ws.id, req.body),
+      );
+      return created(
+        reply,
+        `/v1/workspaces/${req.params.workspaceId}/recurring-templates/${result.template.id}`,
+        result,
+      );
+    },
+  );
+
+  done();
+};
