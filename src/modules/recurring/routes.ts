@@ -2,13 +2,15 @@
 import type { FastifyPluginCallback } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { created } from '../../lib/http.js';
-import { errorResponses, WsParams } from '../../lib/schemas.js';
+import { errorResponses, WsIdParams, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
 import {
   CreateRecurringTemplateBody,
   CreateRecurringTemplateResult,
   ListRecurringTemplatesQuery,
   RecurringTemplateList,
+  UpdateRecurringTemplateBody,
+  UpdateRecurringTemplateResult,
 } from './schemas.js';
 import * as service from './service.js';
 
@@ -74,6 +76,36 @@ export const recurringRoutes: FastifyPluginCallback = (instance, _opts, done) =>
         result,
       );
     },
+  );
+
+  app.patch(
+    '/v1/workspaces/:workspaceId/recurring-templates/:id',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Editar modelo recorrente',
+        description:
+          'O condomínio subiu, o salário mudou: edita-se o modelo. Só os campos enviados mudam. ' +
+          'Por padrão a mudança vale só para os próximos ciclos. Com `apply_to_pending: true`, ' +
+          'também reescreve os lançamentos deste modelo ainda pendentes em ciclos não fechados ' +
+          '(descrição, valor, referências, vencimento e partes); os pagos não mudam ' +
+          '(`updated_transactions`). `archived: false` desarquiva. Validações como na criação, ' +
+          'sobre o resultado: `ends_on_month` antes do início dá `400`; erros de negócio em ' +
+          '`422 BUSINESS_RULE`: `income_cannot_be_split`, `archived_reference` (só nas ' +
+          'referências alteradas), `category_scope_mismatch`.',
+        tags: ['recurring'],
+        params: WsIdParams,
+        body: UpdateRecurringTemplateBody,
+        response: {
+          200: UpdateRecurringTemplateResult,
+          ...errorResponses(400, 401, 403, 404, 422, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) =>
+        service.updateTemplate(tx, ws.id, req.params.id, req.body),
+      ),
   );
 
   done();
