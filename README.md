@@ -61,10 +61,13 @@ valida como OpenAPI 3.1 e publica como artefato `openapi`, de onde o frontend ge
 Toda rota declara `schema.summary` (em português), `schema.tags` (o módulo, ver
 `OPENAPI_TAGS` em `src/plugins/openapi.ts`) e `schema.response` para os status de sucesso, com
 exemplos via `.meta({ examples: [...] })`. Erros usam `errorResponses(400, 404, …)` de
-`src/lib/schemas.ts`. Schemas compartilhados levam `.meta({ id: 'Account' })` para virar `$ref`
+`src/lib/schemas.ts`, que apontam para `components.schemas.ErrorResponse`; o `error.code` dele é
+um `enum` com o catálogo de `MESSAGES` (`src/lib/errors.ts`), e `ApiError` só aceita códigos
+desse catálogo. Código novo entra em `MESSAGES` e aparece no contrato sozinho. Schemas compartilhados levam `.meta({ id: 'Account' })` para virar `$ref`
 em `components.schemas`. Rotas públicas (`config: { public: true }`) saem sem cadeado
 automaticamente. `test/openapi.test.ts` falha se alguma rota registrada ficar fora do contrato
-ou sem `summary`/`tags`.
+ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro com
+`ErrorResponse`.
 
 ## Operação e segurança (BE-010)
 

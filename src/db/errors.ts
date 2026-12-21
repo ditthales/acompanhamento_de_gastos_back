@@ -1,4 +1,4 @@
-import { ApiError } from '../lib/errors.js';
+import { ApiError, type ErrorCode } from '../lib/errors.js';
 
 interface PgErrorLike {
   code?: unknown;
@@ -15,7 +15,7 @@ function isPgError(e: unknown): e is PgErrorLike & Error {
 const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
 
 /** Índices/constraints únicos com `code` próprio: nome → [code, campo]. */
-const UNIQUE: Record<string, [code: string, field?: string]> = {
+const UNIQUE: Record<string, [code: ErrorCode, field?: string]> = {
   accounts_name_per_ws: ['DUPLICATE_NAME', 'name'],
   people_name_per_ws: ['DUPLICATE_NAME', 'name'],
   categories_code_per_ws: ['DUPLICATE_CODE', 'code'],

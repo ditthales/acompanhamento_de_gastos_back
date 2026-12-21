@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import pkg from '../package.json' with { type: 'json' };
 import type { App } from '../src/app.js';
+import { ERROR_CODES, MESSAGES } from '../src/lib/errors.js';
 import { ErrorResponse, errorResponses } from '../src/lib/schemas.js';
 import { OPENAPI_TAGS } from '../src/plugins/openapi.js';
 import { buildTestApp } from './helpers/app.js';
@@ -141,6 +142,39 @@ describe('OpenAPI (BE-009)', () => {
     const res = await app.inject({ method: 'GET', url: '/nao-existe' });
     expect(res.statusCode).toBe(404);
     expect(ErrorResponse.safeParse(res.json()).success).toBe(true);
+  });
+
+  it('ErrorResponse.error.code é um enum com todo o catálogo de erros (#91)', async () => {
+    app = await buildTestApp();
+    await app.ready();
+    const schema = spec(app).components?.schemas?.ErrorResponse as {
+      properties: { error: { properties: { code: { type: string; enum: string[] } } } };
+    };
+    const code = schema.properties.error.properties.code;
+    expect(code.type).toBe('string');
+    expect(code.enum).toEqual(Object.keys(MESSAGES));
+    expect(ERROR_CODES).toEqual(Object.keys(MESSAGES));
+    expect(
+      ErrorResponse.safeParse({ error: { code: 'NAO_EXISTE', message: 'x', request_id: 'r' } })
+        .success,
+    ).toBe(false);
+  });
+
+  it('toda rota de /v1 declara respostas de erro, todas apontando para ErrorResponse (#91)', async () => {
+    app = await buildTestApp();
+    await app.ready();
+    const problems: string[] = [];
+    for (const { route, op } of operations(spec(app))) {
+      if (!route.includes(' /v1/')) continue;
+      const errors = Object.entries(op.responses ?? {}).filter(([status]) => /^[45]/.test(status));
+      if (errors.length === 0) problems.push(`${route}: sem resposta de erro`);
+      for (const [status, res] of errors) {
+        const ref = (res.content?.['application/json']?.schema as { $ref?: string } | undefined)
+          ?.$ref;
+        if (ref !== '#/components/schemas/ErrorResponse') problems.push(`${route} ${status}`);
+      }
+    }
+    expect(problems).toEqual([]);
   });
 });
 
