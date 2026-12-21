@@ -9,6 +9,7 @@ import type { AccountRefRow } from '../transactions/repository.js';
 import { validateRefs } from '../transactions/refs.js';
 import { applyRecurring } from './apply.js';
 import {
+  archiveTemplate as archiveTemplateRow,
   findTemplate,
   insertTemplate,
   listTemplates as listTemplateRows,
@@ -203,4 +204,16 @@ export async function updateTemplate(
   const row = (await findTemplate(tx, workspaceId, templateId))!;
   const month = await currentReferenceMonth(tx, workspaceId);
   return { template: toTemplateBody(row, month), updated_transactions: updated };
+}
+
+/**
+ * Arquiva o modelo (BE-093): ele para de gerar nos próximos ciclos; os lançamentos já gerados
+ * ficam. Já arquivado: nada muda (`204` também).
+ */
+export async function archiveTemplate(
+  tx: Tx,
+  workspaceId: string,
+  templateId: string,
+): Promise<void> {
+  if (!(await archiveTemplateRow(tx, workspaceId, templateId))) throw notFound();
 }
