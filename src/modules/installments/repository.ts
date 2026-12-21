@@ -417,3 +417,32 @@ export async function listClosedInstallmentNumbers(
   );
   return rows.map((r) => r.n);
 }
+
+/** Marca o plano como cancelado (quitado antecipadamente) agora (BE-084). */
+export async function cancelPlan(tx: Tx, workspaceId: string, planId: string): Promise<void> {
+  await tx.query(
+    `UPDATE installment_plans SET cancelled_at = now() WHERE workspace_id = $1 AND id = $2`,
+    [workspaceId, planId],
+  );
+}
+
+/**
+ * Exclui (suave) as parcelas do plano em ciclos não fechados com `reference_month ≥ from`. A
+ * parcela é do mês do ciclo em que está, não do `occurred_on`. Devolve quantas excluiu.
+ */
+export async function softDeleteInstallmentsFrom(
+  tx: Tx,
+  workspaceId: string,
+  planId: string,
+  from: IsoDate,
+): Promise<number> {
+  const { rowCount } = await tx.query(
+    `UPDATE transactions t SET deleted_at = now()
+       FROM cycles c
+      WHERE c.workspace_id = t.workspace_id AND c.id = t.cycle_id
+        AND t.workspace_id = $1 AND t.installment_plan_id = $2 AND t.deleted_at IS NULL
+        AND c.status <> 'closed' AND c.reference_month >= $3::date`,
+    [workspaceId, planId, from],
+  );
+  return rowCount ?? 0;
+}

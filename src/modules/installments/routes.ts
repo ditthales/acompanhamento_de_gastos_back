@@ -5,6 +5,8 @@ import { created } from '../../lib/http.js';
 import { errorResponses, WsIdParams, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
 import {
+  CancelInstallmentPlanBody,
+  CancelInstallmentPlanResult,
   CreateInstallmentPlanBody,
   CreateInstallmentPlanResult,
   GetInstallmentPlanQuery,
@@ -140,6 +142,33 @@ export const installmentRoutes: FastifyPluginCallback = (instance, _opts, done) 
     },
     (req) =>
       withWorkspace(req, ({ tx, ws }) => service.updatePlan(tx, ws.id, req.params.id, req.body)),
+  );
+
+  app.post(
+    '/v1/workspaces/:workspaceId/installment-plans/:id/cancel',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Quitar ou cancelar parcelamento',
+        description:
+          'Quitação antecipada ou cancelamento: o plano para de gerar parcelas, sai da projeção ' +
+          'e fica com `status.state: cancelled`. As parcelas a partir de ' +
+          '`effective_reference_month` (padrão: o mês seguinte ao do ciclo aberto, então a ' +
+          'parcela do mês atual fica) em ciclos abertos e planejados são excluídas (suave); ciclo ' +
+          'fechado não muda. O mês da parcela é o do ciclo em que ela está. O valor pago na ' +
+          'quitação é um lançamento comum, criado à parte (`POST {ws}/transactions`). Já ' +
+          'cancelado devolve `200` com `deleted: 0`. O corpo pode ser omitido.',
+        tags: ['installments'],
+        params: WsIdParams,
+        body: CancelInstallmentPlanBody,
+        response: {
+          200: CancelInstallmentPlanResult,
+          ...errorResponses(400, 401, 403, 404, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) => service.cancelPlan(tx, ws.id, req.params.id, req.body)),
   );
 
   done();
