@@ -14,8 +14,10 @@ import { authRoutes } from './modules/auth/routes.js';
 import { categoryRoutes } from './modules/categories/routes.js';
 import { cycleRoutes } from './modules/cycles/routes.js';
 import { healthRoutes } from './modules/health/routes.js';
+import { installmentRoutes } from './modules/installments/routes.js';
 import { meRoutes } from './modules/me/routes.js';
 import { peopleRoutes } from './modules/people/routes.js';
+import { recurringRoutes } from './modules/recurring/routes.js';
 import { splitRuleRoutes } from './modules/split-rules/routes.js';
 import { transactionRoutes } from './modules/transactions/routes.js';
 import { workspaceRoutes } from './modules/workspaces/routes.js';
@@ -113,6 +115,12 @@ export async function buildApp(config: Config, options: BuildAppOptions = {}) {
 
   // BE-070: {ws}/transactions.
   await app.register(transactionRoutes);
+
+  // BE-081: {ws}/installment-plans e {ws}/installments.
+  await app.register(installmentRoutes);
+
+  // BE-091: {ws}/recurring-templates.
+  await app.register(recurringRoutes);
 
   // Rotas de /v1 (BE-022 em diante) são registradas aqui pelas próximas issues.
 

@@ -1,6 +1,7 @@
 // Só SQL. Funções pequenas, nomeadas pelo que fazem.
-// BE-087 criou o que a geração de parcelas (`sync.ts`) precisa; as rotas de parcelamentos (BE-080
-// em diante) completam o resto.
+// BE-087 criou o que a geração de parcelas (`sync.ts`) precisa; BE-081 em diante, o que as rotas
+// de parcelamentos precisam.
+import { buildPatch } from '../../db/patch.js';
 import type { Tx } from '../../db/tx.js';
 import type { IsoDate } from '../../lib/dates.js';
 
@@ -211,4 +212,325 @@ export async function findInstallmentPlanSummary(
     [workspaceId, planId],
   );
   return rows[0];
+}
+
+/** Plano gravado, com o nome da conta e a minha proporção pela regra (`self_ratio`). */
+export interface PlanRow {
+  id: string;
+  description: string;
+  account_id: string;
+  account_name: string;
+  category_id: string | null;
+  split_rule_id: string | null;
+  installment_amount_cents: number;
+  installments_count: number;
+  first_reference_month: IsoDate;
+  total_amount_cents: number | null;
+  purchase_date: IsoDate | null;
+  cancelled_at: Date | null;
+  /** `numeric` do PostgreSQL, como texto (`'0.6000'`). */
+  my_ratio: string;
+}
+
+const PLAN_COLUMNS = `p.id, p.description, p.account_id, a.name AS account_name, p.category_id,
+       p.split_rule_id, p.installment_amount_cents::int8 AS installment_amount_cents,
+       p.installments_count::int AS installments_count, p.first_reference_month,
+       p.total_amount_cents::int8 AS total_amount_cents, p.purchase_date, p.cancelled_at,
+       self_ratio(p.split_rule_id)::text AS my_ratio`;
+
+/**
+ * Um plano do workspace (cancelado ou não), com a conta e a minha proporção. `forUpdate` trava a
+ * linha do plano até o fim da transação (BE-083).
+ */
+export async function findPlan(
+  tx: Tx,
+  workspaceId: string,
+  planId: string,
+  opts: { forUpdate?: boolean } = {},
+): Promise<PlanRow | undefined> {
+  const { rows } = await tx.query<PlanRow>(
+    `SELECT ${PLAN_COLUMNS}
+       FROM installment_plans p
+       JOIN accounts a ON a.workspace_id = p.workspace_id AND a.id = p.account_id
+      WHERE p.workspace_id = $1 AND p.id = $2${opts.forUpdate ? '\n        FOR UPDATE OF p' : ''}`,
+    [workspaceId, planId],
+  );
+  return rows[0];
+}
+
+/**
+ * Planos do workspace (todos os estados), opcionalmente de uma conta, na ordem da tabela de
+ * Prestações: os que terminam antes primeiro, depois pela descrição.
+ */
+export async function listPlans(
+  tx: Tx,
+  workspaceId: string,
+  accountId?: string,
+): Promise<PlanRow[]> {
+  const { rows } = await tx.query<PlanRow>(
+    `SELECT ${PLAN_COLUMNS}
+       FROM installment_plans p
+       JOIN accounts a ON a.workspace_id = p.workspace_id AND a.id = p.account_id
+      WHERE p.workspace_id = $1 AND ($2::uuid IS NULL OR p.account_id = $2::uuid)
+      ORDER BY p.first_reference_month + (p.installments_count - 1) * interval '1 month',
+               p.description, p.id`,
+    [workspaceId, accountId ?? null],
+  );
+  return rows;
+}
+
+export interface InsertPlanFields {
+  id: string | undefined;
+  description: string;
+  account_id: string;
+  category_id: string | null;
+  split_rule_id: string | null;
+  installment_amount_cents: number;
+  installments_count: number;
+  first_reference_month: IsoDate;
+  total_amount_cents: number | null;
+  purchase_date: IsoDate | null;
+}
+
+/**
+ * Grava o plano (`id` do cliente ou gerado) e devolve o `id`. `id` repetido lança
+ * `23505 installment_plans_pkey` (`409 DUPLICATE_ID`).
+ */
+export async function insertPlan(
+  tx: Tx,
+  workspaceId: string,
+  f: InsertPlanFields,
+): Promise<string> {
+  const { rows } = await tx.query<{ id: string }>(
+    `INSERT INTO installment_plans (id, workspace_id, account_id, category_id, split_rule_id,
+                                    description, installment_amount_cents, installments_count,
+                                    first_reference_month, total_amount_cents, purchase_date)
+     VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+     RETURNING id`,
+    [
+      f.id ?? null,
+      workspaceId,
+      f.account_id,
+      f.category_id,
+      f.split_rule_id,
+      f.description,
+      f.installment_amount_cents,
+      f.installments_count,
+      f.first_reference_month,
+      f.total_amount_cents,
+      f.purchase_date,
+    ],
+  );
+  return rows[0]!.id;
+}
+
+/** Parcela já gerada de um plano, com a situação de pagamento (BE-082). */
+export interface PlanInstallmentRow {
+  id: string;
+  installment_number: number;
+  cycle_id: string;
+  is_settled: boolean;
+}
+
+/**
+ * Parcelas não excluídas do plano. Pago: no cartão com fatura, a fatura está paga; senão,
+ * `settled_at` (o mesmo critério de `GET {ws}/transactions`).
+ */
+export async function listPlanInstallments(
+  tx: Tx,
+  workspaceId: string,
+  planId: string,
+): Promise<PlanInstallmentRow[]> {
+  const { rows } = await tx.query<PlanInstallmentRow>(
+    `SELECT t.id, t.installment_number::int AS installment_number, t.cycle_id,
+            CASE WHEN st.id IS NOT NULL THEN st.settled_at IS NOT NULL
+                 ELSE t.settled_at IS NOT NULL END AS is_settled
+       FROM transactions t
+       LEFT JOIN accounts a ON a.id = t.account_id
+       LEFT JOIN account_statements st
+              ON a.kind = 'credit_card' AND st.account_id = t.account_id AND st.cycle_id = t.cycle_id
+      WHERE t.workspace_id = $1 AND t.installment_plan_id = $2 AND t.deleted_at IS NULL
+      ORDER BY t.installment_number`,
+    [workspaceId, planId],
+  );
+  return rows;
+}
+
+/** Mês de referência e situação de cada ciclo do workspace (BE-082). */
+export async function listCycleMonths(
+  tx: Tx,
+  workspaceId: string,
+): Promise<{ reference_month: IsoDate; status: 'planned' | 'open' | 'closed' }[]> {
+  const { rows } = await tx.query<{
+    reference_month: IsoDate;
+    status: 'planned' | 'open' | 'closed';
+  }>(
+    `SELECT reference_month, status::text AS status
+       FROM cycles WHERE workspace_id = $1 ORDER BY reference_month`,
+    [workspaceId],
+  );
+  return rows;
+}
+
+/** Colunas do plano que o `PATCH` (BE-083) pode mudar. */
+export interface PlanPatchFields {
+  description?: string | undefined;
+  account_id?: string | undefined;
+  category_id?: string | null | undefined;
+  split_rule_id?: string | null | undefined;
+  installment_amount_cents?: number | undefined;
+  installments_count?: number | undefined;
+  first_reference_month?: IsoDate | undefined;
+  total_amount_cents?: number | null | undefined;
+  purchase_date?: IsoDate | null | undefined;
+}
+
+/** Grava só os campos enviados; nada enviado, nada muda. */
+export async function updatePlan(
+  tx: Tx,
+  workspaceId: string,
+  planId: string,
+  fields: PlanPatchFields,
+): Promise<void> {
+  const patch = buildPatch({ ...fields }, 3);
+  if (!patch) return;
+  await tx.query(`UPDATE installment_plans SET ${patch.set} WHERE workspace_id = $1 AND id = $2`, [
+    workspaceId,
+    planId,
+    ...patch.values,
+  ]);
+}
+
+/** Números das parcelas do plano (não excluídas) que estão em ciclos fechados (BE-083). */
+export async function listClosedInstallmentNumbers(
+  tx: Tx,
+  workspaceId: string,
+  planId: string,
+): Promise<number[]> {
+  const { rows } = await tx.query<{ n: number }>(
+    `SELECT t.installment_number::int AS n
+       FROM transactions t
+       JOIN cycles c ON c.workspace_id = t.workspace_id AND c.id = t.cycle_id
+      WHERE t.workspace_id = $1 AND t.installment_plan_id = $2 AND t.deleted_at IS NULL
+        AND c.status = 'closed'`,
+    [workspaceId, planId],
+  );
+  return rows.map((r) => r.n);
+}
+
+/** Marca o plano como cancelado (quitado antecipadamente) agora (BE-084). */
+export async function cancelPlan(tx: Tx, workspaceId: string, planId: string): Promise<void> {
+  await tx.query(
+    `UPDATE installment_plans SET cancelled_at = now() WHERE workspace_id = $1 AND id = $2`,
+    [workspaceId, planId],
+  );
+}
+
+/**
+ * Exclui (suave) as parcelas do plano em ciclos não fechados com `reference_month ≥ from`. A
+ * parcela é do mês do ciclo em que está, não do `occurred_on`. Devolve quantas excluiu.
+ */
+export async function softDeleteInstallmentsFrom(
+  tx: Tx,
+  workspaceId: string,
+  planId: string,
+  from: IsoDate,
+): Promise<number> {
+  const { rowCount } = await tx.query(
+    `UPDATE transactions t SET deleted_at = now()
+       FROM cycles c
+      WHERE c.workspace_id = t.workspace_id AND c.id = t.cycle_id
+        AND t.workspace_id = $1 AND t.installment_plan_id = $2 AND t.deleted_at IS NULL
+        AND c.status <> 'closed' AND c.reference_month >= $3::date`,
+    [workspaceId, planId, from],
+  );
+  return rowCount ?? 0;
+}
+
+/** Um mês da projeção de término (BE-085). */
+export interface ProjectionRow {
+  month: IsoDate;
+  total_cents: number;
+  my_cents: number;
+  ending_cents: number;
+  my_ending_cents: number;
+  ending_count: number;
+}
+
+/**
+ * Projeção de término: para cada um dos `months` meses a partir de `from`, a soma das parcelas
+ * que caem no mês e das que terminam nele, no total e na minha parte (`self_ratio`). Planos
+ * cancelados ficam de fora. Mês sem plano vem com zeros.
+ */
+export async function projection(
+  tx: Tx,
+  workspaceId: string,
+  from: IsoDate,
+  months: number,
+): Promise<ProjectionRow[]> {
+  const { rows } = await tx.query<ProjectionRow>(
+    `WITH months AS (
+       SELECT generate_series($2::date, $2::date + ($3::int - 1) * interval '1 month',
+                              interval '1 month')::date AS m
+     ), plans AS (
+       SELECT p.installment_amount_cents AS amt, p.first_reference_month AS first_m,
+              (p.first_reference_month + (p.installments_count - 1) * interval '1 month')::date
+                AS last_m,
+              self_ratio(p.split_rule_id) AS my_ratio
+         FROM installment_plans p
+        WHERE p.workspace_id = $1 AND p.cancelled_at IS NULL
+     )
+     SELECT m.m AS month,
+            COALESCE(SUM(amt) FILTER (WHERE m.m BETWEEN first_m AND last_m), 0)::int8
+              AS total_cents,
+            COALESCE(round(SUM(amt * my_ratio) FILTER (WHERE m.m BETWEEN first_m AND last_m)), 0)::int8
+              AS my_cents,
+            COALESCE(SUM(amt) FILTER (WHERE last_m = m.m), 0)::int8 AS ending_cents,
+            COALESCE(round(SUM(amt * my_ratio) FILTER (WHERE last_m = m.m)), 0)::int8
+              AS my_ending_cents,
+            (count(*) FILTER (WHERE last_m = m.m))::int AS ending_count
+       FROM months m LEFT JOIN plans ON true
+      GROUP BY m.m
+      ORDER BY m.m`,
+    [workspaceId, from, months],
+  );
+  return rows;
+}
+
+/** Saldo devedor de uma conta no mês (BE-086). */
+export interface ByAccountRow {
+  account_id: string;
+  account_name: string;
+  kind: string;
+  plans_count: number;
+  outstanding_cents: number;
+  monthly_cents: number;
+  my_outstanding_cents: number;
+}
+
+/**
+ * "Pra quitar" e "por mês" de cada conta, sobre os planos ativos no mês (`installment_status`).
+ * `maxRemaining` conta só os planos com até N parcelas restantes depois da atual.
+ */
+export async function outstandingByAccount(
+  tx: Tx,
+  workspaceId: string,
+  month: IsoDate,
+  maxRemaining: number | undefined,
+): Promise<ByAccountRow[]> {
+  const { rows } = await tx.query<ByAccountRow>(
+    `SELECT a.id AS account_id, a.name AS account_name, a.kind::text AS kind,
+            count(*)::int AS plans_count,
+            SUM(s.outstanding_cents)::int8 AS outstanding_cents,
+            SUM(p.installment_amount_cents)::int8 AS monthly_cents,
+            round(SUM(s.outstanding_cents * s.my_ratio))::int8 AS my_outstanding_cents
+       FROM installment_status($1, $2::date) s
+       JOIN installment_plans p ON p.id = s.plan_id
+       JOIN accounts a ON a.workspace_id = p.workspace_id AND a.id = p.account_id
+      WHERE ($3::int IS NULL OR s.remaining <= $3::int)
+      GROUP BY a.id, a.name, a.kind
+      ORDER BY outstanding_cents DESC, a.name, a.id`,
+    [workspaceId, month, maxRemaining ?? null],
+  );
+  return rows;
 }

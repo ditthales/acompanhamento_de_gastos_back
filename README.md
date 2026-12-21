@@ -114,6 +114,13 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   (`Path=/v1/auth`) não chega em `/v1/me`. Token sem `sid` continua aceito, e aí a troca derruba
   todas as sessões. Código: `src/lib/jwt.ts`, `src/plugins/auth.ts`,
   `src/modules/auth/session.ts`.
+- **D-002 · Renumerar parcelamento não pode repetir número de ciclo fechado (BE-083).** Mudar o
+  `first_reference_month` de um parcelamento renumera as parcelas dos ciclos abertos e planejados.
+  Se uma delas ficaria com o número de uma parcela que já está num ciclo fechado (ex.: a 5ª em
+  nov, fechado, e a mudança faria de dez a 5ª), o `PATCH` dá `422 BUSINESS_RULE`
+  `installment_number_in_closed_cycle`, com `installment_number`. Sem isso, o índice único
+  `(plano, número)` impedia recriar a parcela e ela sumia do ciclo aberto. Código:
+  `updatePlan` em `src/modules/installments/service.ts`.
 
 ## Testes
 
