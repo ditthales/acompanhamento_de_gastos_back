@@ -1,66 +1,19 @@
 // Regras de negócio. Recebe o `tx` da transação e chama o repositório.
 import type { Tx } from '../../db/tx.js';
-import { addMonths, monthsBetween, type IsoDate } from '../../lib/dates.js';
+import { addMonths, type IsoDate } from '../../lib/dates.js';
 import { businessRule } from '../../lib/errors.js';
 import { currentReferenceMonth } from '../cycles/repository.js';
 import { validateRefs } from '../transactions/refs.js';
-import { findPlan, insertPlan, type PlanRow } from './repository.js';
+import { findPlan, insertPlan, listPlans as listPlanRows, type PlanRow } from './repository.js';
 import type {
   CreateInstallmentPlanInput,
   CreateInstallmentPlanResultBody,
   InstallmentPlanBody,
+  InstallmentPlanListBody,
+  ListInstallmentPlansInput,
 } from './schemas.js';
+import { planStatus } from './status.js';
 import { syncInstallments } from './sync.js';
-
-type PlanStatusBody = InstallmentPlanBody['status'];
-
-/**
- * Situação do plano no mês de referência, com a mesma conta de `installment_status()`:
- * `atual = meses(mês − primeira) + 1`, `restantes = total − atual`, `saldo = restantes × parcela`.
- * Fora do intervalo, `current_number` é nulo; `remaining` e `outstanding_cents` são 0, ou o total
- * em `not_started`. Cancelado não deve nada.
- */
-export function planStatus(
-  plan: Pick<
-    PlanRow,
-    'installment_amount_cents' | 'installments_count' | 'first_reference_month' | 'cancelled_at'
-  >,
-  referenceMonth: IsoDate,
-  myRatio: number,
-): PlanStatusBody {
-  const amount = plan.installment_amount_cents;
-  const count = plan.installments_count;
-  const current = monthsBetween(referenceMonth, plan.first_reference_month) + 1;
-
-  let state: PlanStatusBody['state'];
-  let currentNumber: number | null = null;
-  let remaining = 0;
-  if (plan.cancelled_at) {
-    state = 'cancelled';
-  } else if (current < 1) {
-    state = 'not_started';
-    remaining = count;
-  } else if (current > count) {
-    state = 'finished';
-  } else {
-    state = 'active';
-    currentNumber = current;
-    remaining = count - current;
-  }
-  const outstanding = remaining * amount;
-
-  return {
-    reference_month: referenceMonth,
-    state,
-    current_number: currentNumber,
-    remaining,
-    outstanding_cents: outstanding,
-    my_ratio: myRatio,
-    my_installment_cents: Math.round(amount * myRatio),
-    my_outstanding_cents: Math.round(outstanding * myRatio),
-    responsibility: myRatio >= 1 ? 'mine' : myRatio <= 0 ? 'others' : 'shared',
-  };
-}
 
 /** Linha do banco → objeto Plano, com a situação no mês de referência. */
 export function toPlanBody(row: PlanRow, referenceMonth: IsoDate): InstallmentPlanBody {
@@ -149,4 +102,51 @@ export async function createPlan(
   const row = (await findPlan(tx, workspaceId, id))!;
   const month = await currentReferenceMonth(tx, workspaceId);
   return { plan: toPlanBody(row, month), generated_transactions: created };
+}
+
+/**
+ * A tabela de Prestações do mês (BE-080): cada plano com a situação no mês, filtrado por `state`.
+ * `totals` soma só os planos ativos no mês, qualquer que seja o filtro, para bater com o "pra
+ * quitar" de BE-086.
+ */
+export async function listPlans(
+  tx: Tx,
+  workspaceId: string,
+  query: ListInstallmentPlansInput,
+): Promise<InstallmentPlanListBody> {
+  const month = query.month ?? (await currentReferenceMonth(tx, workspaceId));
+  const plans = (await listPlanRows(tx, workspaceId, query.account_id)).map((row) =>
+    toPlanBody(row, month),
+  );
+
+  const totals: InstallmentPlanListBody['totals'] = {
+    monthly_cents: 0,
+    my_monthly_cents: 0,
+    outstanding_cents: 0,
+    my_outstanding_cents: 0,
+    by_responsibility: {
+      mine: { monthly_cents: 0, outstanding_cents: 0 },
+      shared: { monthly_cents: 0, my_monthly_cents: 0, outstanding_cents: 0 },
+      others: { monthly_cents: 0, outstanding_cents: 0 },
+    },
+  };
+  for (const { installment_amount_cents: amount, status } of plans) {
+    if (status.state !== 'active') continue;
+    totals.monthly_cents += amount;
+    totals.my_monthly_cents += status.my_installment_cents;
+    totals.outstanding_cents += status.outstanding_cents;
+    totals.my_outstanding_cents += status.my_outstanding_cents;
+    const group = totals.by_responsibility[status.responsibility];
+    group.monthly_cents += amount;
+    group.outstanding_cents += status.outstanding_cents;
+    if (status.responsibility === 'shared') {
+      totals.by_responsibility.shared.my_monthly_cents += status.my_installment_cents;
+    }
+  }
+
+  return {
+    reference_month: month,
+    items: query.state === 'all' ? plans : plans.filter((p) => p.status.state === query.state),
+    totals,
+  };
 }

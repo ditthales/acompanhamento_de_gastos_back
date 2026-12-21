@@ -4,12 +4,42 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { created } from '../../lib/http.js';
 import { errorResponses, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
-import { CreateInstallmentPlanBody, CreateInstallmentPlanResult } from './schemas.js';
+import {
+  CreateInstallmentPlanBody,
+  CreateInstallmentPlanResult,
+  InstallmentPlanList,
+  ListInstallmentPlansQuery,
+} from './schemas.js';
 import * as service from './service.js';
 
 /** Rotas de `{ws}/installment-plans` e `{ws}/installments` (BE-080 a BE-086). */
 export const installmentRoutes: FastifyPluginCallback = (instance, _opts, done) => {
   const app = instance.withTypeProvider<ZodTypeProvider>();
+
+  app.get(
+    '/v1/workspaces/:workspaceId/installment-plans',
+    {
+      config: { minRole: 'viewer' },
+      schema: {
+        summary: 'Listar parcelamentos (tabela de Prestações)',
+        description:
+          'Cada parcelamento ou empréstimo com a situação no mês de referência (`month`, padrão o ' +
+          'do ciclo aberto): parcela atual, restantes, saldo devedor e a minha parte pela regra. ' +
+          'Filtra por `state` (padrão `active`; `all` traz todos) e por `account_id`. Ordem: os ' +
+          'que terminam antes primeiro, depois pela descrição. `totals` soma só os planos ' +
+          '**ativos no mês**, qualquer que seja o `state`, no geral e por responsável (`mine`, ' +
+          '`shared`, `others`), com a proporção real da regra em vez do `/2` da planilha.',
+        tags: ['installments'],
+        params: WsParams,
+        querystring: ListInstallmentPlansQuery,
+        response: {
+          200: InstallmentPlanList,
+          ...errorResponses(400, 401, 404, 429),
+        },
+      },
+    },
+    (req) => withWorkspace(req, ({ tx, ws }) => service.listPlans(tx, ws.id, req.query)),
+  );
 
   app.post(
     '/v1/workspaces/:workspaceId/installment-plans',

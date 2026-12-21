@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { planStatus } from '../../src/modules/installments/service.js';
+import { planStatus } from '../../src/modules/installments/status.js';
 
-describe('planStatus (BE-081)', () => {
+describe('planStatus (BE-080)', () => {
   // 10x de R$ 280,63 com a 1ª em 2026-07: em dez/26 está na 6ª.
   const plan = {
     installment_amount_cents: 28063,
