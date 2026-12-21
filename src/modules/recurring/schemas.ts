@@ -1,6 +1,6 @@
 // Schemas Zod de entrada e saída: fonte única para validação, tipos e OpenAPI.
 import { z } from 'zod';
-import { date, month, positiveCents, uuid } from '../../lib/schemas.js';
+import { boolQuery, date, month, positiveCents, uuid } from '../../lib/schemas.js';
 
 const int = z.number().int();
 const timestamp = z.iso.datetime({ offset: true });
@@ -148,3 +148,38 @@ export const CreateRecurringTemplateResult = z
   });
 
 export type CreateRecurringTemplateResultBody = z.output<typeof CreateRecurringTemplateResult>;
+
+/** Query de `GET {ws}/recurring-templates` (BE-090). */
+export const ListRecurringTemplatesQuery = z.strictObject({
+  type: z
+    .enum(['expense', 'income'], { error: () => "must be one of 'expense', 'income'" })
+    .optional()
+    .describe('Só despesas (`expense`) ou só receitas (`income`).'),
+  include_archived: boolQuery.default(false).describe('`true` inclui os arquivados.'),
+});
+
+export type ListRecurringTemplatesInput = z.output<typeof ListRecurringTemplatesQuery>;
+
+/** Resposta de `GET {ws}/recurring-templates` (BE-090). */
+export const RecurringTemplateList = z
+  .object({
+    items: z
+      .array(RecurringTemplate)
+      .describe('Receitas primeiro, depois por `day_of_month` (sem dia no fim) e descrição.'),
+    totals: z
+      .object({
+        income_cents: int.describe('Soma mensal das receitas ativas agora.'),
+        expense_cents: int.describe('Soma mensal das despesas ativas agora.'),
+      })
+      .describe(
+        'Somas dos modelos com `is_active_now`, por tipo, qualquer que seja o filtro `type` ou ' +
+          '`include_archived`.',
+      ),
+  })
+  .meta({
+    id: 'RecurringTemplateList',
+    description: 'Os modelos recorrentes e quanto entra e sai por mês com eles.',
+    examples: [{ items: [], totals: { income_cents: 1450000, expense_cents: 382000 } }],
+  });
+
+export type RecurringTemplateListBody = z.output<typeof RecurringTemplateList>;

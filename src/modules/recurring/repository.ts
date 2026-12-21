@@ -196,3 +196,22 @@ export async function listWritableCycleIds(tx: Tx, workspaceId: string): Promise
   );
   return rows.map((r) => r.id);
 }
+
+/**
+ * Modelos do workspace: receitas primeiro (o enum é `expense, income`, então `type DESC`), depois
+ * por `day_of_month` (sem dia no fim) e pela descrição. Arquivados só com `includeArchived`.
+ */
+export async function listTemplates(
+  tx: Tx,
+  workspaceId: string,
+  opts: { includeArchived: boolean },
+): Promise<TemplateRow[]> {
+  const { rows } = await tx.query<TemplateRow>(
+    `SELECT ${TEMPLATE_COLUMNS}
+       FROM recurring_templates
+      WHERE workspace_id = $1 AND ($2 OR archived_at IS NULL)
+      ORDER BY type DESC, day_of_month NULLS LAST, lower(description), id`,
+    [workspaceId, opts.includeArchived],
+  );
+  return rows;
+}

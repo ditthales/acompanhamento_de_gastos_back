@@ -4,12 +4,41 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { created } from '../../lib/http.js';
 import { errorResponses, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
-import { CreateRecurringTemplateBody, CreateRecurringTemplateResult } from './schemas.js';
+import {
+  CreateRecurringTemplateBody,
+  CreateRecurringTemplateResult,
+  ListRecurringTemplatesQuery,
+  RecurringTemplateList,
+} from './schemas.js';
 import * as service from './service.js';
 
 /** Rotas de `{ws}/recurring-templates` (BE-090 a BE-093). */
 export const recurringRoutes: FastifyPluginCallback = (instance, _opts, done) => {
   const app = instance.withTypeProvider<ZodTypeProvider>();
+
+  app.get(
+    '/v1/workspaces/:workspaceId/recurring-templates',
+    {
+      config: { minRole: 'viewer' },
+      schema: {
+        summary: 'Listar modelos recorrentes',
+        description:
+          'Os modelos recorrentes: receitas primeiro, depois por `day_of_month` (sem dia no fim) ' +
+          'e descrição. Arquivados só com `include_archived=true`; `type` filtra por despesa ou ' +
+          'receita. `is_active_now`: não arquivado e o mês do ciclo aberto (ou o corrente) está ' +
+          'no intervalo. `totals` soma por tipo os ativos agora, qualquer que seja o filtro ' +
+          '(útil no onboarding).',
+        tags: ['recurring'],
+        params: WsParams,
+        querystring: ListRecurringTemplatesQuery,
+        response: {
+          200: RecurringTemplateList,
+          ...errorResponses(400, 401, 404, 429),
+        },
+      },
+    },
+    (req) => withWorkspace(req, ({ tx, ws }) => service.listTemplates(tx, ws.id, req.query)),
+  );
 
   app.post(
     '/v1/workspaces/:workspaceId/recurring-templates',
