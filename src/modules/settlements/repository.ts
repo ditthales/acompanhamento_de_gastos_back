@@ -175,3 +175,8 @@ export async function listSettlementRows(
   );
   return rows;
 }
+
+/** `DELETE {ws}/settlements/{id}` (BE-102): exclusão definitiva (a tabela não tem `deleted_at`). */
+export async function deleteSettlement(tx: Tx, workspaceId: string, id: string): Promise<void> {
+  await tx.query(`DELETE FROM settlements WHERE workspace_id = $1 AND id = $2`, [workspaceId, id]);
+}
