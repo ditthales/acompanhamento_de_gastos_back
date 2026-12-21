@@ -1,2 +1,54 @@
 // Registra as rotas no Fastify: papel mínimo, schemas e chamada ao serviço. Sem SQL.
-export {};
+import type { FastifyPluginCallback } from 'fastify';
+import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { created } from '../../lib/http.js';
+import { errorResponses, WsParams } from '../../lib/schemas.js';
+import { withWorkspace } from '../../plugins/workspace.js';
+import { CreateInstallmentPlanBody, CreateInstallmentPlanResult } from './schemas.js';
+import * as service from './service.js';
+
+/** Rotas de `{ws}/installment-plans` e `{ws}/installments` (BE-080 a BE-086). */
+export const installmentRoutes: FastifyPluginCallback = (instance, _opts, done) => {
+  const app = instance.withTypeProvider<ZodTypeProvider>();
+
+  app.post(
+    '/v1/workspaces/:workspaceId/installment-plans',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Registrar parcelamento ou empréstimo',
+        description:
+          'Registra uma compra parcelada ou um empréstimo, nova ou antiga. **Valor:** ' +
+          '`installment_amount_cents` ou `total_amount_cents` (só o total: parcela = ' +
+          '`round(total / installments_count)`, sem distribuir a diferença de centavos). ' +
+          '**Início:** `first_reference_month`, ou `current_installment` + ' +
+          '`current_reference_month` para compra antiga ("estou na 6ª em dez/26" → 1ª em ' +
+          'jul/26). Gera na hora as parcelas que caem nos ciclos abertos ou planejados que já ' +
+          'existem (`generated_transactions`); ciclo fechado não recebe parcela, e as demais ' +
+          'nascem quando o ciclo for criado. `status` é a situação no mês do ciclo aberto. A ' +
+          'descrição não leva o `X/Y` (`400`). Erros de negócio em `422 BUSINESS_RULE`: ' +
+          '`amount_required`, `start_required`, `current_out_of_range`, `account_archived`, ' +
+          '`archived_reference` (categoria ou regra), `category_scope_mismatch`.',
+        tags: ['installments'],
+        params: WsParams,
+        body: CreateInstallmentPlanBody,
+        response: {
+          201: CreateInstallmentPlanResult,
+          ...errorResponses(400, 401, 403, 404, 409, 422, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      const result = await withWorkspace(req, ({ tx, ws }) =>
+        service.createPlan(tx, ws.id, req.body),
+      );
+      return created(
+        reply,
+        `/v1/workspaces/${req.params.workspaceId}/installment-plans/${result.plan.id}`,
+        result,
+      );
+    },
+  );
+
+  done();
+};
