@@ -1,15 +1,18 @@
 // Regras de negócio. Recebe o `tx` da transação e chama o repositório.
 import type { Tx } from '../../db/tx.js';
-import { addMonths, type IsoDate } from '../../lib/dates.js';
+import { addMonths, monthsBetween, type IsoDate } from '../../lib/dates.js';
 import { businessRule, notFound } from '../../lib/errors.js';
 import { currentReferenceMonth } from '../cycles/repository.js';
 import { validateRefs } from '../transactions/refs.js';
 import {
   findPlan,
   insertPlan,
+  listClosedInstallmentNumbers,
   listCycleMonths,
+  listCyclesToSync,
   listPlanInstallments,
   listPlans as listPlanRows,
+  updatePlan as updatePlanRow,
   type PlanRow,
 } from './repository.js';
 import type {
@@ -20,6 +23,8 @@ import type {
   InstallmentPlanBody,
   InstallmentPlanListBody,
   ListInstallmentPlansInput,
+  UpdateInstallmentPlanInput,
+  UpdateInstallmentPlanResultBody,
 } from './schemas.js';
 import { planStatus } from './status.js';
 import { syncInstallments } from './sync.js';
@@ -213,4 +218,81 @@ export async function getPlan(
   }
 
   return { ...toPlanBody(row, month), installments };
+}
+
+/**
+ * Corrige o plano (BE-083) e sincroniza as parcelas dos ciclos abertos e planejados (BE-087, modo
+ * `sync`): as que continuam no intervalo mudam, as que saíram são excluídas (suave) e as que
+ * entraram são criadas. Ciclo fechado fica como está. Plano cancelado não se edita.
+ */
+export async function updatePlan(
+  tx: Tx,
+  workspaceId: string,
+  planId: string,
+  input: UpdateInstallmentPlanInput,
+): Promise<UpdateInstallmentPlanResultBody> {
+  const current = await findPlan(tx, workspaceId, planId, { forUpdate: true });
+  if (!current) throw notFound();
+  if (current.cancelled_at) throw businessRule('plan_cancelled');
+
+  // Só o total, sem o valor da parcela: recalcula a parcela como no `POST` (BE-081).
+  const count = input.installments_count ?? current.installments_count;
+  const amount =
+    input.installment_amount_cents ??
+    (input.total_amount_cents != null ? Math.round(input.total_amount_cents / count) : undefined);
+
+  const sent = new Set(Object.keys(input));
+  const accountId = input.account_id ?? current.account_id;
+  const refs = {
+    type: 'expense' as const,
+    account_id: accountId,
+    category_id: input.category_id !== undefined ? input.category_id : current.category_id,
+    counterparty_person_id: null,
+    split_rule_id: input.split_rule_id !== undefined ? input.split_rule_id : current.split_rule_id,
+  };
+  // Referência arquivada que não mudou não impede a edição; conta nova arquivada tem `issue` próprio.
+  const changed = new Set(['category_id', 'split_rule_id'].filter((f) => sent.has(f)));
+  const account = await validateRefs(tx, workspaceId, refs, changed);
+  if (sent.has('account_id') && account?.archived) {
+    throw businessRule('account_archived', { field: 'account_id' });
+  }
+
+  // D-002: a renumeração não pode dar a uma parcela aberta um número que já está num ciclo
+  // fechado (o índice único `(plano, número)` impediria recriá-la, e ela sumiria).
+  const firstMonth = input.first_reference_month ?? current.first_reference_month;
+  const closed = new Set(await listClosedInstallmentNumbers(tx, workspaceId, planId));
+  if (closed.size > 0) {
+    for (const cycle of await listCyclesToSync(tx, workspaceId)) {
+      const n = monthsBetween(cycle.reference_month, firstMonth) + 1;
+      if (n >= 1 && n <= count && closed.has(n)) {
+        throw businessRule('installment_number_in_closed_cycle', {
+          field: 'first_reference_month',
+          installment_number: n,
+        });
+      }
+    }
+  }
+
+  await updatePlanRow(tx, workspaceId, planId, {
+    description: input.description,
+    account_id: input.account_id,
+    category_id: input.category_id,
+    split_rule_id: input.split_rule_id,
+    installment_amount_cents: amount,
+    installments_count: input.installments_count,
+    first_reference_month: input.first_reference_month,
+    total_amount_cents: input.total_amount_cents,
+    purchase_date: input.purchase_date,
+  });
+
+  const result = await syncInstallments(tx, {
+    wsId: workspaceId,
+    planId,
+    mode: 'sync',
+    previousPurchaseDate: current.purchase_date,
+  });
+
+  const row = (await findPlan(tx, workspaceId, planId))!;
+  const month = await currentReferenceMonth(tx, workspaceId);
+  return { plan: toPlanBody(row, month), ...result };
 }

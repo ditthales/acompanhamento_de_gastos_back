@@ -326,3 +326,43 @@ export const InstallmentPlanDetail = InstallmentPlan.extend({
 });
 
 export type InstallmentPlanDetailBody = z.output<typeof InstallmentPlanDetail>;
+
+/** Corpo de `PATCH {ws}/installment-plans/{id}` (BE-083). Só os campos enviados mudam. */
+export const UpdateInstallmentPlanBody = z
+  .strictObject({
+    description: CreateInstallmentPlanBody.shape.description,
+    account_id: CreateInstallmentPlanBody.shape.account_id,
+    category_id: CreateInstallmentPlanBody.shape.category_id,
+    split_rule_id: CreateInstallmentPlanBody.shape.split_rule_id,
+    installments_count: CreateInstallmentPlanBody.shape.installments_count,
+    installment_amount_cents: positiveCents.describe('Valor de cada parcela.'),
+    total_amount_cents: positiveCents
+      .nullable()
+      .describe(
+        'Valor da compra (informativo). Sem `installment_amount_cents` no mesmo corpo, a parcela ' +
+          'é recalculada: `round(total / installments_count)`. `null` apaga.',
+      ),
+    first_reference_month: month.describe(
+      'Mês da parcela 1 (dia 1). Mudar renumera as parcelas dos ciclos abertos e planejados.',
+    ),
+    purchase_date: CreateInstallmentPlanBody.shape.purchase_date,
+  })
+  .partial()
+  .meta({ examples: [{ installment_amount_cents: 30000 }, { installments_count: 10 }] });
+
+export type UpdateInstallmentPlanInput = z.output<typeof UpdateInstallmentPlanBody>;
+
+/** Resposta de `PATCH {ws}/installment-plans/{id}` (BE-083). */
+export const UpdateInstallmentPlanResult = z
+  .object({
+    plan: InstallmentPlan,
+    updated: int.describe('Parcelas alteradas (inclui as renumeradas, que são recriadas).'),
+    created: int.describe('Parcelas criadas porque entraram no intervalo.'),
+    deleted: int.describe('Parcelas excluídas porque saíram do intervalo.'),
+  })
+  .meta({
+    id: 'UpdateInstallmentPlanResult',
+    description: 'O plano corrigido e o que mudou nas parcelas dos ciclos abertos e planejados.',
+  });
+
+export type UpdateInstallmentPlanResultBody = z.output<typeof UpdateInstallmentPlanResult>;
