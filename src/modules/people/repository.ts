@@ -1,6 +1,7 @@
 // Só SQL. Funções pequenas, nomeadas pelo que fazem.
 import { buildPatch } from '../../db/patch.js';
 import type { Tx } from '../../db/tx.js';
+import type { IsoDate } from '../../lib/dates.js';
 
 export interface PersonRow {
   id: string;
@@ -146,4 +147,75 @@ export async function archivePerson(tx: Tx, workspaceId: string, personId: strin
       WHERE workspace_id = $1 AND id = $2 AND archived_at IS NULL`,
     [workspaceId, personId],
   );
+}
+
+/** Saldo da pessoa num ciclo, com os dados do ciclo (extrato, BE-103). */
+export interface PersonCycleBalanceRow {
+  cycle_id: string;
+  label: string;
+  reference_month: IsoDate;
+  status: 'planned' | 'open' | 'closed';
+  owed_cents: number;
+  settled_cents: number;
+  balance_cents: number;
+}
+
+/**
+ * Extrato da pessoa (BE-103): `person_cycle_balances` ciclo a ciclo, do mais recente para o mais
+ * antigo. Sem `includeZero`, ciclos com saldo 0 ficam de fora.
+ */
+export async function listPersonCycleBalances(
+  tx: Tx,
+  workspaceId: string,
+  personId: string,
+  includeZero: boolean,
+): Promise<PersonCycleBalanceRow[]> {
+  const { rows } = await tx.query<PersonCycleBalanceRow>(
+    `SELECT c.id AS cycle_id, c.label, c.reference_month, c.status::text AS status,
+            b.owed_cents::int8 AS owed_cents, b.settled_cents::int8 AS settled_cents,
+            b.balance_cents::int8 AS balance_cents
+       FROM person_cycle_balances b
+       JOIN cycles c ON c.workspace_id = b.workspace_id AND c.id = b.cycle_id
+      WHERE b.workspace_id = $1 AND b.person_id = $2
+        AND ($3 OR b.balance_cents <> 0)
+      ORDER BY c.reference_month DESC`,
+    [workspaceId, personId, includeZero],
+  );
+  return rows;
+}
+
+/** Parte da pessoa num lançamento (não excluído) do ciclo (detalhe do extrato, BE-103). */
+export interface PersonShareRow {
+  transaction_id: string;
+  description: string;
+  occurred_on: IsoDate;
+  amount_cents: number;
+  share_cents: number;
+}
+
+export async function listPersonCycleShares(
+  tx: Tx,
+  workspaceId: string,
+  personId: string,
+  cycleId: string,
+): Promise<PersonShareRow[]> {
+  const { rows } = await tx.query<PersonShareRow>(
+    `SELECT t.id AS transaction_id, t.description, t.occurred_on,
+            t.amount_cents::int8 AS amount_cents, sh.amount_cents::int8 AS share_cents
+       FROM transaction_shares sh
+       JOIN transactions t ON t.id = sh.transaction_id AND t.deleted_at IS NULL
+      WHERE sh.workspace_id = $1 AND sh.person_id = $2 AND t.cycle_id = $3
+      ORDER BY t.occurred_on, t.created_at, t.id`,
+    [workspaceId, personId, cycleId],
+  );
+  return rows;
+}
+
+/** `true` se o ciclo existe no workspace. */
+export async function cycleExists(tx: Tx, workspaceId: string, cycleId: string): Promise<boolean> {
+  const { rows } = await tx.query(`SELECT 1 FROM cycles WHERE workspace_id = $1 AND id = $2`, [
+    workspaceId,
+    cycleId,
+  ]);
+  return rows.length > 0;
 }

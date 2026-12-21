@@ -1,12 +1,17 @@
 // Regras de negócio. Recebe o `tx` da transação e chama o repositório.
 import type { Tx } from '../../db/tx.js';
 import { businessRule, notFound } from '../../lib/errors.js';
+import { listPersonCycleSettlements } from '../settlements/repository.js';
+import { toSettlementBody } from '../settlements/service.js';
 import {
   activeRulesUsingPerson,
   archivePerson as archivePersonRow,
+  cycleExists,
   findPerson,
   insertPerson,
   listPeople as listPeopleRows,
+  listPersonCycleBalances,
+  listPersonCycleShares,
   openBalance,
   updatePerson as updatePersonRow,
   type PersonRow,
@@ -15,6 +20,8 @@ import type {
   ArchivePersonPreviewBody,
   CreatePersonInput,
   ListPeopleInput,
+  PersonBalancesBody,
+  PersonBalancesInput,
   PersonBody,
   PersonListBody,
   UpdatePersonInput,
@@ -96,4 +103,39 @@ export async function archivePerson(
   if (rules.length) throw businessRule('used_in_split_rule', { split_rule_ids: rules });
   await archivePersonRow(tx, workspaceId, personId);
   return undefined;
+}
+
+/**
+ * `GET {ws}/people/{id}/balances` (BE-103): o extrato da pessoa (arquivada também), ciclo a ciclo.
+ * `total_balance_cents` soma todos os ciclos, antes do filtro `include_zero` (ciclo com saldo 0 não
+ * muda a soma). Com `cycle_id`, `detail` traz as partes e os acertos daquele ciclo. Pessoa ou
+ * ciclo que não existem: `404`.
+ */
+export async function personBalances(
+  tx: Tx,
+  workspaceId: string,
+  personId: string,
+  query: PersonBalancesInput,
+): Promise<PersonBalancesBody> {
+  const person = await findPerson(tx, workspaceId, personId);
+  if (!person) throw notFound();
+
+  const cycles = await listPersonCycleBalances(tx, workspaceId, personId, query.include_zero);
+  const result: PersonBalancesBody = {
+    person: { id: person.id, name: person.name },
+    total_balance_cents: await openBalance(tx, workspaceId, personId),
+    cycles,
+  };
+
+  if (query.cycle_id) {
+    if (!(await cycleExists(tx, workspaceId, query.cycle_id))) throw notFound();
+    result.detail = {
+      cycle_id: query.cycle_id,
+      shares: await listPersonCycleShares(tx, workspaceId, personId, query.cycle_id),
+      settlements: (
+        await listPersonCycleSettlements(tx, workspaceId, personId, query.cycle_id)
+      ).map(toSettlementBody),
+    };
+  }
+  return result;
 }

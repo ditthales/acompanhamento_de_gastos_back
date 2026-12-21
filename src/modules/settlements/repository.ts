@@ -180,3 +180,20 @@ export async function listSettlementRows(
 export async function deleteSettlement(tx: Tx, workspaceId: string, id: string): Promise<void> {
   await tx.query(`DELETE FROM settlements WHERE workspace_id = $1 AND id = $2`, [workspaceId, id]);
 }
+
+/** Todos os acertos da pessoa no ciclo, na ordem de BE-100 (detalhe do extrato, BE-103). */
+export async function listPersonCycleSettlements(
+  tx: Tx,
+  workspaceId: string,
+  personId: string,
+  cycleId: string,
+): Promise<SettlementRow[]> {
+  const { rows } = await tx.query<SettlementRow>(
+    `SELECT ${SETTLEMENT_COLUMNS}
+       FROM settlements s JOIN people p ON p.id = s.person_id
+      WHERE s.workspace_id = $1 AND s.person_id = $2 AND s.cycle_id = $3
+      ORDER BY s.settled_on DESC, s.created_at DESC, s.id DESC`,
+    [workspaceId, personId, cycleId],
+  );
+  return rows;
+}
