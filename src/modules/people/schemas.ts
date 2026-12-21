@@ -1,6 +1,8 @@
 // Schemas Zod de entrada e saída: fonte única para validação, tipos e OpenAPI.
 import { z } from 'zod';
-import { boolQuery, uuid } from '../../lib/schemas.js';
+import { boolQuery, date, month, uuid } from '../../lib/schemas.js';
+import { CycleStatus } from '../cycles/schemas.js';
+import { Settlement } from '../settlements/schemas.js';
 
 /**
  * Pessoa do workspace: alguém com quem o dinheiro é dividido ou trocado (parceira, mãe, pai), ou a
@@ -208,3 +210,103 @@ export const ArchivePersonPreview = z
   });
 
 export type ArchivePersonPreviewBody = z.output<typeof ArchivePersonPreview>;
+
+const int = z.number().int();
+
+/** Query de `GET {ws}/people/{id}/balances` (BE-103). */
+export const PersonBalancesQuery = z.strictObject({
+  include_zero: boolQuery.default(false).describe('`true` inclui os ciclos com saldo 0.'),
+  cycle_id: uuid
+    .optional()
+    .describe('Devolve também o detalhe deste ciclo (`detail`): partes e acertos.'),
+});
+
+export type PersonBalancesInput = z.output<typeof PersonBalancesQuery>;
+
+/** Resposta de `GET {ws}/people/{id}/balances` (BE-103). */
+export const PersonBalances = z
+  .object({
+    person: z.object({ id: uuid, name: z.string() }),
+    total_balance_cents: int.describe(
+      'Soma dos saldos de todos os ciclos: o que a pessoa me deve no total, inclusive de meses ' +
+        'passados (negativo: eu devo a ela). Não muda com `include_zero`.',
+    ),
+    cycles: z
+      .array(
+        z.object({
+          cycle_id: uuid,
+          label: z.string(),
+          reference_month: month,
+          status: CycleStatus,
+          owed_cents: int.describe('Soma das partes dela nos lançamentos do ciclo.'),
+          settled_cents: int.describe('Soma dos acertos dela no ciclo.'),
+          balance_cents: int.describe('Devido − acertado. Positivo: ela ainda me deve.'),
+        }),
+      )
+      .describe('Ciclo a ciclo, do mais recente para o mais antigo.'),
+    detail: z
+      .object({
+        cycle_id: uuid,
+        shares: z
+          .array(
+            z.object({
+              transaction_id: uuid,
+              description: z.string(),
+              occurred_on: date,
+              amount_cents: int.describe('Valor cheio do lançamento.'),
+              share_cents: int.describe('A parte dela.'),
+            }),
+          )
+          .describe('As partes dela nos lançamentos (não excluídos) do ciclo, por data.'),
+        settlements: z
+          .array(Settlement)
+          .describe('Os acertos dela no ciclo, do mais recente para o mais antigo.'),
+      })
+      .optional()
+      .describe('Só com `cycle_id`.'),
+  })
+  .meta({
+    id: 'PersonBalances',
+    description: 'Extrato da pessoa: quanto ela devia, quanto pagou e o saldo, ciclo a ciclo.',
+    examples: [
+      {
+        person: { id: 'a1000000-0000-4000-8000-000000000002', name: 'Parceira' },
+        total_balance_cents: 98210,
+        cycles: [
+          {
+            cycle_id: 'e4000000-0000-4000-8000-000000000001',
+            label: 'dez-26-jan-27',
+            reference_month: '2026-12-01',
+            status: 'open',
+            owed_cents: 68210,
+            settled_cents: 20000,
+            balance_cents: 48210,
+          },
+          {
+            cycle_id: 'e4000000-0000-4000-8000-000000000002',
+            label: 'nov-dez-26',
+            reference_month: '2026-11-01',
+            status: 'closed',
+            owed_cents: 91000,
+            settled_cents: 41000,
+            balance_cents: 50000,
+          },
+        ],
+        detail: {
+          cycle_id: 'e4000000-0000-4000-8000-000000000001',
+          shares: [
+            {
+              transaction_id: '70000000-0000-4000-8000-000000000001',
+              description: 'Jantar aniversário',
+              occurred_on: '2026-12-12',
+              amount_cents: 24000,
+              share_cents: 9600,
+            },
+          ],
+          settlements: [],
+        },
+      },
+    ],
+  });
+
+export type PersonBalancesBody = z.output<typeof PersonBalances>;

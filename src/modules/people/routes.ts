@@ -11,6 +11,8 @@ import {
   CreatePersonBody,
   ListPeopleQuery,
   Person,
+  PersonBalances,
+  PersonBalancesQuery,
   PersonList,
   UpdatePersonBody,
 } from './schemas.js';
@@ -68,6 +70,34 @@ export const peopleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       );
       return created(reply, `/v1/workspaces/${req.params.workspaceId}/people/${person.id}`, person);
     },
+  );
+
+  app.get(
+    '/v1/workspaces/:workspaceId/people/:id/balances',
+    {
+      config: { minRole: 'viewer' },
+      schema: {
+        summary: 'Extrato da pessoa',
+        description:
+          'Ciclo a ciclo, quanto a pessoa devia (soma das partes dela nos lançamentos), quanto ' +
+          'acertou e o saldo, do ciclo mais recente para o mais antigo. Ciclos com saldo 0 só ' +
+          'com `include_zero=true`. `total_balance_cents` soma os saldos de todos os ciclos (o ' +
+          'que ela deve no total, inclusive de meses passados). Com `cycle_id`, `detail` traz as ' +
+          'partes e os acertos daquele ciclo. Vale para pessoa arquivada. Pessoa ou ciclo que ' +
+          'não existem: `404`.',
+        tags: ['settlements'],
+        params: WsIdParams,
+        querystring: PersonBalancesQuery,
+        response: {
+          200: PersonBalances,
+          ...errorResponses(400, 401, 404, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) =>
+        service.personBalances(tx, ws.id, req.params.id, req.query),
+      ),
   );
 
   app.patch(

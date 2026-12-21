@@ -2,7 +2,7 @@
 import type { Tx } from '../../db/tx.js';
 import { statementClosingDate, statementDueDate } from '../../lib/dates.js';
 import { ApiError, businessRule, notFound } from '../../lib/errors.js';
-import { isValidDate } from '../../lib/schemas.js';
+import { decodeCursor, encodeCursor } from '../../lib/cursor.js';
 import { replaceShares } from '../split-rules/shares.js';
 import { assertCycleWritable } from '../cycles/guard.js';
 import { findCycleWithNeighbors, insertStatement } from '../cycles/repository.js';
@@ -24,7 +24,6 @@ import {
   listTransactionRows,
   transactionTotals,
   type AccountRefRow,
-  type TransactionCursor,
   type TransactionFilters,
   type TransactionForUpdateRow,
   type TransactionRow,
@@ -40,39 +39,12 @@ import type {
   UpdateTransactionInput,
 } from './schemas.js';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
-
-/** Cursor = `base64url(JSON.stringify({ o, c, i }))` da última linha da página. */
-export function encodeCursor(row: Pick<TransactionRow, 'occurred_on' | 'created_at_text' | 'id'>) {
-  const c: TransactionCursor = { o: row.occurred_on, c: row.created_at_text, i: row.id };
-  return Buffer.from(JSON.stringify(c)).toString('base64url');
-}
-
-/** Lê o cursor; malformado dá `400 VALIDATION_ERROR` (`field: 'cursor'`). */
-export function decodeCursor(cursor: string): TransactionCursor {
-  try {
-    const c = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as Record<
-      string,
-      unknown
-    >;
-    if (
-      typeof c.o === 'string' &&
-      isValidDate(c.o) &&
-      typeof c.c === 'string' &&
-      TIMESTAMP.test(c.c) &&
-      typeof c.i === 'string' &&
-      UUID.test(c.i)
-    ) {
-      return { o: c.o, c: c.c, i: c.i };
-    }
-  } catch {
-    // cai no erro abaixo
-  }
-  throw new ApiError(400, 'VALIDATION_ERROR', undefined, [
-    { field: 'cursor', issue: 'invalid cursor' },
-  ]);
-}
+/** Posição da linha na ordenação `(occurred_on, created_at, id) DESC`. */
+const cursorOf = (row: TransactionRow) => ({
+  o: row.occurred_on,
+  c: row.created_at_text,
+  i: row.id,
+});
 
 /** Separa o `none` dos ids num filtro de vários valores. */
 function idsAndNone(values: string[] | undefined) {
@@ -112,7 +84,7 @@ export async function listTransactions(
   const { total, byAccount } = await transactionTotals(tx, workspaceId, filters);
   return {
     items: await loadTransactions(tx, page),
-    next_cursor: rows.length > query.limit ? encodeCursor(page[page.length - 1]!) : null,
+    next_cursor: rows.length > query.limit ? encodeCursor(cursorOf(page[page.length - 1]!)) : null,
     totals: {
       count: total.count,
       amount_cents: total.amount_cents,
