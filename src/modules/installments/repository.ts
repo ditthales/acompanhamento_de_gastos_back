@@ -318,3 +318,51 @@ export async function insertPlan(
   );
   return rows[0]!.id;
 }
+
+/** Parcela já gerada de um plano, com a situação de pagamento (BE-082). */
+export interface PlanInstallmentRow {
+  id: string;
+  installment_number: number;
+  cycle_id: string;
+  is_settled: boolean;
+}
+
+/**
+ * Parcelas não excluídas do plano. Pago: no cartão com fatura, a fatura está paga; senão,
+ * `settled_at` (o mesmo critério de `GET {ws}/transactions`).
+ */
+export async function listPlanInstallments(
+  tx: Tx,
+  workspaceId: string,
+  planId: string,
+): Promise<PlanInstallmentRow[]> {
+  const { rows } = await tx.query<PlanInstallmentRow>(
+    `SELECT t.id, t.installment_number::int AS installment_number, t.cycle_id,
+            CASE WHEN st.id IS NOT NULL THEN st.settled_at IS NOT NULL
+                 ELSE t.settled_at IS NOT NULL END AS is_settled
+       FROM transactions t
+       LEFT JOIN accounts a ON a.id = t.account_id
+       LEFT JOIN account_statements st
+              ON a.kind = 'credit_card' AND st.account_id = t.account_id AND st.cycle_id = t.cycle_id
+      WHERE t.workspace_id = $1 AND t.installment_plan_id = $2 AND t.deleted_at IS NULL
+      ORDER BY t.installment_number`,
+    [workspaceId, planId],
+  );
+  return rows;
+}
+
+/** Mês de referência e situação de cada ciclo do workspace (BE-082). */
+export async function listCycleMonths(
+  tx: Tx,
+  workspaceId: string,
+): Promise<{ reference_month: IsoDate; status: 'planned' | 'open' | 'closed' }[]> {
+  const { rows } = await tx.query<{
+    reference_month: IsoDate;
+    status: 'planned' | 'open' | 'closed';
+  }>(
+    `SELECT reference_month, status::text AS status
+       FROM cycles WHERE workspace_id = $1 ORDER BY reference_month`,
+    [workspaceId],
+  );
+  return rows;
+}

@@ -2,11 +2,13 @@
 import type { FastifyPluginCallback } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { created } from '../../lib/http.js';
-import { errorResponses, WsParams } from '../../lib/schemas.js';
+import { errorResponses, WsIdParams, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
 import {
   CreateInstallmentPlanBody,
   CreateInstallmentPlanResult,
+  GetInstallmentPlanQuery,
+  InstallmentPlanDetail,
   InstallmentPlanList,
   ListInstallmentPlansQuery,
 } from './schemas.js';
@@ -39,6 +41,32 @@ export const installmentRoutes: FastifyPluginCallback = (instance, _opts, done) 
       },
     },
     (req) => withWorkspace(req, ({ tx, ws }) => service.listPlans(tx, ws.id, req.query)),
+  );
+
+  app.get(
+    '/v1/workspaces/:workspaceId/installment-plans/:id',
+    {
+      config: { minRole: 'viewer' },
+      schema: {
+        summary: 'Detalhar parcelamento',
+        description:
+          'O plano (situação no mês `month`, padrão o do ciclo aberto) e todas as parcelas, da 1ª ' +
+          'à última. `generated`: virou lançamento (`transaction_id`, `cycle_id` e `is_settled`; ' +
+          'no cartão, pago = fatura paga). `future`: o ciclo do mês ainda não existe; a parcela ' +
+          'nasce quando ele for criado. `not_generated`: não vai nascer, porque o mês é anterior ' +
+          'ao primeiro ciclo do app (normal em compras antigas), o ciclo do mês está fechado ou ' +
+          'o plano foi cancelado. Plano de outro workspace dá `404`.',
+        tags: ['installments'],
+        params: WsIdParams,
+        querystring: GetInstallmentPlanQuery,
+        response: {
+          200: InstallmentPlanDetail,
+          ...errorResponses(400, 401, 404, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) => service.getPlan(tx, ws.id, req.params.id, req.query)),
   );
 
   app.post(
