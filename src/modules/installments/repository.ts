@@ -253,6 +253,27 @@ export async function findPlan(
   return rows[0];
 }
 
+/**
+ * Planos do workspace (todos os estados), opcionalmente de uma conta, na ordem da tabela de
+ * Prestações: os que terminam antes primeiro, depois pela descrição.
+ */
+export async function listPlans(
+  tx: Tx,
+  workspaceId: string,
+  accountId?: string,
+): Promise<PlanRow[]> {
+  const { rows } = await tx.query<PlanRow>(
+    `SELECT ${PLAN_COLUMNS}
+       FROM installment_plans p
+       JOIN accounts a ON a.workspace_id = p.workspace_id AND a.id = p.account_id
+      WHERE p.workspace_id = $1 AND ($2::uuid IS NULL OR p.account_id = $2::uuid)
+      ORDER BY p.first_reference_month + (p.installments_count - 1) * interval '1 month',
+               p.description, p.id`,
+    [workspaceId, accountId ?? null],
+  );
+  return rows;
+}
+
 export interface InsertPlanFields {
   id: string | undefined;
   description: string;

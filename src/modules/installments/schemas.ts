@@ -161,3 +161,70 @@ export const CreateInstallmentPlanResult = z
   });
 
 export type CreateInstallmentPlanResultBody = z.output<typeof CreateInstallmentPlanResult>;
+
+/** Query de `GET {ws}/installment-plans` (BE-080). */
+export const ListInstallmentPlansQuery = z.strictObject({
+  month: month
+    .optional()
+    .describe('Mês de referência da "foto" (dia 1). Padrão: o do ciclo aberto, ou o mês corrente.'),
+  state: z
+    .enum(['active', 'not_started', 'finished', 'cancelled', 'all'], {
+      error: () => "must be one of 'active', 'not_started', 'finished', 'cancelled', 'all'",
+    })
+    .default('active')
+    .describe('Situação no mês. Padrão `active`; `all` traz todos.'),
+  account_id: uuid.optional().describe('Só os planos desta conta (o "local" da planilha).'),
+});
+
+export type ListInstallmentPlansInput = z.output<typeof ListInstallmentPlansQuery>;
+
+const Sums = z.object({
+  monthly_cents: int.describe('Soma das parcelas do mês.'),
+  outstanding_cents: int.describe('Soma do saldo devedor.'),
+});
+
+/** Resposta de `GET {ws}/installment-plans` (BE-080). */
+export const InstallmentPlanList = z
+  .object({
+    reference_month: date.describe('Mês de referência usado (dia 1).'),
+    items: z.array(InstallmentPlan),
+    totals: Sums.extend({
+      my_monthly_cents: int.describe('Soma da minha parte das parcelas do mês.'),
+      my_outstanding_cents: int.describe('Soma da minha parte do saldo devedor.'),
+      by_responsibility: z
+        .object({
+          mine: Sums,
+          shared: Sums.extend({
+            my_monthly_cents: int.describe('A minha parte das parcelas divididas.'),
+          }),
+          others: Sums,
+        })
+        .describe('"Total meu / dividido / de outros" da aba `divisão`, pela proporção real.'),
+    }).describe(
+      'Somas dos planos **ativos no mês**, qualquer que seja o filtro `state` (respeita ' +
+        '`account_id`).',
+    ),
+  })
+  .meta({
+    id: 'InstallmentPlanList',
+    description: 'A tabela de Prestações do mês e os totais por responsável.',
+    examples: [
+      {
+        reference_month: '2026-12-01',
+        items: [],
+        totals: {
+          monthly_cents: 214500,
+          my_monthly_cents: 161200,
+          outstanding_cents: 1532000,
+          my_outstanding_cents: 1104000,
+          by_responsibility: {
+            mine: { monthly_cents: 120000, outstanding_cents: 780000 },
+            shared: { monthly_cents: 82000, my_monthly_cents: 41200, outstanding_cents: 690000 },
+            others: { monthly_cents: 12500, outstanding_cents: 62000 },
+          },
+        },
+      },
+    ],
+  });
+
+export type InstallmentPlanListBody = z.output<typeof InstallmentPlanList>;
