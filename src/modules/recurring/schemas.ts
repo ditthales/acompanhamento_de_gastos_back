@@ -183,3 +183,56 @@ export const RecurringTemplateList = z
   });
 
 export type RecurringTemplateListBody = z.output<typeof RecurringTemplateList>;
+
+/** Corpo de `PATCH {ws}/recurring-templates/{id}` (BE-092). */
+export const UpdateRecurringTemplateBody = z
+  .strictObject({
+    type: fields.type.optional(),
+    description: fields.description.optional(),
+    amount_cents: fields.amount_cents.optional(),
+    account_id: fields.account_id,
+    category_id: fields.category_id,
+    counterparty_person_id: fields.counterparty_person_id,
+    split_rule_id: fields.split_rule_id,
+    day_of_month: fields.day_of_month,
+    starts_on_month: fields.starts_on_month.optional(),
+    ends_on_month: fields.ends_on_month,
+    archived: z
+      .literal(false, { error: () => 'must be false (use DELETE to archive)' })
+      .optional()
+      .describe('`false` desarquiva o modelo. Arquivar é pelo `DELETE`.'),
+    apply_to_pending: z
+      .boolean({ error: () => 'must be a boolean' })
+      .default(false)
+      .describe(
+        'Padrão `false`: a mudança vale só para os próximos ciclos. `true`: corrige também os ' +
+          'lançamentos deste modelo ainda pendentes em ciclos não fechados (os pagos não mudam).',
+      ),
+  })
+  .superRefine(endsAfterStart)
+  .meta({
+    id: 'UpdateRecurringTemplate',
+    description: 'Edita um modelo recorrente. Só os campos enviados mudam.',
+    examples: [
+      { amount_cents: 70000 },
+      { amount_cents: 70000, apply_to_pending: true },
+      { archived: false },
+    ],
+  });
+
+export type UpdateRecurringTemplateInput = z.output<typeof UpdateRecurringTemplateBody>;
+
+/** Resposta de `PATCH {ws}/recurring-templates/{id}` (BE-092). */
+export const UpdateRecurringTemplateResult = z
+  .object({
+    template: RecurringTemplate,
+    updated_transactions: int.describe(
+      'Lançamentos pendentes corrigidos agora (0 sem `apply_to_pending`).',
+    ),
+  })
+  .meta({
+    id: 'UpdateRecurringTemplateResult',
+    description: 'O modelo editado e quantos lançamentos pendentes foram corrigidos.',
+  });
+
+export type UpdateRecurringTemplateResultBody = z.output<typeof UpdateRecurringTemplateResult>;

@@ -2,6 +2,7 @@
 // BE-094 criou o que a aplicação de recorrentes (`apply.ts`) precisa; BE-091 em diante, o que as
 // rotas de recorrentes precisam.
 import type { Tx } from '../../db/tx.js';
+import { buildPatch } from '../../db/patch.js';
 import type { IsoDate } from '../../lib/dates.js';
 
 /** Modelo recorrente que deve gerar lançamento no ciclo, com as datas do ciclo (BE-094). */
@@ -214,4 +215,113 @@ export async function listTemplates(
     [workspaceId, opts.includeArchived],
   );
   return rows;
+}
+
+/** Colunas editáveis do modelo (BE-092). `archived_at` só vai a `null` (desarquivar). */
+export interface TemplatePatch {
+  type?: 'expense' | 'income' | undefined;
+  description?: string | undefined;
+  amount_cents?: number | undefined;
+  account_id?: string | null | undefined;
+  category_id?: string | null | undefined;
+  counterparty_person_id?: string | null | undefined;
+  split_rule_id?: string | null | undefined;
+  day_of_month?: number | null | undefined;
+  starts_on_month?: IsoDate | undefined;
+  ends_on_month?: IsoDate | null | undefined;
+  archived_at?: null | undefined;
+}
+
+/** `UPDATE` parcial do modelo: só as colunas enviadas mudam. Nada enviado: nada roda. */
+export async function updateTemplate(
+  tx: Tx,
+  workspaceId: string,
+  templateId: string,
+  patch: TemplatePatch,
+): Promise<void> {
+  const p = buildPatch({ ...patch }, 3);
+  if (!p) return;
+  // `type` é enum: o texto precisa de cast.
+  const set = p.set.replace(/\btype = (\$\d+)/, 'type = $1::entry_type');
+  await tx.query(`UPDATE recurring_templates SET ${set} WHERE workspace_id = $1 AND id = $2`, [
+    workspaceId,
+    templateId,
+    ...p.values,
+  ]);
+}
+
+/** Lançamento pendente de um modelo num ciclo não fechado, com as datas do ciclo (BE-092). */
+export interface PendingRecurringRow {
+  id: string;
+  cycle_start_date: IsoDate;
+  cycle_end_date: IsoDate;
+}
+
+/**
+ * Lançamentos do modelo ainda **pendentes** em ciclos não fechados, travados para atualização.
+ * Pendente: no cartão, a fatura do ciclo não está paga; fora dele, o próprio item não está pago.
+ * Excluídos ficam de fora.
+ */
+export async function listPendingRecurringTransactions(
+  tx: Tx,
+  workspaceId: string,
+  templateId: string,
+): Promise<PendingRecurringRow[]> {
+  const { rows } = await tx.query<PendingRecurringRow>(
+    `SELECT t.id, c.start_date AS cycle_start_date, c.end_date AS cycle_end_date
+       FROM transactions t
+       JOIN cycles c ON c.workspace_id = t.workspace_id AND c.id = t.cycle_id
+       LEFT JOIN accounts a ON a.workspace_id = t.workspace_id AND a.id = t.account_id
+       LEFT JOIN account_statements st
+              ON a.kind = 'credit_card' AND st.account_id = t.account_id AND st.cycle_id = t.cycle_id
+      WHERE t.workspace_id = $1 AND t.recurring_template_id = $2 AND t.deleted_at IS NULL
+        AND c.status <> 'closed'
+        AND NOT CASE WHEN a.kind = 'credit_card' THEN COALESCE(st.settled_at IS NOT NULL, false)
+                     ELSE t.settled_at IS NOT NULL END
+      ORDER BY c.reference_month, t.id
+      FOR UPDATE OF t`,
+    [workspaceId, templateId],
+  );
+  return rows;
+}
+
+/** Campos que o modelo impõe ao lançamento pendente (BE-092). */
+export interface RecurringTxUpdate {
+  type: 'expense' | 'income';
+  description: string;
+  amount_cents: number;
+  account_id: string | null;
+  category_id: string | null;
+  counterparty_person_id: string | null;
+  split_rule_id: string | null;
+  occurred_on: IsoDate;
+  due_date: IsoDate | null;
+}
+
+export async function updateRecurringTransaction(
+  tx: Tx,
+  workspaceId: string,
+  transactionId: string,
+  f: RecurringTxUpdate,
+): Promise<void> {
+  await tx.query(
+    `UPDATE transactions
+        SET type = $3::entry_type, description = $4, amount_cents = $5, account_id = $6,
+            category_id = $7, counterparty_person_id = $8, split_rule_id = $9,
+            occurred_on = $10, due_date = $11
+      WHERE workspace_id = $1 AND id = $2`,
+    [
+      workspaceId,
+      transactionId,
+      f.type,
+      f.description,
+      f.amount_cents,
+      f.account_id,
+      f.category_id,
+      f.counterparty_person_id,
+      f.split_rule_id,
+      f.occurred_on,
+      f.due_date,
+    ],
+  );
 }

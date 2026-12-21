@@ -1,15 +1,21 @@
 // Regras de negócio. Recebe o `tx` da transação e chama o repositório.
 import type { Tx } from '../../db/tx.js';
 import type { IsoDate } from '../../lib/dates.js';
-import { businessRule } from '../../lib/errors.js';
+import { dayInCycle } from '../../lib/dates.js';
+import { ApiError, businessRule, notFound } from '../../lib/errors.js';
 import { currentReferenceMonth } from '../cycles/repository.js';
+import { replaceShares } from '../split-rules/shares.js';
+import type { AccountRefRow } from '../transactions/repository.js';
 import { validateRefs } from '../transactions/refs.js';
 import { applyRecurring } from './apply.js';
 import {
   findTemplate,
   insertTemplate,
   listTemplates as listTemplateRows,
+  listPendingRecurringTransactions,
   listWritableCycleIds,
+  updateRecurringTransaction,
+  updateTemplate as updateTemplateRow,
   type TemplateRow,
 } from './repository.js';
 import type {
@@ -18,6 +24,8 @@ import type {
   ListRecurringTemplatesInput,
   RecurringTemplateListBody,
   RecurringTemplateBody,
+  UpdateRecurringTemplateInput,
+  UpdateRecurringTemplateResultBody,
 } from './schemas.js';
 
 /** Linha do banco → objeto Modelo. `month` é o do ciclo aberto (ou o corrente). */
@@ -57,11 +65,12 @@ export async function validateTemplateRefs(
     split_rule_id: string | null;
   },
   changed?: ReadonlySet<string>,
-): Promise<void> {
-  await validateRefs(tx, workspaceId, t, changed);
+): Promise<AccountRefRow | undefined> {
+  const account = await validateRefs(tx, workspaceId, t, changed);
   if (t.type === 'income' && t.split_rule_id) {
     throw businessRule('income_cannot_be_split', { field: 'split_rule_id' });
   }
+  return account;
 }
 
 /**
@@ -124,4 +133,74 @@ export async function listTemplates(
       totals[t.type === 'income' ? 'income_cents' : 'expense_cents'] += t.amount_cents;
   }
   return { items: query.type ? all.filter((t) => t.type === query.type) : all, totals };
+}
+
+/**
+ * Edita o modelo (BE-092). Validações como na criação, sobre o estado final (atual + mudanças);
+ * `archived_reference` só para as referências alteradas. Por padrão vale só para os próximos
+ * ciclos. Com `apply_to_pending`, reescreve pelos dados finais do modelo os lançamentos dele ainda
+ * pendentes em ciclos não fechados: tipo, descrição, valor, referências, vencimento (pelo
+ * `day_of_month`; sem vencimento no cartão), `occurred_on = vencimento ?? início do ciclo` e
+ * partes pela regra (BE-045). Os pagos não mudam.
+ */
+export async function updateTemplate(
+  tx: Tx,
+  workspaceId: string,
+  templateId: string,
+  input: UpdateRecurringTemplateInput,
+): Promise<UpdateRecurringTemplateResultBody> {
+  const cur = await findTemplate(tx, workspaceId, templateId, { forUpdate: true });
+  if (!cur) throw notFound();
+  const { archived, apply_to_pending: applyToPending, ...fields } = input;
+
+  const next = { ...cur };
+  for (const [key, value] of Object.entries(fields)) {
+    if (value !== undefined) (next as Record<string, unknown>)[key] = value;
+  }
+  if (next.ends_on_month != null && next.ends_on_month < next.starts_on_month) {
+    throw new ApiError(400, 'VALIDATION_ERROR', undefined, [
+      { field: 'ends_on_month', issue: 'must not be before starts_on_month' },
+    ]);
+  }
+
+  const changed = new Set(
+    Object.entries(fields)
+      .filter(([, value]) => value !== undefined)
+      .map(([key]) => key),
+  );
+  const account = await validateTemplateRefs(tx, workspaceId, next, changed);
+
+  await updateTemplateRow(tx, workspaceId, templateId, {
+    ...fields,
+    archived_at: archived === false ? null : undefined,
+  });
+
+  let updated = 0;
+  if (applyToPending) {
+    for (const row of await listPendingRecurringTransactions(tx, workspaceId, templateId)) {
+      const cycle = { start_date: row.cycle_start_date, end_date: row.cycle_end_date };
+      // Cartão é pago pela fatura: o item não tem vencimento próprio (como em BE-094).
+      const dueDate: IsoDate | null =
+        next.day_of_month != null && account?.kind !== 'credit_card'
+          ? dayInCycle(cycle, next.day_of_month)
+          : null;
+      await updateRecurringTransaction(tx, workspaceId, row.id, {
+        type: next.type,
+        description: next.description,
+        amount_cents: next.amount_cents,
+        account_id: next.account_id,
+        category_id: next.category_id,
+        counterparty_person_id: next.counterparty_person_id,
+        split_rule_id: next.split_rule_id,
+        occurred_on: dueDate ?? cycle.start_date,
+        due_date: dueDate,
+      });
+      await replaceShares(tx, workspaceId, row.id, next.amount_cents, next.split_rule_id);
+      updated++;
+    }
+  }
+
+  const row = (await findTemplate(tx, workspaceId, templateId))!;
+  const month = await currentReferenceMonth(tx, workspaceId);
+  return { template: toTemplateBody(row, month), updated_transactions: updated };
 }
