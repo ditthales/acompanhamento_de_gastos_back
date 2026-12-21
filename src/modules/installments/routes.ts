@@ -11,6 +11,8 @@ import {
   InstallmentPlanDetail,
   InstallmentPlanList,
   ListInstallmentPlansQuery,
+  UpdateInstallmentPlanBody,
+  UpdateInstallmentPlanResult,
 } from './schemas.js';
 import * as service from './service.js';
 
@@ -106,6 +108,38 @@ export const installmentRoutes: FastifyPluginCallback = (instance, _opts, done) 
         result,
       );
     },
+  );
+
+  app.patch(
+    '/v1/workspaces/:workspaceId/installment-plans/:id',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Corrigir parcelamento',
+        description:
+          'Corrige o plano; só os campos enviados mudam. Depois sincroniza as parcelas dos ' +
+          'ciclos abertos e planejados: as que continuam no intervalo recebem descrição, conta, ' +
+          'categoria, valor e partes novos (`updated`); as que saíram, por exemplo ao reduzir de ' +
+          '12 para 10, são excluídas (`deleted`); as que entraram são criadas (`created`). Mudar ' +
+          '`first_reference_month` renumera as parcelas (recriadas, contam em `updated`). Ciclo ' +
+          'fechado não muda. O `occurred_on` que o usuário editou numa parcela é mantido. ' +
+          '`total_amount_cents` sem `installment_amount_cents` recalcula a parcela. Erros de ' +
+          'negócio em `422 BUSINESS_RULE`: `plan_cancelled`, `account_archived`, ' +
+          '`installment_number_in_closed_cycle` (o novo mês inicial daria a uma parcela de ciclo ' +
+          'aberto o número de uma parcela que já está num ciclo fechado; vem com ' +
+          '`installment_number`), ' +
+          '`archived_reference` (categoria ou regra novas), `category_scope_mismatch`.',
+        tags: ['installments'],
+        params: WsIdParams,
+        body: UpdateInstallmentPlanBody,
+        response: {
+          200: UpdateInstallmentPlanResult,
+          ...errorResponses(400, 401, 403, 404, 422, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) => service.updatePlan(tx, ws.id, req.params.id, req.body)),
   );
 
   done();

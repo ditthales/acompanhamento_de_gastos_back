@@ -1,6 +1,7 @@
 // Só SQL. Funções pequenas, nomeadas pelo que fazem.
 // BE-087 criou o que a geração de parcelas (`sync.ts`) precisa; BE-081 em diante, o que as rotas
 // de parcelamentos precisam.
+import { buildPatch } from '../../db/patch.js';
 import type { Tx } from '../../db/tx.js';
 import type { IsoDate } from '../../lib/dates.js';
 
@@ -237,17 +238,21 @@ const PLAN_COLUMNS = `p.id, p.description, p.account_id, a.name AS account_name,
        p.total_amount_cents::int8 AS total_amount_cents, p.purchase_date, p.cancelled_at,
        self_ratio(p.split_rule_id)::text AS my_ratio`;
 
-/** Um plano do workspace (cancelado ou não), com a conta e a minha proporção. */
+/**
+ * Um plano do workspace (cancelado ou não), com a conta e a minha proporção. `forUpdate` trava a
+ * linha do plano até o fim da transação (BE-083).
+ */
 export async function findPlan(
   tx: Tx,
   workspaceId: string,
   planId: string,
+  opts: { forUpdate?: boolean } = {},
 ): Promise<PlanRow | undefined> {
   const { rows } = await tx.query<PlanRow>(
     `SELECT ${PLAN_COLUMNS}
        FROM installment_plans p
        JOIN accounts a ON a.workspace_id = p.workspace_id AND a.id = p.account_id
-      WHERE p.workspace_id = $1 AND p.id = $2`,
+      WHERE p.workspace_id = $1 AND p.id = $2${opts.forUpdate ? '\n        FOR UPDATE OF p' : ''}`,
     [workspaceId, planId],
   );
   return rows[0];
@@ -365,4 +370,50 @@ export async function listCycleMonths(
     [workspaceId],
   );
   return rows;
+}
+
+/** Colunas do plano que o `PATCH` (BE-083) pode mudar. */
+export interface PlanPatchFields {
+  description?: string | undefined;
+  account_id?: string | undefined;
+  category_id?: string | null | undefined;
+  split_rule_id?: string | null | undefined;
+  installment_amount_cents?: number | undefined;
+  installments_count?: number | undefined;
+  first_reference_month?: IsoDate | undefined;
+  total_amount_cents?: number | null | undefined;
+  purchase_date?: IsoDate | null | undefined;
+}
+
+/** Grava só os campos enviados; nada enviado, nada muda. */
+export async function updatePlan(
+  tx: Tx,
+  workspaceId: string,
+  planId: string,
+  fields: PlanPatchFields,
+): Promise<void> {
+  const patch = buildPatch({ ...fields }, 3);
+  if (!patch) return;
+  await tx.query(`UPDATE installment_plans SET ${patch.set} WHERE workspace_id = $1 AND id = $2`, [
+    workspaceId,
+    planId,
+    ...patch.values,
+  ]);
+}
+
+/** Números das parcelas do plano (não excluídas) que estão em ciclos fechados (BE-083). */
+export async function listClosedInstallmentNumbers(
+  tx: Tx,
+  workspaceId: string,
+  planId: string,
+): Promise<number[]> {
+  const { rows } = await tx.query<{ n: number }>(
+    `SELECT t.installment_number::int AS n
+       FROM transactions t
+       JOIN cycles c ON c.workspace_id = t.workspace_id AND c.id = t.cycle_id
+      WHERE t.workspace_id = $1 AND t.installment_plan_id = $2 AND t.deleted_at IS NULL
+        AND c.status = 'closed'`,
+    [workspaceId, planId],
+  );
+  return rows.map((r) => r.n);
 }
