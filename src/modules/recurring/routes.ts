@@ -1,6 +1,7 @@
 // Registra as rotas no Fastify: papel mínimo, schemas e chamada ao serviço. Sem SQL.
 import type { FastifyPluginCallback } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { z } from 'zod';
 import { created } from '../../lib/http.js';
 import { errorResponses, WsIdParams, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
@@ -106,6 +107,31 @@ export const recurringRoutes: FastifyPluginCallback = (instance, _opts, done) =>
       withWorkspace(req, ({ tx, ws }) =>
         service.updateTemplate(tx, ws.id, req.params.id, req.body),
       ),
+  );
+
+  app.delete(
+    '/v1/workspaces/:workspaceId/recurring-templates/:id',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Arquivar modelo recorrente',
+        description:
+          'Arquiva o modelo: ele para de gerar lançamento nos ciclos criados depois. Os ' +
+          'lançamentos já gerados ficam (apague-os pelo `DELETE {ws}/transactions/{id}`, se ' +
+          'quiser). Devolve `204`; arquivar de novo também dá `204`. Desarquivar é pelo `PATCH` ' +
+          '(`"archived": false`).',
+        tags: ['recurring'],
+        params: WsIdParams,
+        response: {
+          204: z.null().describe('Modelo arquivado.'),
+          ...errorResponses(401, 403, 404, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      await withWorkspace(req, ({ tx, ws }) => service.archiveTemplate(tx, ws.id, req.params.id));
+      return reply.code(204).send(null);
+    },
   );
 
   done();

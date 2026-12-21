@@ -325,3 +325,20 @@ export async function updateRecurringTransaction(
     ],
   );
 }
+
+/**
+ * Arquiva o modelo (BE-093). Devolve se ele existe no workspace (já arquivado conta: a data
+ * original fica).
+ */
+export async function archiveTemplate(
+  tx: Tx,
+  workspaceId: string,
+  templateId: string,
+): Promise<boolean> {
+  const { rowCount } = await tx.query(
+    `UPDATE recurring_templates SET archived_at = COALESCE(archived_at, now())
+      WHERE workspace_id = $1 AND id = $2`,
+    [workspaceId, templateId],
+  );
+  return rowCount === 1;
+}
