@@ -496,3 +496,41 @@ export async function projection(
   );
   return rows;
 }
+
+/** Saldo devedor de uma conta no mês (BE-086). */
+export interface ByAccountRow {
+  account_id: string;
+  account_name: string;
+  kind: string;
+  plans_count: number;
+  outstanding_cents: number;
+  monthly_cents: number;
+  my_outstanding_cents: number;
+}
+
+/**
+ * "Pra quitar" e "por mês" de cada conta, sobre os planos ativos no mês (`installment_status`).
+ * `maxRemaining` conta só os planos com até N parcelas restantes depois da atual.
+ */
+export async function outstandingByAccount(
+  tx: Tx,
+  workspaceId: string,
+  month: IsoDate,
+  maxRemaining: number | undefined,
+): Promise<ByAccountRow[]> {
+  const { rows } = await tx.query<ByAccountRow>(
+    `SELECT a.id AS account_id, a.name AS account_name, a.kind::text AS kind,
+            count(*)::int AS plans_count,
+            SUM(s.outstanding_cents)::int8 AS outstanding_cents,
+            SUM(p.installment_amount_cents)::int8 AS monthly_cents,
+            round(SUM(s.outstanding_cents * s.my_ratio))::int8 AS my_outstanding_cents
+       FROM installment_status($1, $2::date) s
+       JOIN installment_plans p ON p.id = s.plan_id
+       JOIN accounts a ON a.workspace_id = p.workspace_id AND a.id = p.account_id
+      WHERE ($3::int IS NULL OR s.remaining <= $3::int)
+      GROUP BY a.id, a.name, a.kind
+      ORDER BY outstanding_cents DESC, a.name, a.id`,
+    [workspaceId, month, maxRemaining ?? null],
+  );
+  return rows;
+}

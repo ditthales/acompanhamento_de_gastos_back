@@ -464,3 +464,69 @@ export const Projection = z
   });
 
 export type ProjectionBody = z.output<typeof Projection>;
+
+/** Query de `GET {ws}/installments/by-account` (BE-086). */
+export const ByAccountQuery = z.strictObject({
+  month: ListInstallmentPlansQuery.shape.month,
+  max_remaining: z.coerce
+    .number({ error: () => 'must be an integer greater than or equal to 0' })
+    .int('must be an integer greater than or equal to 0')
+    .min(0, 'must be an integer greater than or equal to 0')
+    .optional()
+    .describe(
+      'Conta só os planos com até N parcelas restantes depois da atual (o filtro de contagem ' +
+        'da planilha).',
+    ),
+});
+
+export type ByAccountInput = z.output<typeof ByAccountQuery>;
+
+/** Resposta de `GET {ws}/installments/by-account` (BE-086). */
+export const ByAccount = z
+  .object({
+    reference_month: date.describe('Mês de referência usado (dia 1).'),
+    items: z
+      .array(
+        z.object({
+          account_id: uuid,
+          account_name: z.string(),
+          kind: z.string().describe('Tipo da conta: `credit_card`, `loan`, `checking`…'),
+          plans_count: int.describe('Planos ativos no mês nesta conta.'),
+          outstanding_cents: int.describe('"Pra quitar": saldo devedor depois da parcela atual.'),
+          monthly_cents: int.describe('"Por mês": soma das parcelas do mês.'),
+          my_outstanding_cents: int.describe('A minha parte do saldo devedor.'),
+        }),
+      )
+      .describe('Uma linha por conta com plano ativo no mês, do maior saldo devedor ao menor.'),
+  })
+  .meta({
+    id: 'InstallmentsByAccount',
+    description: 'Saldo devedor das prestações por credor (cartão, loja ou empréstimo).',
+    examples: [
+      {
+        reference_month: '2026-12-01',
+        items: [
+          {
+            account_id: 'c2000000-0000-4000-8000-000000000001',
+            account_name: 'Inter',
+            kind: 'credit_card',
+            plans_count: 7,
+            outstanding_cents: 640000,
+            monthly_cents: 92000,
+            my_outstanding_cents: 512000,
+          },
+          {
+            account_id: 'c2000000-0000-4000-8000-000000000004',
+            account_name: 'Nu empréstimo',
+            kind: 'loan',
+            plans_count: 1,
+            outstanding_cents: 420000,
+            monthly_cents: 35000,
+            my_outstanding_cents: 420000,
+          },
+        ],
+      },
+    ],
+  });
+
+export type ByAccountBody = z.output<typeof ByAccount>;

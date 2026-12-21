@@ -5,6 +5,8 @@ import { created } from '../../lib/http.js';
 import { errorResponses, WsIdParams, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
 import {
+  ByAccount,
+  ByAccountQuery,
   CancelInstallmentPlanBody,
   CancelInstallmentPlanResult,
   CreateInstallmentPlanBody,
@@ -196,6 +198,32 @@ export const installmentRoutes: FastifyPluginCallback = (instance, _opts, done) 
       },
     },
     (req) => withWorkspace(req, ({ tx, ws }) => service.getProjection(tx, ws.id, req.query)),
+  );
+
+  app.get(
+    '/v1/workspaces/:workspaceId/installments/by-account',
+    {
+      config: { minRole: 'viewer' },
+      schema: {
+        summary: 'Saldo devedor por credor',
+        description:
+          'O consolidado de prestações da aba `divisão`: para cada cartão, loja ou empréstimo ' +
+          'com plano ativo no mês (`month`, padrão o do ciclo aberto), quantos planos, quanto ' +
+          'falta pagar depois da parcela atual (`outstanding_cents`), quanto se paga por mês ' +
+          '(`monthly_cents`) e a minha parte do saldo pela regra de cada plano. ' +
+          '`max_remaining` conta só os planos com até N parcelas restantes. Do maior saldo ao ' +
+          'menor. Sem `max_remaining`, a soma de `outstanding_cents` é o saldo devedor total de ' +
+          '`GET {ws}/installment-plans`.',
+        tags: ['installments'],
+        params: WsParams,
+        querystring: ByAccountQuery,
+        response: {
+          200: ByAccount,
+          ...errorResponses(400, 401, 404, 429),
+        },
+      },
+    },
+    (req) => withWorkspace(req, ({ tx, ws }) => service.getByAccount(tx, ws.id, req.query)),
   );
 
   done();

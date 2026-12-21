@@ -13,12 +13,15 @@ import {
   listCyclesToSync,
   listPlanInstallments,
   listPlans as listPlanRows,
+  outstandingByAccount,
   projection as projectionRows,
   softDeleteInstallmentsFrom,
   updatePlan as updatePlanRow,
   type PlanRow,
 } from './repository.js';
 import type {
+  ByAccountBody,
+  ByAccountInput,
   CancelInstallmentPlanInput,
   CancelInstallmentPlanResultBody,
   CreateInstallmentPlanInput,
@@ -339,4 +342,20 @@ export async function getProjection(
 ): Promise<ProjectionBody> {
   const from = query.from ?? (await currentReferenceMonth(tx, workspaceId));
   return { from, items: await projectionRows(tx, workspaceId, from, query.months) };
+}
+
+/**
+ * Saldo devedor por credor (BE-086): "pra quitar" e "por mês" de cada conta, sobre os planos
+ * ativos no mês. Sem `max_remaining`, o total de `outstanding_cents` é igual ao de BE-080.
+ */
+export async function getByAccount(
+  tx: Tx,
+  workspaceId: string,
+  query: ByAccountInput,
+): Promise<ByAccountBody> {
+  const month = query.month ?? (await currentReferenceMonth(tx, workspaceId));
+  return {
+    reference_month: month,
+    items: await outstandingByAccount(tx, workspaceId, month, query.max_remaining),
+  };
 }
