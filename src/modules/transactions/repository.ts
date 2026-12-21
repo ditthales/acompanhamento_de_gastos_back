@@ -1,5 +1,6 @@
 // Só SQL. Funções pequenas, nomeadas pelo que fazem.
 import type { Tx } from '../../db/tx.js';
+import type { PageCursor } from '../../lib/cursor.js';
 import type { IsoDate } from '../../lib/dates.js';
 
 /** Linha de lançamento como a API precisa (sem as partes, que vêm de `load.ts`). */
@@ -47,11 +48,7 @@ export interface TransactionFilters {
 }
 
 /** Posição na ordenação `(occurred_on, created_at, id) DESC`. */
-export interface TransactionCursor {
-  o: IsoDate;
-  c: string;
-  i: string;
-}
+export type TransactionCursor = PageCursor;
 
 /**
  * `FROM` comum à página e aos totais. A view `transactions_effective` já tira os excluídos e dá

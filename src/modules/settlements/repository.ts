@@ -1,5 +1,6 @@
 // Só SQL. Funções pequenas, nomeadas pelo que fazem.
 import type { Tx } from '../../db/tx.js';
+import type { PageCursor } from '../../lib/cursor.js';
 import type { IsoDate } from '../../lib/dates.js';
 
 /** Linha de `settlements` com o nome da pessoa (objeto Acerto). */
@@ -139,4 +140,38 @@ export async function insertSettlement(
     ],
   );
   return rows[0]!.id;
+}
+
+/**
+ * Uma página de acertos em `(settled_on, created_at, id) DESC`, depois do `cursor`, com os
+ * filtros. Busca `limit + 1` linhas: a sobra diz se há próxima página.
+ */
+export async function listSettlementRows(
+  tx: Tx,
+  workspaceId: string,
+  filters: { personId: string | undefined; cycleId: string | undefined },
+  limit: number,
+  cursor?: PageCursor,
+): Promise<SettlementRow[]> {
+  const { rows } = await tx.query<SettlementRow>(
+    `SELECT ${SETTLEMENT_COLUMNS}
+       FROM settlements s JOIN people p ON p.id = s.person_id
+      WHERE s.workspace_id = $1
+        AND ($2::uuid IS NULL OR s.person_id = $2::uuid)
+        AND ($3::uuid IS NULL OR s.cycle_id = $3::uuid)
+        AND ($4::date IS NULL
+             OR (s.settled_on, s.created_at, s.id) < ($4::date, $5::timestamptz, $6::uuid))
+      ORDER BY s.settled_on DESC, s.created_at DESC, s.id DESC
+      LIMIT $7`,
+    [
+      workspaceId,
+      filters.personId ?? null,
+      filters.cycleId ?? null,
+      cursor?.o ?? null,
+      cursor?.c ?? null,
+      cursor?.i ?? null,
+      limit + 1,
+    ],
+  );
+  return rows;
 }
