@@ -446,3 +446,53 @@ export async function softDeleteInstallmentsFrom(
   );
   return rowCount ?? 0;
 }
+
+/** Um mês da projeção de término (BE-085). */
+export interface ProjectionRow {
+  month: IsoDate;
+  total_cents: number;
+  my_cents: number;
+  ending_cents: number;
+  my_ending_cents: number;
+  ending_count: number;
+}
+
+/**
+ * Projeção de término: para cada um dos `months` meses a partir de `from`, a soma das parcelas
+ * que caem no mês e das que terminam nele, no total e na minha parte (`self_ratio`). Planos
+ * cancelados ficam de fora. Mês sem plano vem com zeros.
+ */
+export async function projection(
+  tx: Tx,
+  workspaceId: string,
+  from: IsoDate,
+  months: number,
+): Promise<ProjectionRow[]> {
+  const { rows } = await tx.query<ProjectionRow>(
+    `WITH months AS (
+       SELECT generate_series($2::date, $2::date + ($3::int - 1) * interval '1 month',
+                              interval '1 month')::date AS m
+     ), plans AS (
+       SELECT p.installment_amount_cents AS amt, p.first_reference_month AS first_m,
+              (p.first_reference_month + (p.installments_count - 1) * interval '1 month')::date
+                AS last_m,
+              self_ratio(p.split_rule_id) AS my_ratio
+         FROM installment_plans p
+        WHERE p.workspace_id = $1 AND p.cancelled_at IS NULL
+     )
+     SELECT m.m AS month,
+            COALESCE(SUM(amt) FILTER (WHERE m.m BETWEEN first_m AND last_m), 0)::int8
+              AS total_cents,
+            COALESCE(round(SUM(amt * my_ratio) FILTER (WHERE m.m BETWEEN first_m AND last_m)), 0)::int8
+              AS my_cents,
+            COALESCE(SUM(amt) FILTER (WHERE last_m = m.m), 0)::int8 AS ending_cents,
+            COALESCE(round(SUM(amt * my_ratio) FILTER (WHERE last_m = m.m)), 0)::int8
+              AS my_ending_cents,
+            (count(*) FILTER (WHERE last_m = m.m))::int AS ending_count
+       FROM months m LEFT JOIN plans ON true
+      GROUP BY m.m
+      ORDER BY m.m`,
+    [workspaceId, from, months],
+  );
+  return rows;
+}

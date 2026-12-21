@@ -13,6 +13,8 @@ import {
   InstallmentPlanDetail,
   InstallmentPlanList,
   ListInstallmentPlansQuery,
+  Projection,
+  ProjectionQuery,
   UpdateInstallmentPlanBody,
   UpdateInstallmentPlanResult,
 } from './schemas.js';
@@ -169,6 +171,31 @@ export const installmentRoutes: FastifyPluginCallback = (instance, _opts, done) 
     },
     (req) =>
       withWorkspace(req, ({ tx, ws }) => service.cancelPlan(tx, ws.id, req.params.id, req.body)),
+  );
+
+  app.get(
+    '/v1/workspaces/:workspaceId/installments/projection',
+    {
+      config: { minRole: 'viewer' },
+      schema: {
+        summary: 'Projeção de término das prestações',
+        description:
+          'Para cada um dos `months` meses (padrão 24, máximo 120) a partir de `from` (padrão: o ' +
+          'mês do ciclo aberto), quanto se paga de parcelas (`total_cents`) e quanto alivia ' +
+          'porque algum plano termina naquele mês (`ending_cents`, `ending_count`): no mês ' +
+          'seguinte, `total_cents` cai por esse valor. `my_*` usa a proporção real da regra de ' +
+          'cada plano (0 numa regra sem "eu"), em vez do `/2` fixo da planilha. Planos ' +
+          'cancelados não entram. Mês sem plano vem com zeros.',
+        tags: ['installments'],
+        params: WsParams,
+        querystring: ProjectionQuery,
+        response: {
+          200: Projection,
+          ...errorResponses(400, 401, 404, 429),
+        },
+      },
+    },
+    (req) => withWorkspace(req, ({ tx, ws }) => service.getProjection(tx, ws.id, req.query)),
   );
 
   done();
