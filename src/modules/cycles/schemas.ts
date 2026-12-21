@@ -812,3 +812,57 @@ export const SettleStatementBody = z
   });
 
 export type SettleStatementInput = z.output<typeof SettleStatementBody>;
+
+/** Resposta de `GET {ws}/cycles/{id}/people-balances` (BE-104). */
+export const CyclePeopleBalances = z
+  .object({
+    items: z
+      .array(
+        z.object({
+          person_id: uuid,
+          name: z.string(),
+          owed_cents: z.number().int().describe('Soma das partes dela nos lançamentos do ciclo.'),
+          settled_cents: z.number().int().describe('Soma dos acertos dela no ciclo.'),
+          balance_cents: z
+            .number()
+            .int()
+            .describe('Devido − acertado neste ciclo. Positivo: ela ainda me deve.'),
+          previous_balance_cents: z
+            .number()
+            .int()
+            .describe('Soma dos saldos dela nos ciclos com `reference_month` anterior.'),
+        }),
+      )
+      .describe(
+        'Pessoas com partes ou acertos no ciclo, ou com saldo anterior (arquivadas também; "eu" ' +
+          'nunca), por `balance_cents + previous_balance_cents` decrescente e nome.',
+      ),
+  })
+  .meta({
+    id: 'CyclePeopleBalances',
+    description: 'Quanto cada pessoa me deve neste ciclo e o que ficou de ciclos anteriores.',
+    examples: [
+      {
+        items: [
+          {
+            person_id: 'a1000000-0000-4000-8000-000000000002',
+            name: 'Parceira',
+            owed_cents: 68210,
+            settled_cents: 20000,
+            balance_cents: 48210,
+            previous_balance_cents: 50000,
+          },
+          {
+            person_id: 'a1000000-0000-4000-8000-000000000003',
+            name: 'Mãe',
+            owed_cents: 31540,
+            settled_cents: 0,
+            balance_cents: 31540,
+            previous_balance_cents: 0,
+          },
+        ],
+      },
+    ],
+  });
+
+export type CyclePeopleBalancesBody = z.output<typeof CyclePeopleBalances>;

@@ -13,6 +13,7 @@ import {
   CycleList,
   CycleSuggestion,
   CycleSummary,
+  CyclePeopleBalances,
   ChecklistQuery,
   CategoryTotalsQuery,
   CategoryTotals,
@@ -166,6 +167,30 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       },
     },
     (req) => withWorkspace(req, ({ tx, ws }) => service.getCycleSummary(tx, ws.id, req.params.id)),
+  );
+
+  app.get(
+    '/v1/workspaces/:workspaceId/cycles/:id/people-balances',
+    {
+      config: { minRole: 'viewer' },
+      schema: {
+        summary: 'Saldos por pessoa no ciclo',
+        description:
+          'Para o painel do ciclo: quanto cada pessoa me deve neste ciclo (devido, acertado e ' +
+          'saldo) e o que ficou de ciclos anteriores (`previous_balance_cents`, soma dos saldos ' +
+          'nos ciclos com mês de referência anterior). Pessoas sem partes nem acertos no ciclo e ' +
+          'sem saldo anterior não aparecem; arquivadas com saldo aparecem; "eu" nunca. Ciclo que ' +
+          'não existe no workspace dá `404 NOT_FOUND`.',
+        tags: ['settlements'],
+        params: WsIdParams,
+        response: {
+          200: CyclePeopleBalances,
+          ...errorResponses(400, 401, 404, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) => service.getCyclePeopleBalances(tx, ws.id, req.params.id)),
   );
 
   app.get(
