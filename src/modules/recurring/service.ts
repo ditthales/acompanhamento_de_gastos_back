@@ -8,12 +8,15 @@ import { applyRecurring } from './apply.js';
 import {
   findTemplate,
   insertTemplate,
+  listTemplates as listTemplateRows,
   listWritableCycleIds,
   type TemplateRow,
 } from './repository.js';
 import type {
   CreateRecurringTemplateInput,
   CreateRecurringTemplateResultBody,
+  ListRecurringTemplatesInput,
+  RecurringTemplateListBody,
   RecurringTemplateBody,
 } from './schemas.js';
 
@@ -99,4 +102,26 @@ export async function createTemplate(
   const row = (await findTemplate(tx, workspaceId, id))!;
   const month = await currentReferenceMonth(tx, workspaceId);
   return { template: toTemplateBody(row, month), generated_transactions: generated };
+}
+
+/**
+ * Lista os modelos (BE-090). `totals` soma, por tipo, os ativos agora (não arquivados e com o mês
+ * do ciclo aberto no intervalo), independente dos filtros.
+ */
+export async function listTemplates(
+  tx: Tx,
+  workspaceId: string,
+  query: ListRecurringTemplatesInput,
+): Promise<RecurringTemplateListBody> {
+  const month = await currentReferenceMonth(tx, workspaceId);
+  const all = (
+    await listTemplateRows(tx, workspaceId, { includeArchived: query.include_archived })
+  ).map((row) => toTemplateBody(row, month));
+
+  const totals = { income_cents: 0, expense_cents: 0 };
+  for (const t of all) {
+    if (t.is_active_now)
+      totals[t.type === 'income' ? 'income_cents' : 'expense_cents'] += t.amount_cents;
+  }
+  return { items: query.type ? all.filter((t) => t.type === query.type) : all, totals };
 }
