@@ -4,6 +4,7 @@
 import type { Tx } from '../../db/tx.js';
 import { dayInCycle, monthsBetween, type IsoDate } from '../../lib/dates.js';
 import { replaceShares } from '../split-rules/shares.js';
+import { amountOf } from './amounts.js';
 import {
   insertInstallment,
   listCyclesToSync,
@@ -62,7 +63,7 @@ export function desiredInstallment(
     category_id: plan.category_id,
     split_rule_id: plan.split_rule_id,
     description: plan.description,
-    amount_cents: plan.installment_amount_cents,
+    amount_cents: amountOf(plan, n),
     installment_plan_id: plan.id,
     installment_number: n,
     occurred_on: n === 1 && purchaseInCycle ? plan.purchase_date! : cycle.start_date,

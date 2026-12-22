@@ -17,11 +17,16 @@ export const InstallmentPlanStatus = z
       ),
     current_number: int.nullable().describe('Parcela do mês; `null` fora do intervalo.'),
     remaining: int.describe('Parcelas que faltam depois da atual (todas, em `not_started`).'),
-    outstanding_cents: int.describe('Saldo devedor: `remaining × installment_amount_cents`.'),
+    outstanding_cents: int.describe(
+      'Saldo devedor: a soma das parcelas que faltam depois da atual (todas, em `not_started`).',
+    ),
     my_ratio: z
       .number()
       .describe('Minha proporção pela regra: 1 sem regra, 0 numa regra sem "eu" ("100% Mãe").'),
-    my_installment_cents: int.describe('`round(installment_amount_cents × my_ratio)`.'),
+    my_installment_cents: int.describe(
+      'Minha parte da parcela do mês: `round(parcela × my_ratio)`. Fora do intervalo, usa ' +
+        '`installment_amount_cents`.',
+    ),
     my_outstanding_cents: int.describe('`round(outstanding_cents × my_ratio)`.'),
     responsibility: z
       .enum(['mine', 'shared', 'others'])
@@ -39,10 +44,15 @@ export const InstallmentPlan = z
     category_id: uuid.nullable(),
     split_rule_id: uuid.nullable().describe('`null` = 100% meu.'),
     installment_amount_cents: int.describe('Valor de cada parcela, em centavos.'),
+    first_installment_amount_cents: int
+      .nullable()
+      .describe('Valor da primeira parcela, quando ela é diferente das outras; `null` = igual.'),
     installments_count: int.describe('Total de parcelas (1 a 480).'),
     first_reference_month: date.describe('Mês da parcela 1 (dia 1).'),
     last_reference_month: date.describe('Mês da última parcela (dia 1).'),
-    total_amount_cents: int.nullable().describe('Valor da compra, informativo.'),
+    total_amount_cents: int
+      .nullable()
+      .describe('Valor da compra: a soma das parcelas. `null` se só a parcela foi informada.'),
     purchase_date: date.nullable(),
     cancelled_at: timestamp.nullable().describe('Quitado antecipadamente ou cancelado.'),
     status: InstallmentPlanStatus,
@@ -58,7 +68,8 @@ export const InstallmentPlan = z
         account_name: 'Inter',
         category_id: 'd3000000-0000-4000-8000-000000000004',
         split_rule_id: null,
-        installment_amount_cents: 28063,
+        installment_amount_cents: 28062,
+        first_installment_amount_cents: 28069,
         installments_count: 12,
         first_reference_month: '2026-07-01',
         last_reference_month: '2027-06-01',
@@ -70,10 +81,10 @@ export const InstallmentPlan = z
           state: 'active',
           current_number: 6,
           remaining: 6,
-          outstanding_cents: 168378,
+          outstanding_cents: 168372,
           my_ratio: 1,
-          my_installment_cents: 28063,
-          my_outstanding_cents: 168378,
+          my_installment_cents: 28062,
+          my_outstanding_cents: 168372,
           responsibility: 'mine',
         },
       },
@@ -107,12 +118,18 @@ export const CreateInstallmentPlanBody = z
       .describe('Número de parcelas, 1 a 480.'),
     installment_amount_cents: positiveCents
       .optional()
-      .describe('Valor de cada parcela. Este ou `total_amount_cents`.'),
+      .describe('Valor de cada parcela. Este ou `total_amount_cents`; os dois precisam bater.'),
+    first_installment_amount_cents: positiveCents
+      .optional()
+      .describe(
+        'Valor da primeira parcela, se a loja cobra um diferente. Com o total, as outras dividem ' +
+          'o resto em partes iguais; com `installment_amount_cents`, o total é calculado.',
+      ),
     total_amount_cents: positiveCents
       .optional()
       .describe(
-        'Valor da compra. Sozinho, a parcela é `round(total / installments_count)`; a diferença ' +
-          'de centavos não é distribuída.',
+        'Valor da compra. Sozinho, a parcela é o total ÷ `installments_count` para baixo, e a ' +
+          'primeira leva a diferença: R$ 100,00 em 3x = 33,34 + 33,33 + 33,33.',
       ),
     first_reference_month: month
       .optional()
@@ -272,6 +289,7 @@ export const InstallmentPlanDetail = InstallmentPlan.extend({
       category_id: 'd3000000-0000-4000-8000-000000000004',
       split_rule_id: null,
       installment_amount_cents: 28063,
+      first_installment_amount_cents: null,
       installments_count: 4,
       first_reference_month: '2026-11-01',
       last_reference_month: '2027-02-01',
@@ -335,12 +353,17 @@ export const UpdateInstallmentPlanBody = z
     category_id: CreateInstallmentPlanBody.shape.category_id,
     split_rule_id: CreateInstallmentPlanBody.shape.split_rule_id,
     installments_count: CreateInstallmentPlanBody.shape.installments_count,
-    installment_amount_cents: positiveCents.describe('Valor de cada parcela.'),
+    installment_amount_cents: positiveCents.describe(
+      'Valor de cada parcela. Sem `first_installment_amount_cents`, todas ficam iguais.',
+    ),
+    first_installment_amount_cents: positiveCents.describe(
+      'Valor da primeira parcela. Sozinho, as outras dividem o resto do total do plano.',
+    ),
     total_amount_cents: positiveCents
       .nullable()
       .describe(
-        'Valor da compra (informativo). Sem `installment_amount_cents` no mesmo corpo, a parcela ' +
-          'é recalculada: `round(total / installments_count)`. `null` apaga.',
+        'Valor da compra. Recalcula as parcelas como no `POST`. Sem ele, mudar a parcela ou a ' +
+          'quantidade ajusta o total do plano para a soma. `null` apaga.',
       ),
     first_reference_month: month.describe(
       'Mês da parcela 1 (dia 1). Mudar renumera as parcelas dos ciclos abertos e planejados.',
