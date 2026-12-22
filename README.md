@@ -140,6 +140,13 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   de divisão que poria um terceiro num lançamento pago por outra pessoa não muda nada e dá
   `422 third_party_share`, com `transaction_ids`. Código: `validatePaidBy` em
   `src/modules/transactions/refs.ts` e `updateSplitRule` em `src/modules/split-rules/service.ts`.
+- **D-005 · Fechar o ciclo passa o saldo das pessoas para o seguinte (BE-113).** O saldo de cada
+  pessoa, positivo ou negativo, vai para o próximo ciclo não fechado; sem ele, passa quando o
+  próximo for criado (`generated.carryovers`). A resposta do fechamento traz `carryovers`, e as
+  pessoas saem de `pending_items`, mesmo sem próximo ciclo (`to_cycle: null`). Reabrir desfaz a
+  passagem, ou dá `422 carryover_in_closed_cycle` se o destino já fechou. Criar, abrir, fechar e
+  reabrir ciclos do mesmo espaço rodam um de cada vez (`pg_advisory_xact_lock`). Muda BE-052,
+  BE-055, BE-056 e BE-057. Código: `src/modules/cycles/carryover.ts`.
 
 ## Testes
 

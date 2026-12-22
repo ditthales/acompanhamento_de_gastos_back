@@ -102,9 +102,9 @@ export async function findCycleWithNeighbors(
 export async function findOpenCycleForUpdate(
   tx: Tx,
   workspaceId: string,
-): Promise<{ id: string } | undefined> {
-  const { rows } = await tx.query<{ id: string }>(
-    `SELECT id FROM cycles WHERE workspace_id = $1 AND status = 'open' FOR UPDATE`,
+): Promise<CycleRow | undefined> {
+  const { rows } = await tx.query<CycleRow>(
+    `SELECT ${CYCLE_COLUMNS} FROM cycles WHERE workspace_id = $1 AND status = 'open' FOR UPDATE`,
     [workspaceId],
   );
   return rows[0];
@@ -213,7 +213,8 @@ export async function listCategoryTotals(
 }
 
 /** Item do checklist do ciclo (BE-059), já com os campos extras de cada `item_kind`. */
-export interface ChecklistItemRow extends PendingItemRow {
+export interface ChecklistItemRow extends Omit<PendingItemRow, 'item_kind'> {
+  item_kind: 'statement' | 'transaction' | 'receivable' | 'payable';
   is_settled: boolean;
   account_id: string | null;
   settled_amount_cents: number | null;
@@ -258,7 +259,7 @@ export async function listChecklistItems(
 
 /** Item pendente do checklist do ciclo (BE-056). */
 export interface PendingItemRow {
-  item_kind: 'statement' | 'transaction' | 'receivable' | 'payable';
+  item_kind: 'statement' | 'transaction';
   item_id: string;
   label: string;
   type: 'expense' | 'income';
@@ -270,7 +271,8 @@ export interface PendingItemRow {
 
 /**
  * Itens do checklist do ciclo ainda não quitados (`NOT is_settled` na view `cycle_checklist`):
- * receitas primeiro, depois por vencimento e nome.
+ * receitas primeiro, depois por vencimento e nome. O saldo das pessoas não entra: ele passa para o
+ * ciclo seguinte e vem em `carryovers` (BE-113).
  */
 export async function listPendingItems(
   tx: Tx,
@@ -282,6 +284,7 @@ export async function listPendingItems(
             amount_cents::int8 AS amount_cents, pending_cents::int8 AS pending_cents
        FROM cycle_checklist
       WHERE workspace_id = $1 AND cycle_id = $2 AND NOT is_settled
+        AND item_kind IN ('statement', 'transaction')
       ORDER BY type DESC, due_date NULLS LAST, label, item_id`,
     [workspaceId, cycleId],
   );
