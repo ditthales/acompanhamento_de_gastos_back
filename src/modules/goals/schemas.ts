@@ -1,6 +1,14 @@
 // Schemas Zod de entrada e saída: fonte única para validação, tipos e OpenAPI.
 import { z } from 'zod';
-import { boolQuery, cents, color, date, positiveCents, uuid } from '../../lib/schemas.js';
+import {
+  boolQuery,
+  cents,
+  color,
+  date,
+  positiveCents,
+  uuid,
+  WsIdParams,
+} from '../../lib/schemas.js';
 
 const int = z.number().int();
 
@@ -275,3 +283,45 @@ export const GoalMovementList = z
   });
 
 export type MovementListBody = z.output<typeof GoalMovementList>;
+
+export const GoalPlanParams = WsIdParams.extend({ goalId: uuid });
+
+/** Corpo de `PUT {ws}/cycles/{id}/goals/{goalId}/plan` (BE-126). */
+export const PutGoalPlanBody = z
+  .strictObject({
+    planned_cents: cents
+      .nonnegative('must be greater than or equal to 0')
+      .describe('Quanto aportar neste ciclo. 0: neste ciclo não vou guardar.'),
+  })
+  .meta({
+    id: 'PutGoalPlan',
+    description: 'Aporte planejado da reserva num ciclo.',
+    examples: [{ planned_cents: 0 }],
+  });
+
+export type PutGoalPlanInput = z.output<typeof PutGoalPlanBody>;
+
+/** Resposta de `PUT {ws}/cycles/{id}/goals/{goalId}/plan` (BE-126). */
+export const GoalPlan = z
+  .object({
+    goal_id: uuid,
+    cycle_id: uuid,
+    planned_cents: int.describe('Aporte planejado para o ciclo.'),
+    deposited_cents: int.describe('Quanto já foi aportado no ciclo.'),
+    pending_cents: int.describe('O que falta do planejado. Já aportado: 0.'),
+  })
+  .meta({
+    id: 'GoalPlan',
+    description: 'O planejado de uma reserva num ciclo e quanto dele já foi aportado.',
+    examples: [
+      {
+        goal_id: goalExample.id,
+        cycle_id: movementExample.cycle_id,
+        planned_cents: 30000,
+        deposited_cents: 10000,
+        pending_cents: 20000,
+      },
+    ],
+  });
+
+export type GoalPlanBody = z.output<typeof GoalPlan>;

@@ -1,6 +1,17 @@
 // Aporte planejado de cada reserva em cada ciclo (`goal_cycle_plans`).
 import type { Tx } from '../../db/tx.js';
-import { deleteOpenPlans, listOpenCycleDeposits, upsertPlan, type GoalRow } from './repository.js';
+import { businessRule, notFound } from '../../lib/errors.js';
+import { writableCycle } from '../cycles/agreement.js';
+import {
+  deleteOpenPlans,
+  findCyclePlan,
+  findGoalForUpdate,
+  insertCyclePlans,
+  listOpenCycleDeposits,
+  upsertPlan,
+  type GoalRow,
+} from './repository.js';
+import type { GoalPlanBody, PutGoalPlanInput } from './schemas.js';
 
 /**
  * Planejado de cada ciclo não fechado, em ordem de mês: o aporte mensal, sem passar do que falta
@@ -39,4 +50,40 @@ export async function applyGoalToOpenCycles(
   for (const [i, cycle] of cycles.entries()) {
     if (planned[i]! > 0) await upsertPlan(tx, workspaceId, goal.id, cycle.id, planned[i]!);
   }
+}
+
+/**
+ * Aporte de cada reserva ativa no ciclo recém-criado (BE-126); devolve quantas entraram. Roda com
+ * as mudanças de estado dos ciclos travadas (`lockCycleTransitions`), como em `createCycle`.
+ */
+export async function applyGoalPlans(
+  tx: Tx,
+  { wsId, cycleId }: { wsId: string; cycleId: string },
+): Promise<number> {
+  return insertCyclePlans(tx, wsId, cycleId);
+}
+
+/**
+ * `PUT {ws}/cycles/{id}/goals/{goalId}/plan` (BE-126): muda o planejado só daquele ciclo; os
+ * outros ficam como estão. Vale qualquer valor a partir de 0, mesmo acima do que falta.
+ */
+export async function putGoalPlan(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+  goalId: string,
+  input: PutGoalPlanInput,
+): Promise<GoalPlanBody> {
+  const goal = await findGoalForUpdate(tx, workspaceId, goalId);
+  if (!goal) throw notFound();
+  await writableCycle(tx, workspaceId, cycleId);
+  if (goal.archived_at) throw businessRule('archived_reference', { field: 'goal_id' });
+  await upsertPlan(tx, workspaceId, goalId, cycleId, input.planned_cents);
+  const plan = await findCyclePlan(tx, workspaceId, goalId, cycleId);
+  return {
+    goal_id: goalId,
+    cycle_id: cycleId,
+    ...plan,
+    pending_cents: Math.max(plan.planned_cents - plan.deposited_cents, 0),
+  };
 }

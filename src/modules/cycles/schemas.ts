@@ -292,6 +292,10 @@ export const CreatedCycle = z
           .number()
           .int()
           .describe('Parcelas de parcelamentos que caem no mês.'),
+        goal_contributions: z
+          .number()
+          .int()
+          .describe('Reservas com aporte planejado para o ciclo.'),
         carryovers: z
           .number()
           .int()
@@ -301,7 +305,7 @@ export const CreatedCycle = z
   })
   .meta({
     id: 'CreatedCycle',
-    description: 'Ciclo criado, com as faturas, recorrentes e parcelas geradas.',
+    description: 'Ciclo criado, com as faturas, recorrentes, parcelas e aportes gerados.',
     examples: [
       {
         cycle: {
@@ -319,6 +323,7 @@ export const CreatedCycle = z
           statements: 6,
           recurring_transactions: 9,
           installment_transactions: 23,
+          goal_contributions: 1,
           carryovers: 2,
         },
       },
@@ -435,13 +440,13 @@ const pendingCents = z
 export const PendingItem = z
   .object({
     item_kind: z
-      .enum(['statement', 'transaction'])
+      .enum(['statement', 'transaction', 'goal_contribution'])
       .describe(
-        '`statement` (fatura de cartão) ou `transaction` (conta, empréstimo ou receita fora do ' +
-          'cartão).',
+        '`statement` (fatura de cartão), `transaction` (conta, empréstimo ou receita fora do ' +
+          'cartão) ou `goal_contribution` (aporte numa reserva).',
       ),
-    item_id: uuid.describe('Id da fatura ou do lançamento, conforme `item_kind`.'),
-    label: z.string().describe('Nome do cartão ou descrição do lançamento.'),
+    item_id: uuid.describe('Id da fatura, do lançamento ou da reserva, conforme `item_kind`.'),
+    label: z.string().describe('Nome do cartão, descrição do lançamento ou nome da reserva.'),
     type: z.enum(['expense', 'income']).describe('`expense` (a pagar) ou `income` (a receber).'),
     due_date: date.nullable().describe('Vencimento, quando houver.'),
     amount_cents: z
@@ -494,8 +499,9 @@ export const ClosedCycle = z
     pending_items: z
       .array(PendingItem)
       .describe(
-        'Faturas e lançamentos não quitados do ciclo. Não impedem o fechamento; o frontend ' +
-          'avisa. Receitas primeiro, depois por vencimento. O saldo das pessoas e a fatura paga ' +
+        'Faturas, lançamentos e aportes não quitados do ciclo. Não impedem o fechamento; o ' +
+          'frontend avisa. Receitas primeiro, depois por vencimento. O aporte não feito não ' +
+          'passa para o ciclo seguinte. O saldo das pessoas e a fatura paga ' +
           'em parte vêm em `carryovers`; a fatura sem pagamento registrado fica aqui.',
       ),
     carryovers: z

@@ -280,7 +280,7 @@ export async function listChecklistItems(
 
 /** Item pendente do checklist do ciclo (BE-056). */
 export interface PendingItemRow {
-  item_kind: 'statement' | 'transaction';
+  item_kind: 'statement' | 'transaction' | 'goal_contribution';
   item_id: string;
   label: string;
   type: 'expense' | 'income';
@@ -305,7 +305,7 @@ export async function listPendingItems(
             pending_cents::int8 AS amount_cents, pending_cents::int8 AS pending_cents
        FROM cycle_checklist
       WHERE workspace_id = $1 AND cycle_id = $2 AND NOT is_settled
-        AND (item_kind = 'transaction'
+        AND (item_kind IN ('transaction', 'goal_contribution')
              OR item_kind = 'statement' AND item_id IN (
                   SELECT id FROM statement_totals
                    WHERE workspace_id = $1 AND cycle_id = $2 AND status = 'open'))
