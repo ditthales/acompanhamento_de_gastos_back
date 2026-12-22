@@ -224,6 +224,7 @@ export interface ChecklistItemRow extends Omit<PendingItemRow, 'item_kind'> {
   settled_cents: number | null;
   agreed_cents: number | null;
   carried_in_cents: number | null;
+  carried_out_cents: number | null;
   forecast_in_cents: number | null;
 }
 
@@ -246,7 +247,8 @@ export async function listChecklistItems(
             s.settled_amount_cents, s.status AS statement_status,
             t.category_id,
             e.owed_cents::int8 AS owed_cents, e.settled_cents::int8 AS settled_cents,
-            e.agreed_cents, e.carried_in_cents::int8 AS carried_in_cents,
+            e.agreed_cents, COALESCE(s.carried_in_cents, e.carried_in_cents)::int8 AS carried_in_cents,
+            s.carried_out_cents,
             e.forecast_in_cents::int8 AS forecast_in_cents
        FROM cycle_checklist k
        LEFT JOIN statement_totals s ON k.item_kind = 'statement' AND s.id = k.item_id
@@ -277,9 +279,8 @@ export interface PendingItemRow {
 
 /**
  * Itens do checklist do ciclo ainda não quitados (`NOT is_settled` na view `cycle_checklist`):
- * receitas primeiro, depois por vencimento e nome. `amount_cents` é o que falta, e não o valor
- * cheio, para a fatura paga em parte (BE-116). O saldo das pessoas não entra: ele passa para o
- * ciclo seguinte e vem em `carryovers` (BE-113).
+ * receitas primeiro, depois por vencimento e nome. O saldo das pessoas (BE-113) e a fatura paga em parte (BE-117)
+ * não entram: passam para o ciclo seguinte e vêm em `carryovers`.
  */
 export async function listPendingItems(
   tx: Tx,
@@ -291,7 +292,10 @@ export async function listPendingItems(
             pending_cents::int8 AS amount_cents, pending_cents::int8 AS pending_cents
        FROM cycle_checklist
       WHERE workspace_id = $1 AND cycle_id = $2 AND NOT is_settled
-        AND item_kind IN ('statement', 'transaction')
+        AND (item_kind = 'transaction'
+             OR item_kind = 'statement' AND item_id IN (
+                  SELECT id FROM statement_totals
+                   WHERE workspace_id = $1 AND cycle_id = $2 AND status = 'open'))
       ORDER BY type DESC, due_date NULLS LAST, label, item_id`,
     [workspaceId, cycleId],
   );
@@ -623,7 +627,8 @@ export async function currentReferenceMonth(tx: Tx, workspaceId: string): Promis
 }
 
 /**
- * Apaga as faturas da conta em ciclos `planned` que não têm lançamento (não excluído) dela
+ * Apaga as faturas da conta em ciclos `planned` que não têm lançamento (não excluído) dela nem
+ * resto da fatura anterior (BE-117)
  * (BE-034: a conta foi arquivada e não deve aparecer no checklist dos próximos ciclos). Faturas
  * de ciclos `open`/`closed`, ou com lançamento, ficam.
  */
@@ -639,7 +644,9 @@ export async function deleteEmptyPlannedStatements(
         AND c.workspace_id = s.workspace_id AND c.id = s.cycle_id AND c.status = 'planned'
         AND NOT EXISTS (SELECT 1 FROM transactions t
                          WHERE t.workspace_id = s.workspace_id AND t.account_id = s.account_id
-                           AND t.cycle_id = s.cycle_id AND t.deleted_at IS NULL)`,
+                           AND t.cycle_id = s.cycle_id AND t.deleted_at IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM balance_carryovers k
+                         WHERE k.account_id = s.account_id AND k.to_cycle_id = s.cycle_id)`,
     [workspaceId, accountId],
   );
 }

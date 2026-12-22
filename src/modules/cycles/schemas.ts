@@ -295,7 +295,7 @@ export const CreatedCycle = z
         carryovers: z
           .number()
           .int()
-          .describe('Saldos de pessoas trazidos de ciclos fechados anteriores.'),
+          .describe('Saldos de pessoas e restos de fatura trazidos de ciclos fechados anteriores.'),
       })
       .describe('Contadores do que o ciclo novo ganhou.'),
   })
@@ -452,24 +452,37 @@ export const PendingItem = z
   })
   .meta({ id: 'PendingItem', description: 'Item do checklist do ciclo ainda não quitado.' });
 
+const carryoverTarget = z
+  .object({ id: uuid, label: z.string() })
+  .nullable()
+  .describe('Ciclo que recebe; `null` se ainda não existe (passa quando ele for criado).');
+
 /** Saldo que passa de um ciclo que fecha para o seguinte (BE-113). */
 export const CycleCarryover = z
-  .object({
-    kind: z.literal('person').describe('`person`: saldo de uma pessoa.'),
-    person_id: uuid.describe('A pessoa.'),
-    label: z.string().describe('Nome da pessoa.'),
-    amount_cents: z
-      .number()
-      .int()
-      .describe('Valor que passa. Positivo: ela me deve. Negativo: eu devo a ela.'),
-    to_cycle: z
-      .object({ id: uuid, label: z.string() })
-      .nullable()
-      .describe('Ciclo que recebe; `null` se ainda não existe (passa quando ele for criado).'),
-  })
+  .discriminatedUnion('kind', [
+    z.object({
+      kind: z.literal('person').describe('Saldo de uma pessoa.'),
+      person_id: uuid.describe('A pessoa.'),
+      label: z.string().describe('Nome da pessoa.'),
+      amount_cents: z
+        .number()
+        .int()
+        .describe('Valor que passa. Positivo: ela me deve. Negativo: eu devo a ela.'),
+      to_cycle: carryoverTarget,
+    }),
+    z.object({
+      kind: z.literal('statement').describe('Resto de uma fatura paga em parte.'),
+      account_id: uuid.describe('O cartão.'),
+      label: z.string().describe('Nome do cartão.'),
+      amount_cents: z.number().int().describe('O que falta pagar, que entra na fatura seguinte.'),
+      to_cycle: carryoverTarget,
+    }),
+  ])
   .meta({
     id: 'CycleCarryover',
-    description: 'Saldo que passa de um ciclo que fecha para o próximo não fechado.',
+    description:
+      'O que passa de um ciclo que fecha para o próximo não fechado: o saldo de uma pessoa ou o ' +
+      'resto de uma fatura paga em parte.',
   });
 
 export type CycleCarryoverBody = z.output<typeof CycleCarryover>;
@@ -482,12 +495,12 @@ export const ClosedCycle = z
       .array(PendingItem)
       .describe(
         'Faturas e lançamentos não quitados do ciclo. Não impedem o fechamento; o frontend ' +
-          'avisa. Receitas primeiro, depois por vencimento. O saldo das pessoas vem em ' +
-          '`carryovers`.',
+          'avisa. Receitas primeiro, depois por vencimento. O saldo das pessoas e a fatura paga ' +
+          'em parte vêm em `carryovers`; a fatura sem pagamento registrado fica aqui.',
       ),
     carryovers: z
       .array(CycleCarryover)
-      .describe('Saldos das pessoas que passam para o ciclo seguinte, por nome.'),
+      .describe('O que passa para o ciclo seguinte: pessoas e depois faturas, por nome.'),
   })
   .meta({
     id: 'ClosedCycle',
@@ -524,6 +537,13 @@ export const ClosedCycle = z
             person_id: 'a1000000-0000-4000-8000-000000000002',
             label: 'Laís',
             amount_cents: 90000,
+            to_cycle: { id: 'e4000000-0000-4000-8000-000000000001', label: 'dez-26-jan-27' },
+          },
+          {
+            kind: 'statement',
+            account_id: 'c2000000-0000-4000-8000-000000000001',
+            label: 'Inter',
+            amount_cents: 6000,
             to_cycle: { id: 'e4000000-0000-4000-8000-000000000001', label: 'dez-26-jan-27' },
           },
         ],
@@ -583,6 +603,18 @@ export const ChecklistQuery = z.strictObject({
 
 export type ChecklistQueryInput = z.output<typeof ChecklistQuery>;
 
+/** O que veio da fatura anterior e o que passou para a seguinte (BE-117). */
+const statementCarryFields = {
+  carried_in_cents: z
+    .number()
+    .int()
+    .describe('Resto da fatura anterior, já somado em `amount_cents`. Não é lançamento.'),
+  carried_out_cents: z
+    .number()
+    .int()
+    .describe('Resto que passou para a fatura seguinte quando o ciclo fechou.'),
+};
+
 const checklistBase = {
   item_id: uuid,
   label: z.string().describe('Nome do cartão, descrição do lançamento ou nome da pessoa.'),
@@ -606,6 +638,7 @@ export const ChecklistStatementItem = z
       .nullable()
       .describe('Total já pago; `null` se não há pagamento registrado.'),
     status: StatementStatus,
+    ...statementCarryFields,
   })
   .meta({
     id: 'ChecklistStatementItem',
@@ -731,6 +764,8 @@ export const CycleChecklist = z
             account_id: 'c2000000-0000-4000-8000-000000000001',
             settled_amount_cents: null,
             status: 'open',
+            carried_in_cents: 0,
+            carried_out_cents: 0,
           },
           {
             item_kind: 'transaction',
@@ -902,7 +937,9 @@ export const Statement = z
     amount_cents: z
       .number()
       .int()
-      .describe('Soma das despesas do cartão no ciclo (estornos reduzem); 0 sem lançamentos.'),
+      .describe(
+        'Soma das despesas do cartão no ciclo (estornos reduzem), mais `carried_in_cents`.',
+      ),
     transactions_count: z.number().int().describe('Quantidade de lançamentos somados.'),
     settled_at: z.iso
       .datetime({ offset: true })
@@ -920,6 +957,7 @@ export const Statement = z
         'O que falta pagar: valor − pago, nunca menor que 0. Sem pagamento, o valor da fatura.',
       ),
     status: StatementStatus,
+    ...statementCarryFields,
   })
   .meta({
     id: 'Statement',
@@ -937,6 +975,8 @@ export const Statement = z
         settled_amount_cents: null,
         pending_cents: 412350,
         status: 'open',
+        carried_in_cents: 0,
+        carried_out_cents: 0,
       },
       {
         id: '60000000-0000-4000-8000-000000000002',
@@ -950,6 +990,8 @@ export const Statement = z
         settled_amount_cents: 10000,
         pending_cents: 5000,
         status: 'partial',
+        carried_in_cents: 0,
+        carried_out_cents: 0,
       },
     ],
   });

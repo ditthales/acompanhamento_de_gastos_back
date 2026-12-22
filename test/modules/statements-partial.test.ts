@@ -210,18 +210,19 @@ describe('fatura paga em parte ou com compra depois do pagamento (BE-116)', () =
     expect(await pending()).toBe(2);
   });
 
-  it('fechar o ciclo lista o que falta, e não o valor cheio', async () => {
+  it('fechar o ciclo mostra só o que falta, e não o valor cheio (BE-117: em carryovers)', async () => {
     const s = await setup();
     await settle(s, 4000);
 
-    const { pending_items } = await call<{ pending_items: object[] }>(
+    const body = await call<{ pending_items: object[]; carryovers: object[] }>(
       s,
       'POST',
       `/cycles/${s.cycle.id}/close?dry_run=true`,
     );
 
-    expect(pending_items).toEqual([
-      expect.objectContaining({ item_id: s.id, amount_cents: 6000, pending_cents: 6000 }),
+    expect(body.pending_items).toEqual([]);
+    expect(body.carryovers).toEqual([
+      expect.objectContaining({ kind: 'statement', account_id: s.card.id, amount_cents: 6000 }),
     ]);
   });
 

@@ -129,6 +129,8 @@ describe('GET {ws}/cycles/{id}/statements (BE-061)', () => {
         settled_amount_cents: null,
         pending_cents: 412350,
         status: 'open',
+        carried_in_cents: 0,
+        carried_out_cents: 0,
       },
       {
         id: s.sNubank,
@@ -142,6 +144,8 @@ describe('GET {ws}/cycles/{id}/statements (BE-061)', () => {
         settled_amount_cents: null,
         pending_cents: 0,
         status: 'open',
+        carried_in_cents: 0,
+        carried_out_cents: 0,
       },
       {
         id: s.sC6,
@@ -155,6 +159,8 @@ describe('GET {ws}/cycles/{id}/statements (BE-061)', () => {
         settled_amount_cents: 41000,
         pending_cents: 0,
         status: 'paid',
+        carried_in_cents: 0,
+        carried_out_cents: 0,
       },
     ]);
   });

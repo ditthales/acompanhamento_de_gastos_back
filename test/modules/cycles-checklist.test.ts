@@ -168,6 +168,8 @@ describe('GET {ws}/cycles/{id}/checklist (BE-059)', () => {
           account_id: s.inter.id,
           settled_amount_cents: null,
           status: 'open',
+          carried_in_cents: 0,
+          carried_out_cents: 0,
         },
         {
           item_kind: 'transaction',

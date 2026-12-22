@@ -75,8 +75,8 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
           'obrigatório: o ciclo começa no dia seguinte ao fim do anterior (ou no próprio mês, se ' +
           'for o primeiro), termina um mês depois menos um dia e ganha o nome das abas. Na mesma ' +
           'transação, cria uma fatura por cartão ativo, os lançamentos dos recorrentes ativos no ' +
-          'mês e as parcelas que caem nele, e traz os saldos das pessoas que ficaram em ciclos ' +
-          'fechados anteriores; `generated` traz os contadores. `status: "open"` com ' +
+          'mês e as parcelas que caem nele, e traz os saldos das pessoas e os restos de fatura ' +
+          'que ficaram em ciclos fechados anteriores; `generated` traz os contadores. `status: "open"` com ' +
           'outro ciclo aberto dá `409 OPEN_CYCLE_EXISTS`, a menos que `close_current: true`, que ' +
           'fecha o atual. Datas que cruzam outro ciclo dão `409 CYCLE_OVERLAP`; mês repetido, ' +
           '`409 REFERENCE_MONTH_TAKEN`. Devolve `201` com o cabeçalho `Location`.',
@@ -270,7 +270,8 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         description:
           'As faturas dos cartões no ciclo, com valor e situação. `amount_cents` soma as ' +
           'despesas não excluídas do cartão no ciclo (estornos reduzem; receitas, como cashback, ' +
-          'não entram) e `transactions_count` conta esses lançamentos. Fatura sem lançamentos ' +
+          'não entram) e o resto da fatura anterior (`carried_in_cents`); `transactions_count` conta só ' +
+          'os lançamentos. Fatura sem lançamentos ' +
           'vem com 0. Pela ordem das contas. Ciclo que não existe no workspace dá ' +
           '`404 NOT_FOUND`.',
         tags: ['cycles'],
@@ -319,8 +320,8 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         description:
           'Torna um ciclo `planned` o atual (`open`): a aba `(s)` vira `(a)`. Havendo outro ' +
           'aberto, dá `409 OPEN_CYCLE_EXISTS`, a menos que `close_current: true`, que o fecha ' +
-          'antes, na mesma transação, e passa os saldos das pessoas para o próximo ciclo não ' +
-          'fechado. Ciclo já aberto devolve `200` sem mudança. Ciclo fechado ' +
+          'antes, na mesma transação, e passa os saldos das pessoas e os restos de fatura ' +
+          'para o próximo ciclo não fechado. Ciclo já aberto devolve `200` sem mudança. Ciclo fechado ' +
           'dá `422 BUSINESS_RULE` (`issue: "use_reopen"`): use a reabertura. O corpo é opcional.',
         tags: ['cycles'],
         params: WsIdParams,
@@ -345,8 +346,9 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
           'Fecha o ciclo: ele vira somente leitura (`status: "closed"`, `closed_at`). Ciclo ' +
           '`open` ou `planned` pode ser fechado. Itens pendentes no checklist (faturas e contas ' +
           'não pagas) não impedem: a resposta traz `pending_items` para o frontend avisar. O ' +
-          'saldo de cada pessoa passa para o próximo ciclo não fechado e vem em `carryovers`; sem ' +
-          'próximo ciclo, `to_cycle` é `null` e o saldo passa quando ele for criado. Com `dry_run=true` devolve o mesmo sem fechar, para conferir antes. ' +
+          'saldo de cada pessoa e o resto de cada fatura paga em parte passam para o próximo ciclo ' +
+          'não fechado e vêm em `carryovers`; sem próximo ciclo, `to_cycle` é `null` e eles ' +
+          'passam quando ele for criado. Fatura sem pagamento registrado não passa. Com `dry_run=true` devolve o mesmo sem fechar, para conferir antes. ' +
           'Fechar um ciclo já fechado devolve `200` com o estado atual.',
         tags: ['cycles'],
         params: WsIdParams,
@@ -374,7 +376,7 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
           'volta como `planned`, não como `open`, para não disputar com o ciclo atual, e ' +
           '`closed_at` vira `null`. O frontend mostra "Reaberto" quando um ciclo `planned` é ' +
           'anterior ao `open`. Ciclo que não está fechado dá `422 BUSINESS_RULE` ' +
-          '(`issue: "not_closed"`). Os saldos de pessoas que passaram para frente voltam para ele; ' +
+          '(`issue: "not_closed"`). Os saldos e restos de fatura que passaram para frente voltam; ' +
           'se foram para um ciclo que já fechou, nada muda e dá `422 carryover_in_closed_cycle`, ' +
           'com o `cycle_id` a reabrir primeiro. Para fechar de novo, use `POST {ws}/cycles/{id}/close`.',
         tags: ['cycles'],
