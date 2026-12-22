@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { runner } from 'node-pg-migrate';
 import type { TestProject } from 'vitest/node';
+import { POSTGRES_IMAGE } from './postgres-image.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -20,7 +21,7 @@ declare module 'vitest' {
 let container: StartedPostgreSqlContainer | undefined;
 
 export async function setup(project: TestProject) {
-  container = await new PostgreSqlContainer('postgres:16')
+  container = await new PostgreSqlContainer(POSTGRES_IMAGE)
     .withCopyFilesToContainer([
       {
         source: path.join(root, 'docker/init.sql'),

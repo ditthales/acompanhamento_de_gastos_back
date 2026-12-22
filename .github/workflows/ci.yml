@@ -15,7 +15,9 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16
+        # Espelho das imagens oficiais, sem o limite de downloads do Docker Hub (BE-133).
+        # O GitHub não aceita `env` aqui: manter igual a test/postgres-image.ts.
+        image: public.ecr.aws/docker/library/postgres:16
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -28,6 +30,9 @@ jobs:
           --health-retries 30
 
     env:
+      # O Ryuk (limpeza de containers do Testcontainers) só existe no Docker Hub. O runner é
+      # descartado no fim do job, então aqui ele não faz falta.
+      TESTCONTAINERS_RYUK_DISABLED: 'true'
       PGHOST: localhost
       PGUSER: postgres
       PGPASSWORD: postgres
