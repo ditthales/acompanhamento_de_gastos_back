@@ -182,9 +182,9 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       schema: {
         summary: 'Saldos por pessoa no ciclo',
         description:
-          'Para o painel do ciclo: quanto cada pessoa me deve neste ciclo (devido, acertado e ' +
-          'saldo) e o que ficou de ciclos anteriores (`previous_balance_cents`, soma dos saldos ' +
-          'nos ciclos com mês de referência anterior). Pessoas sem partes nem acertos no ciclo e ' +
+          'Para o painel do ciclo: quanto cada pessoa me deve neste ciclo e de onde vem o valor ' +
+          '(compras, o que eu devo a ela, acertos, transferências, combinado e previsão), e o que ficou de ciclos anteriores (`previous_balance_cents`, soma dos saldos ' +
+          'nos ciclos com mês de referência anterior). Pessoas sem movimento nem previsão no ciclo e ' +
           'sem saldo anterior não aparecem; arquivadas com saldo aparecem; "eu" nunca. Ciclo que ' +
           'não existe no workspace dá `404 NOT_FOUND`.',
         tags: ['settlements'],

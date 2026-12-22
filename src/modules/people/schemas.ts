@@ -1,7 +1,7 @@
 // Schemas Zod de entrada e saída: fonte única para validação, tipos e OpenAPI.
 import { z } from 'zod';
 import { boolQuery, date, month, uuid } from '../../lib/schemas.js';
-import { CycleStatus } from '../cycles/schemas.js';
+import { CycleStatus, personCycleFields } from '../cycles/schemas.js';
 import { Settlement } from '../settlements/schemas.js';
 
 /**
@@ -215,10 +215,16 @@ const int = z.number().int();
 
 /** Query de `GET {ws}/people/{id}/balances` (BE-103). */
 export const PersonBalancesQuery = z.strictObject({
-  include_zero: boolQuery.default(false).describe('`true` inclui os ciclos com saldo 0.'),
+  include_zero: boolQuery
+    .default(false)
+    .describe(
+      '`true` inclui os ciclos com saldo 0. Ciclo com transferência ou previsão vem sempre.',
+    ),
   cycle_id: uuid
     .optional()
-    .describe('Devolve também o detalhe deste ciclo (`detail`): partes e acertos.'),
+    .describe(
+      'Devolve também o detalhe deste ciclo (`detail`): partes, o que ela pagou, acertos e transferências.',
+    ),
 });
 
 export type PersonBalancesInput = z.output<typeof PersonBalancesQuery>;
@@ -238,11 +244,7 @@ export const PersonBalances = z
           label: z.string(),
           reference_month: month,
           status: CycleStatus,
-          owed_cents: int.describe('Soma das partes dela nos lançamentos do ciclo que eu paguei.'),
-          settled_cents: int.describe('Soma dos acertos dela no ciclo.'),
-          balance_cents: int.describe(
-            'Devido − acertado − a minha parte no que ela pagou. Positivo: ela ainda me deve.',
-          ),
+          ...personCycleFields,
         }),
       )
       .describe('Ciclo a ciclo, do mais recente para o mais antigo.'),
@@ -265,6 +267,31 @@ export const PersonBalances = z
         settlements: z
           .array(Settlement)
           .describe('Os acertos dela no ciclo, do mais recente para o mais antigo.'),
+        paid_by_person: z
+          .array(
+            z.object({
+              transaction_id: uuid,
+              description: z.string(),
+              occurred_on: date,
+              amount_cents: int.describe('Valor cheio do lançamento.'),
+              my_amount_cents: int.describe('A minha parte: o que eu devo a ela por ele.'),
+            }),
+          )
+          .describe('Lançamentos do ciclo que ela pagou, por data. Somam `i_owe_cents`.'),
+        carryovers: z
+          .array(
+            z.object({
+              direction: z
+                .enum(['in', 'out'])
+                .describe('`in`: veio de `cycle` para este. `out`: passou deste para `cycle`.'),
+              cycle: z.object({ id: uuid, label: z.string() }).describe('O outro ciclo.'),
+              amount_cents: int.describe('Positivo: ela me deve. Negativo: eu devo a ela.'),
+            }),
+          )
+          .describe(
+            'Transferências de saldo do ciclo: primeiro as que chegaram, por mês, e depois a que ' +
+              'saiu. Somam `carried_in_cents` e `carried_out_cents`.',
+          ),
       })
       .optional()
       .describe('Só com `cycle_id`.'),
@@ -283,8 +310,14 @@ export const PersonBalances = z
             reference_month: '2026-12-01',
             status: 'open',
             owed_cents: 68210,
+            i_owe_cents: 0,
             settled_cents: 20000,
+            carried_in_cents: 0,
+            carried_out_cents: 0,
             balance_cents: 48210,
+            agreed_cents: null,
+            forecast_in_cents: 0,
+            pending_cents: 48210,
           },
           {
             cycle_id: 'e4000000-0000-4000-8000-000000000002',
@@ -292,8 +325,14 @@ export const PersonBalances = z
             reference_month: '2026-11-01',
             status: 'closed',
             owed_cents: 91000,
+            i_owe_cents: 0,
             settled_cents: 41000,
+            carried_in_cents: 0,
+            carried_out_cents: 0,
             balance_cents: 50000,
+            agreed_cents: null,
+            forecast_in_cents: 0,
+            pending_cents: 50000,
           },
         ],
         detail: {
@@ -308,6 +347,8 @@ export const PersonBalances = z
             },
           ],
           settlements: [],
+          paid_by_person: [],
+          carryovers: [],
         },
       },
     ],
