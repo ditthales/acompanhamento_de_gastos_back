@@ -173,6 +173,16 @@ const expectedColumns: Record<string, string[]> = {
     'notes',
     'created_at',
   ],
+  balance_carryovers: [
+    'id',
+    'workspace_id',
+    'person_id',
+    'account_id',
+    'from_cycle_id',
+    'to_cycle_id',
+    'amount_cents',
+    'created_at',
+  ],
 };
 
 const expectedViews = [
@@ -187,6 +197,7 @@ const expectedFunctions = [
   'assert_cycle_open',
   'bootstrap_user',
   'current_app_user',
+  'guard_carryover_target',
   'guard_cycle_closed',
   'installment_status',
   'is_member',
