@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import splitCases from '../fixtures/split-cases.json' with { type: 'json' };
 import {
   divRoundHalfAwayFromZero,
   splitAmount,
   weightsFromRule,
   type RuleParticipant,
+  type SplitMethodName,
   type Weight,
 } from '../../src/lib/money.js';
 
@@ -195,5 +197,85 @@ describe('lib/money: casos extras (BE-045)', () => {
       for (const o of result.others) expect(sign(o.amountCents)).toBe(sign(amount));
       expect([0, sign(amount)]).toContain(sign(result.myAmountCents));
     }
+  });
+});
+
+describe('lib/money: quando "eu" fica com 0 (BE-131)', () => {
+  /** A mesma tabela do front (FE-101): `test/fixtures/split-cases.json`. */
+  it.each(splitCases)('$name: $amount_cents', (c) => {
+    const result = splitAmount(
+      c.amount_cents,
+      weightsFromRule(c.method as SplitMethodName, c.participants),
+    );
+    const others = new Map(result.others.map((o) => [o.personId, o.amountCents]));
+
+    expect(
+      c.participants.map((p) =>
+        p.is_self ? result.myAmountCents : (others.get(p.person_id) ?? 0),
+      ),
+    ).toEqual(c.expected);
+    expect(result.myAmountCents).toBe(c.my_amount_cents);
+    expect(total(result)).toBe(c.amount_cents);
+  });
+
+  const percents = (self: number | null, ...others: number[]): Weight[] =>
+    weightsFromRule('percent', [
+      ...(self === null
+        ? []
+        : [{ person_id: EU, is_self: true, percent: self, income_cents: null }]),
+      ...others.map((percent, i) => ({
+        person_id: `p${i + 1}`,
+        is_self: false,
+        percent,
+        income_cents: null,
+      })),
+    ]);
+
+  it('de −500 a 500: soma igual ao valor, nenhum sinal oposto, e peso 0 fica com 0', () => {
+    const rules: [string, Weight[], boolean][] = [
+      ['0/50/50', percents(0, 50, 50), true],
+      ['só outros, 50/50', percents(null, 50, 50), true],
+      ['só outros, 33,3333 × 3', percents(null, 33.3333, 33.3333, 33.3333), true],
+      ['só outros, 33,3334 × 2 + 33,3333', percents(null, 33.3334, 33.3334, 33.3333), true],
+      ['só outros, 10 × 10', percents(null, ...Array<number>(10).fill(10)), true],
+      ['só outros, 90/5/5', percents(null, 90, 5, 5), true],
+      ['0/99,9999/0', percents(0, 99.9999, 0), true],
+      ['1/33/33/33', percents(1, 33, 33, 33), false],
+      ['0,0001 e o resto em 3', percents(0.0001, 33.3333, 33.3333, 33.3333), false],
+      ['10 × 10 comigo', percents(...(Array<number>(10).fill(10) as [number])), false],
+      ['3 iguais', iguais(3), false],
+      ['casal', casal, false],
+      [
+        'renda minha 0',
+        weightsFromRule('income_proportional', [
+          { person_id: EU, is_self: true, percent: null, income_cents: 0 },
+          { person_id: 'p1', is_self: false, percent: null, income_cents: 5 },
+          { person_id: 'p2', is_self: false, percent: null, income_cents: 5 },
+        ]),
+        true,
+      ],
+    ];
+    const wrong: string[] = [];
+    for (const [name, weights, selfIsZero] of rules) {
+      for (let amount = -500; amount <= 500; amount++) {
+        const r = splitAmount(amount, weights);
+        const parts = [r.myAmountCents, ...r.others.map((o) => o.amountCents)];
+        const ok =
+          total(r) === amount &&
+          parts.every((v) => v === 0 || Math.sign(v) === Math.sign(amount)) &&
+          (!selfIsZero || r.myAmountCents === 0);
+        if (!ok) wrong.push(`${name}: ${amount} → ${parts.join(', ')}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it('valor grande com 33,3333 × 3: a diferença se espalha e a soma bate', () => {
+    const result = splitAmount(100_000_000_000, percents(null, 33.3333, 33.3333, 33.3333));
+
+    expect(result.myAmountCents).toBe(0);
+    expect(result.others.map((o) => o.amountCents)).toEqual([
+      33_333_333_334, 33_333_333_333, 33_333_333_333,
+    ]);
   });
 });

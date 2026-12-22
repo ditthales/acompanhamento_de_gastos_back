@@ -180,6 +180,12 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   redividir o mesmo total em outra quantidade, envie os dois. Planos antigos e parcelas de ciclo
   fechado não mudam. Muda BE-080 a BE-083, BE-085, BE-086 e BE-087. Código:
   `src/modules/installments/amounts.ts`.
+- **D-011 · Ninguém fica com parte de sinal oposto ao do valor (BE-131).** "Eu" continua com o resto
+  do arredondamento, menos quando ele tem o sinal oposto ao do valor ou quando "eu" tem 0% (ou não
+  está na regra). Nesses casos "eu" fica com 0 e a diferença vai para as outras pessoas, 1 centavo de
+  cada, da maior parte para a menor; empate segue a ordem da regra. Partes já gravadas não mudam.
+  Muda BE-045. A tabela de casos em `test/fixtures/split-cases.json` é a mesma do front. Código:
+  `splitAmount` em `src/lib/money.ts`.
 
 ## Testes
 
