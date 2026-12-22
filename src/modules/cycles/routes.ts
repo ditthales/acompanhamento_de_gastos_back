@@ -75,7 +75,7 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
           'obrigatório: o ciclo começa no dia seguinte ao fim do anterior (ou no próprio mês, se ' +
           'for o primeiro), termina um mês depois menos um dia e ganha o nome das abas. Na mesma ' +
           'transação, cria uma fatura por cartão ativo, os lançamentos dos recorrentes ativos no ' +
-          'mês e as parcelas que caem nele, e traz os saldos das pessoas e os restos de fatura ' +
+          'mês, as parcelas que caem nele e o aporte de cada reserva ativa, e traz os saldos das pessoas e os restos de fatura ' +
           'que ficaram em ciclos fechados anteriores; `generated` traz os contadores. `status: "open"` com ' +
           'outro ciclo aberto dá `409 OPEN_CYCLE_EXISTS`, a menos que `close_current: true`, que ' +
           'fecha o atual. Datas que cruzam outro ciclo dão `409 CYCLE_OVERLAP`; mês repetido, ' +
@@ -207,10 +207,11 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         summary: 'Checklist do ciclo',
         description:
           'O checklist de despesas e receitas da planilha (a coluna `pg`): faturas de cartão, ' +
-          'lançamentos fora do cartão, valores a receber de pessoas e o que eu devo a elas, cada ' +
-          'um com `is_settled` e `pending_cents` (quanto ainda falta). ' +
+          'lançamentos fora do cartão, valores a receber de pessoas, o que eu devo a elas e os ' +
+          'aportes e retiradas das reservas, cada um com `is_settled` e `pending_cents` (quanto ainda falta). ' +
           'Cada item diz, por `item_kind`, como marcá-lo como pago: `statement` → ' +
           '`POST {ws}/statements/{id}/settle`; `transaction` → `POST {ws}/transactions/{id}/settle`; ' +
+          '`goal_contribution` → `POST {ws}/goals/{id}/movements` com `fulfill_plan: true`; ' +
           '`receivable` e `payable` → `POST {ws}/settlements` com o que falta. Com valor combinado, só ' +
           'o combinado conta em `pending_cents`, e o resto aparece previsto (`forecast_in_cents`) no ' +
           'próximo ciclo não fechado. Pendentes primeiro, ' +
@@ -344,11 +345,12 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         summary: 'Fechar ciclo',
         description:
           'Fecha o ciclo: ele vira somente leitura (`status: "closed"`, `closed_at`). Ciclo ' +
-          '`open` ou `planned` pode ser fechado. Itens pendentes no checklist (faturas e contas ' +
-          'não pagas) não impedem: a resposta traz `pending_items` para o frontend avisar. O ' +
+          '`open` ou `planned` pode ser fechado. Itens pendentes no checklist (faturas, contas ' +
+          'não pagas e aportes não feitos) não impedem: a resposta traz `pending_items` para o frontend avisar. O ' +
           'saldo de cada pessoa e o resto de cada fatura paga em parte passam para o próximo ciclo ' +
           'não fechado e vêm em `carryovers`; sem próximo ciclo, `to_cycle` é `null` e eles ' +
-          'passam quando ele for criado. Fatura sem pagamento registrado não passa. Com `dry_run=true` devolve o mesmo sem fechar, para conferir antes. ' +
+          'passam quando ele for criado. Fatura sem pagamento registrado e aporte não feito não passam. Os orçamentos padrão ' +
+          'ficam gravados no ciclo, para mudanças futuras não alterarem o histórico. Com `dry_run=true` devolve o mesmo sem fechar, para conferir antes. ' +
           'Fechar um ciclo já fechado devolve `200` com o estado atual.',
         tags: ['cycles'],
         params: WsIdParams,

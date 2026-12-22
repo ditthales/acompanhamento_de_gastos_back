@@ -122,7 +122,8 @@ export const categoryRoutes: FastifyPluginCallback = (instance, _opts, done) => 
           'continuam apontando para ela, e os gráficos de ciclos antigos ainda a mostram. ' +
           'Arquivar uma categoria-pai arquiva as subcategorias junto; arquivar uma subcategoria ' +
           'não mexe no pai. Parcelamentos e recorrentes ativos não impedem: as próximas parcelas ' +
-          'continuam com a categoria (troque no plano, se quiser). Devolve `204`; arquivar de ' +
+          'continuam com a categoria (troque no plano, se quiser). O orçamento padrão dela e das ' +
+          'subcategorias é apagado; os próprios de um ciclo ficam. Devolve `204`; arquivar de ' +
           'novo também dá `204`. Desarquivar é pelo `PATCH` (`"archived": false`).',
         tags: ['categories'],
         params: WsIdParams,

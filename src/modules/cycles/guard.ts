@@ -5,8 +5,8 @@ import { ApiError } from '../../lib/errors.js';
 
 /**
  * Garante que o ciclo aceita escrita. Chamar em todo serviço que escreve em `transactions`,
- * `transaction_shares`, `account_statements`, `settlements` ou `person_cycle_agreements`; ao mover um
- * lançamento, para o ciclo de origem e o de destino.
+ * `transaction_shares`, `account_statements`, `settlements`, `person_cycle_agreements`,
+ * `budgets` ou `goal_movements`; ao mover um lançamento, para o ciclo de origem e o de destino.
  *
  * - Ciclo `closed`: `409 CYCLE_CLOSED`.
  * - Ciclo que não existe no workspace: `422 INVALID_REFERENCE` (`cycle_id`, `not_found`).

@@ -18,6 +18,7 @@ const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
 const UNIQUE: Record<string, [code: ErrorCode, field?: string]> = {
   accounts_name_per_ws: ['DUPLICATE_NAME', 'name'],
   people_name_per_ws: ['DUPLICATE_NAME', 'name'],
+  goals_name_per_ws: ['DUPLICATE_NAME', 'name'],
   categories_code_per_ws: ['DUPLICATE_CODE', 'code'],
   cycles_one_open_per_ws: ['OPEN_CYCLE_EXISTS'],
   cycles_reference_month_per_ws: ['REFERENCE_MONTH_TAKEN', 'reference_month'],

@@ -385,3 +385,68 @@ export async function makeRecurringTemplate(
   );
   return rows[0]!;
 }
+
+export interface TestGoal {
+  id: string;
+  name: string;
+}
+
+/**
+ * Reserva no workspace (BE-123 em diante), sem planejado nem movimentos. Padrão: alvo de
+ * R$ 10.000,00, sem saldo inicial, com aporte mensal de R$ 500,00.
+ */
+export async function makeGoal(
+  ws: { id: string },
+  goal: {
+    name?: string;
+    target_cents?: number;
+    initial_balance_cents?: number;
+    monthly_contribution_cents?: number;
+    archived?: boolean;
+  } = {},
+): Promise<TestGoal> {
+  const { rows } = await asOwner<TestGoal>(
+    `INSERT INTO goals (workspace_id, name, target_cents, initial_balance_cents,
+                        monthly_contribution_cents, archived_at)
+     VALUES ($1, $2, $3, $4, $5, CASE WHEN $6 THEN now() END)
+     RETURNING id, name`,
+    [
+      ws.id,
+      goal.name ?? `Reserva ${randomUUID().slice(0, 8)}`,
+      goal.target_cents ?? 1000000,
+      goal.initial_balance_cents ?? 0,
+      goal.monthly_contribution_cents ?? 50000,
+      goal.archived ?? false,
+    ],
+  );
+  return rows[0]!;
+}
+
+/** Aporte (+) ou retirada (−) numa reserva, no início do ciclo (BE-123 em diante). */
+export async function makeGoalMovement(
+  ws: { id: string },
+  goal: { id: string },
+  cycle: { id: string; start_date: string },
+  amount_cents: number,
+): Promise<{ id: string }> {
+  const { rows } = await asOwnerUnguarded<{ id: string }>(
+    `INSERT INTO goal_movements (workspace_id, goal_id, cycle_id, amount_cents, occurred_on)
+     VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+    [ws.id, goal.id, cycle.id, amount_cents, cycle.start_date],
+  );
+  return rows[0]!;
+}
+
+/** Aporte planejado de uma reserva num ciclo (BE-123 em diante). */
+export async function makeGoalPlan(
+  ws: { id: string },
+  goal: { id: string },
+  cycle: { id: string },
+  planned_cents: number,
+): Promise<void> {
+  await asOwnerUnguarded(
+    `INSERT INTO goal_cycle_plans (workspace_id, goal_id, cycle_id, planned_cents)
+     VALUES ($1, $2, $3, $4)`,
+    [ws.id, goal.id, cycle.id, planned_cents],
+  );
+}

@@ -161,6 +161,18 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   continua em `pending_items`. O valor transferido não é lançamento: não entra na lista nem nos
   totais por categoria. Muda BE-034, BE-052, BE-056, BE-057, BE-059, BE-061 e BE-070. Código:
   `src/modules/cycles/carryover.ts` e view `statement_totals`.
+- **D-008 · Fechar o ciclo guarda os orçamentos, e arquivar a categoria apaga o padrão (BE-121).**
+  O limite padrão vale para todos os ciclos, então mudá-lo mudaria também o que os já fechados
+  mostram. Ao fechar, cada limite padrão vira o limite próprio daquele ciclo, se ele ainda não tem
+  um. Reabrir mantém esses limites: para voltar a seguir o padrão, remova o do ciclo. Arquivar uma
+  categoria apaga o limite padrão dela e das subcategorias, e desarquivar não o traz de volta. Muda
+  BE-038, BE-052, BE-055, BE-056 e BE-057. Código: `src/modules/budgets/repository.ts`.
+- **D-009 · O aporte nas reservas conta como conta a pagar do ciclo (BE-126).** Todo ciclo novo nasce
+  com o aporte de cada reserva ativa (`generated.goal_contributions`), sem passar do que falta para o
+  alvo, descontado o que os outros ciclos não fechados ainda vão aportar. Ele reduz o saldo
+  projetado até ser feito. Ao fechar, o aporte não feito vem em `pending_items` e não passa para o
+  ciclo seguinte: o mês seguinte já tem o seu. Arquivar a reserva tira o planejado dos ciclos não
+  fechados. Muda BE-052, BE-056, BE-058 e BE-059. Código: `src/modules/goals/plan.ts`.
 
 ## Testes
 

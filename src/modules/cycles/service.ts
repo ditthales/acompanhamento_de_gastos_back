@@ -11,6 +11,8 @@ import {
 } from '../../lib/dates.js';
 import { ApiError, businessRule, notFound } from '../../lib/errors.js';
 import { findAccount } from '../accounts/repository.js';
+import { freezeBudgets } from '../budgets/repository.js';
+import { applyGoalPlans } from '../goals/plan.js';
 import { syncInstallments } from '../installments/sync.js';
 import { applyRecurring } from '../recurring/apply.js';
 import {
@@ -152,6 +154,15 @@ function toChecklistItem(row: ChecklistItemRow): ChecklistItemBody {
         carried_in_cents: row.carried_in_cents ?? 0,
         forecast_in_cents: row.forecast_in_cents ?? 0,
       };
+    case 'goal_contribution':
+      return {
+        item_kind: 'goal_contribution',
+        ...base,
+        planned_cents: row.planned_cents ?? 0,
+        deposited_cents: row.deposited_cents ?? 0,
+      };
+    case 'goal_withdrawal':
+      return { item_kind: 'goal_withdrawal', ...base };
   }
 }
 
@@ -309,6 +320,7 @@ async function closeOpenCycle(
       { issue: 'open_cycle', cycle_id: current.id },
     ]);
   }
+  await freezeBudgets(tx, workspaceId, current.id);
   return closeCycle(tx, workspaceId, current.id);
 }
 
@@ -326,7 +338,8 @@ async function carryForward(tx: Tx, workspaceId: string, from: CycleRow): Promis
  *    `close_current` (antes do INSERT, por causa do índice único de `open`).
  * 2. Datas padrão: começa no dia seguinte ao fim do ciclo anterior (ou no `reference_month`) e
  *    termina um mês depois, menos um dia; nome padrão como as abas.
- * 3. Uma fatura por cartão ativo, os recorrentes do mês (BE-094) e as parcelas do mês (BE-087).
+ * 3. Uma fatura por cartão ativo, os recorrentes do mês (BE-094), as parcelas do mês (BE-087) e o
+ *    aporte de cada reserva ativa (BE-126).
  * 4. Os saldos das pessoas (BE-113) e os restos de fatura (BE-117) que estavam presos em ciclos
  *    fechados anteriores, inclusive os do ciclo que `close_current` acabou de fechar.
  */
@@ -375,6 +388,7 @@ export async function createCycle(
   }
   const recurring = await applyRecurring(tx, { wsId: workspaceId, cycleId: row.id });
   const installments = await syncInstallments(tx, { wsId: workspaceId, cycleId: row.id });
+  const goals = await applyGoalPlans(tx, { wsId: workspaceId, cycleId: row.id });
   if (closed) await carryForward(tx, workspaceId, closed);
   await carryIntoNew(tx, workspaceId, row);
 
@@ -384,6 +398,7 @@ export async function createCycle(
       statements,
       recurring_transactions: recurring,
       installment_transactions: installments.created,
+      goal_contributions: goals,
       carryovers: await countCarriedInto(tx, workspaceId, row.id),
     },
   };
@@ -467,6 +482,11 @@ export async function openCycle(
  * O saldo de cada pessoa (BE-113) e o resto de cada fatura paga em parte (BE-117) passam para o
  * próximo ciclo não fechado e vêm em `carryovers`, não em `pending_items`. Sem próximo ciclo,
  * `to_cycle` é `null` e eles passam quando ele for criado.
+ *
+ * O aporte não feito numa reserva vem em `pending_items` e **não** passa para o ciclo seguinte
+ * (BE-126).
+ *
+ * Os limites padrão dos orçamentos ficam gravados no ciclo (BE-121).
  */
 export async function closeCycleById(
   tx: Tx,
@@ -490,6 +510,7 @@ export async function closeCycleById(
   const carryovers = await pendingCarryovers(tx, workspaceId, cycleId, to ?? null);
   if (dryRun) return { cycle: toCycle(cycle), pending_items: pending, carryovers };
   if (to) await carryOut(tx, workspaceId, [cycleId], to.id);
+  await freezeBudgets(tx, workspaceId, cycleId);
   const row = await closeCycle(tx, workspaceId, cycleId);
   return { cycle: toCycle(row), pending_items: pending, carryovers };
 }
