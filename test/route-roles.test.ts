@@ -31,7 +31,7 @@ describe('cobertura de minRole nas rotas de workspace (BE-007)', () => {
 
   it('as chaves do mapa usam o formato esperado', () => {
     for (const route of Object.keys(ROUTE_ROLES)) {
-      expect(route).toMatch(/^(GET|POST|PATCH|DELETE) \{ws\}(\/[a-z:-]+)*$/);
+      expect(route).toMatch(/^(GET|POST|PUT|PATCH|DELETE) \{ws\}(\/[a-zA-Z:-]+)*$/);
     }
   });
 });

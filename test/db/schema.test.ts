@@ -183,6 +183,7 @@ const expectedColumns: Record<string, string[]> = {
     'amount_cents',
     'created_at',
   ],
+  person_cycle_agreements: ['workspace_id', 'person_id', 'cycle_id', 'amount_cents', 'updated_at'],
 };
 
 const expectedViews = [
@@ -190,6 +191,7 @@ const expectedViews = [
   'cycle_checklist',
   'cycle_summary',
   'person_cycle_balances',
+  'person_cycle_expected',
   'transactions_effective',
 ];
 

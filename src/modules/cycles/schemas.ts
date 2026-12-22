@@ -1,6 +1,14 @@
 // Schemas Zod de entrada e saída: fonte única para validação, tipos e OpenAPI.
 import { z } from 'zod';
-import { boolQuery, date, month, multi, uuid } from '../../lib/schemas.js';
+import {
+  boolQuery,
+  cents as centsInput,
+  date,
+  month,
+  multi,
+  uuid,
+  WsIdParams,
+} from '../../lib/schemas.js';
 
 /** Estado do ciclo (enum `cycle_status` do banco). */
 export const CycleStatus = z
@@ -606,6 +614,26 @@ export const ChecklistTransactionItem = z
       '`POST {ws}/transactions/{id}/settle`.',
   });
 
+/** O combinado e o que veio do ciclo anterior, nos itens de pessoa (BE-114). */
+const expectedFields = {
+  agreed_cents: z
+    .number()
+    .int()
+    .nullable()
+    .describe('Quanto a pessoa combinou pagar no ciclo; `null` sem combinado.'),
+  carried_in_cents: z
+    .number()
+    .int()
+    .describe('Saldo que veio de um ciclo fechado; já está em `amount_cents`.'),
+  forecast_in_cents: z
+    .number()
+    .int()
+    .describe(
+      'Previsto do ciclo anterior ainda não fechado: o que passa do combinado lá. Já está em ' +
+        '`amount_cents`.',
+    ),
+};
+
 /** Valor a receber de uma pessoa (BE-059). Quita-se com `POST {ws}/settlements` pelo saldo. */
 export const ChecklistReceivableItem = z
   .object({
@@ -617,14 +645,16 @@ export const ChecklistReceivableItem = z
       .int()
       .describe('Quanto a pessoa deve no ciclo: soma das partes no que eu paguei.'),
     settled_cents: z.number().int().describe('Quanto ela já acertou no ciclo.'),
+    ...expectedFields,
   })
   .meta({
     id: 'ChecklistReceivableItem',
     description:
       'Valor a receber de uma pessoa: `owed_cents − settled_cents`, menos a minha parte no que ela ' +
-      'pagou. Quitar: ' +
-      '`POST {ws}/settlements` com o saldo. Saldo zero vem como quitado, com valor 0; saldo ' +
-      'negativo (eu devo a ela) vem como `payable`.',
+      'pagou, mais `carried_in_cents` e `forecast_in_cents`. Com combinado, `amount_cents` é o ' +
+      'saldo inteiro e `pending_cents` o que ainda conta no ciclo. Quitar: `POST {ws}/settlements` ' +
+      'com `amount_cents` = `pending_cents`. Nada pendente vem como quitado; saldo negativo (eu ' +
+      'devo a ela) vem como `payable`.',
   });
 
 /** Valor que eu devo a uma pessoa (BE-110). Quita-se com `POST {ws}/settlements` pelo saldo. */
@@ -638,6 +668,7 @@ export const ChecklistPayableItem = z
       .int()
       .describe('Quanto a pessoa deve no ciclo: soma das partes no que eu paguei.'),
     settled_cents: z.number().int().describe('Quanto ela já acertou no ciclo.'),
+    ...expectedFields,
   })
   .meta({
     id: 'ChecklistPayableItem',
@@ -709,6 +740,9 @@ export const CycleChecklist = z
             is_settled: false,
             owed_cents: 0,
             settled_cents: 3000,
+            agreed_cents: null,
+            carried_in_cents: 0,
+            forecast_in_cents: 0,
           },
         ],
         incomes: [
@@ -735,6 +769,9 @@ export const CycleChecklist = z
             is_settled: false,
             owed_cents: 68210,
             settled_cents: 20000,
+            agreed_cents: null,
+            carried_in_cents: 0,
+            forecast_in_cents: 0,
           },
         ],
       },
@@ -969,3 +1006,65 @@ export const CyclePeopleBalances = z
   });
 
 export type CyclePeopleBalancesBody = z.output<typeof CyclePeopleBalances>;
+
+/** Parâmetros de `{ws}/cycles/{id}/people/{personId}/agreement` (BE-114). */
+export const AgreementParams = WsIdParams.extend({ personId: uuid });
+
+/** Corpo de `PUT {ws}/cycles/{id}/people/{personId}/agreement` (BE-114). */
+export const PutAgreementBody = z
+  .strictObject({
+    amount_cents: centsInput
+      .nonnegative('must be greater than or equal to 0')
+      .describe('Quanto a pessoa vai pagar neste ciclo, no total. 0: este mês ela não paga nada.'),
+  })
+  .meta({
+    id: 'PutAgreement',
+    description: 'Valor combinado com a pessoa no ciclo.',
+    examples: [{ amount_cents: 140000 }],
+  });
+
+export type PutAgreementInput = z.output<typeof PutAgreementBody>;
+
+/** Resposta de `PUT {ws}/cycles/{id}/people/{personId}/agreement` (BE-114). */
+export const Agreement = z
+  .object({
+    person_id: uuid,
+    cycle_id: uuid,
+    agreed_cents: z.number().int().describe('O combinado para o ciclo.'),
+    balance_cents: z.number().int().describe('Saldo real da pessoa no ciclo, sem a previsão.'),
+    forecast_in_cents: z
+      .number()
+      .int()
+      .describe('Previsto do ciclo anterior ainda não fechado, que também conta no pendente.'),
+    pending_cents: z
+      .number()
+      .int()
+      .describe(
+        'O que ainda conta no ciclo: combinado − já recebido, de 0 até o saldo com a previsão. ' +
+          'Negativo: eu devo a ela, e o combinado não tem efeito.',
+      ),
+    deferred_cents: z
+      .number()
+      .int()
+      .describe(
+        'Quanto do saldo deste ciclo passa do combinado e fica previsto no próximo ciclo não ' +
+          'fechado (se houver).',
+      ),
+  })
+  .meta({
+    id: 'Agreement',
+    description: 'O combinado com a pessoa e como fica o ciclo.',
+    examples: [
+      {
+        person_id: 'a1000000-0000-4000-8000-000000000002',
+        cycle_id: 'e4000000-0000-4000-8000-000000000001',
+        agreed_cents: 140000,
+        balance_cents: 230000,
+        forecast_in_cents: 0,
+        pending_cents: 140000,
+        deferred_cents: 90000,
+      },
+    ],
+  });
+
+export type AgreementBody = z.output<typeof Agreement>;

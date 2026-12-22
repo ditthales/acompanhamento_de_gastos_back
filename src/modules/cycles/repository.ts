@@ -221,12 +221,15 @@ export interface ChecklistItemRow extends Omit<PendingItemRow, 'item_kind'> {
   category_id: string | null;
   owed_cents: number | null;
   settled_cents: number | null;
+  agreed_cents: number | null;
+  carried_in_cents: number | null;
+  forecast_in_cents: number | null;
 }
 
 /**
  * Checklist do ciclo (BE-059): a view `cycle_checklist` com os filtros e, por `item_kind`, os
  * campos para marcar como pago. Os extras vêm em `LEFT JOIN`s na mesma consulta (sem N+1): fatura
- * → `account_statements`, lançamento → `transactions`, pessoa → `person_cycle_balances`.
+ * → `account_statements`, lançamento → `transactions`, pessoa → `person_cycle_expected`.
  */
 export async function listChecklistItems(
   tx: Tx,
@@ -241,13 +244,15 @@ export async function listChecklistItems(
             COALESCE(s.account_id, t.account_id) AS account_id,
             s.settled_amount_cents::int8 AS settled_amount_cents,
             t.category_id,
-            b.owed_cents::int8 AS owed_cents, b.settled_cents::int8 AS settled_cents
+            e.owed_cents::int8 AS owed_cents, e.settled_cents::int8 AS settled_cents,
+            e.agreed_cents, e.carried_in_cents::int8 AS carried_in_cents,
+            e.forecast_in_cents::int8 AS forecast_in_cents
        FROM cycle_checklist k
        LEFT JOIN account_statements s ON k.item_kind = 'statement' AND s.id = k.item_id
        LEFT JOIN transactions t ON k.item_kind = 'transaction' AND t.id = k.item_id
-       LEFT JOIN person_cycle_balances b
-              ON k.item_kind IN ('receivable', 'payable') AND b.workspace_id = k.workspace_id
-             AND b.cycle_id = k.cycle_id AND b.person_id = k.item_id
+       LEFT JOIN person_cycle_expected e
+              ON k.item_kind IN ('receivable', 'payable') AND e.workspace_id = k.workspace_id
+             AND e.cycle_id = k.cycle_id AND e.person_id = k.item_id
       WHERE k.workspace_id = $1 AND k.cycle_id = $2
         AND ($3::entry_type IS NULL OR k.type = $3::entry_type)
         AND (NOT $4 OR NOT k.is_settled)
