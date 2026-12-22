@@ -11,6 +11,7 @@ import {
 } from '../../lib/dates.js';
 import { ApiError, businessRule, notFound } from '../../lib/errors.js';
 import { findAccount } from '../accounts/repository.js';
+import { freezeBudgets } from '../budgets/repository.js';
 import { syncInstallments } from '../installments/sync.js';
 import { applyRecurring } from '../recurring/apply.js';
 import {
@@ -309,6 +310,7 @@ async function closeOpenCycle(
       { issue: 'open_cycle', cycle_id: current.id },
     ]);
   }
+  await freezeBudgets(tx, workspaceId, current.id);
   return closeCycle(tx, workspaceId, current.id);
 }
 
@@ -467,6 +469,8 @@ export async function openCycle(
  * O saldo de cada pessoa (BE-113) e o resto de cada fatura paga em parte (BE-117) passam para o
  * próximo ciclo não fechado e vêm em `carryovers`, não em `pending_items`. Sem próximo ciclo,
  * `to_cycle` é `null` e eles passam quando ele for criado.
+ *
+ * Os limites padrão dos orçamentos ficam gravados no ciclo (BE-121).
  */
 export async function closeCycleById(
   tx: Tx,
@@ -490,6 +494,7 @@ export async function closeCycleById(
   const carryovers = await pendingCarryovers(tx, workspaceId, cycleId, to ?? null);
   if (dryRun) return { cycle: toCycle(cycle), pending_items: pending, carryovers };
   if (to) await carryOut(tx, workspaceId, [cycleId], to.id);
+  await freezeBudgets(tx, workspaceId, cycleId);
   const row = await closeCycle(tx, workspaceId, cycleId);
   return { cycle: toCycle(row), pending_items: pending, carryovers };
 }

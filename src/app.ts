@@ -11,6 +11,7 @@ import { databasePlugin } from './db/lifecycle.js';
 import { AccessLogController, loggerOptions } from './lib/logging.js';
 import { accountRoutes } from './modules/accounts/routes.js';
 import { authRoutes } from './modules/auth/routes.js';
+import { budgetRoutes } from './modules/budgets/routes.js';
 import { categoryRoutes } from './modules/categories/routes.js';
 import { cycleRoutes } from './modules/cycles/routes.js';
 import { healthRoutes } from './modules/health/routes.js';
@@ -107,6 +108,9 @@ export async function buildApp(config: Config, options: BuildAppOptions = {}) {
 
   // BE-035: {ws}/categories.
   await app.register(categoryRoutes);
+
+  // BE-121: {ws}/budgets.
+  await app.register(budgetRoutes);
 
   // BE-040: {ws}/split-rules.
   await app.register(splitRuleRoutes);

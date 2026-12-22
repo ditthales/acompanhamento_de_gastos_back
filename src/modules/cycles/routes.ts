@@ -348,7 +348,8 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
           'não pagas) não impedem: a resposta traz `pending_items` para o frontend avisar. O ' +
           'saldo de cada pessoa e o resto de cada fatura paga em parte passam para o próximo ciclo ' +
           'não fechado e vêm em `carryovers`; sem próximo ciclo, `to_cycle` é `null` e eles ' +
-          'passam quando ele for criado. Fatura sem pagamento registrado não passa. Com `dry_run=true` devolve o mesmo sem fechar, para conferir antes. ' +
+          'passam quando ele for criado. Fatura sem pagamento registrado não passa. Os orçamentos padrão ' +
+          'ficam gravados no ciclo, para mudanças futuras não alterarem o histórico. Com `dry_run=true` devolve o mesmo sem fechar, para conferir antes. ' +
           'Fechar um ciclo já fechado devolve `200` com o estado atual.',
         tags: ['cycles'],
         params: WsIdParams,
