@@ -268,7 +268,7 @@ describe('resto da fatura passa para a seguinte (BE-117)', () => {
     await close(s, s.nov);
 
     expect([await totals(s.nov), await totals(s.dec)]).toEqual(before);
-    const list = await call<{ totals: { amount_cents: number; count: number } }>(
+    const list = await call<{ totals: { expense_cents: number; count: number } }>(
       s,
       'GET',
       `/transactions?cycle_id=${s.dec.id}&account_id=${s.card.id}`,
@@ -276,7 +276,7 @@ describe('resto da fatura passa para a seguinte (BE-117)', () => {
     const dec = (await statement(s, s.dec))!;
     expect(list.totals).toMatchObject({
       count: 1,
-      amount_cents: dec.amount_cents - dec.carried_in_cents,
+      expense_cents: dec.amount_cents - dec.carried_in_cents,
     });
   });
 

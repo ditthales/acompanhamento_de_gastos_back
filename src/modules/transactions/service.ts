@@ -94,8 +94,6 @@ export async function listTransactions(
     next_cursor: rows.length > query.limit ? encodeCursor(cursorOf(page[page.length - 1]!)) : null,
     totals: {
       count: total.count,
-      amount_cents: total.amount_cents,
-      my_amount_cents: total.my_amount_cents,
       expense_cents: total.expense_cents,
       income_cents: total.income_cents,
       my_expense_cents: total.my_expense_cents,

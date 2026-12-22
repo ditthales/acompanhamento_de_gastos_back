@@ -204,16 +204,6 @@ const Totals = z.object({
   income_cents: int.describe('Receitas, valor cheio.'),
   my_expense_cents: int.describe('Despesas, minha parte.'),
   my_income_cents: int.describe('Receitas, minha parte.'),
-  amount_cents: int.meta({
-    deprecated: true,
-    description:
-      'Soma do valor cheio, misturando despesa e receita. Use `expense_cents` e `income_cents`.',
-  }),
-  my_amount_cents: int.meta({
-    deprecated: true,
-    description:
-      'Soma da minha parte, misturando despesa e receita. Use `my_expense_cents` e `my_income_cents`.',
-  }),
 });
 
 /** Resposta de `GET {ws}/transactions` (BE-070). */
@@ -240,8 +230,6 @@ export const TransactionList = z
           income_cents: 900000,
           my_expense_cents: 65000,
           my_income_cents: 900000,
-          amount_cents: 965000,
-          my_amount_cents: 965000,
           by_account: [
             {
               account_id: 'c2000000-0000-4000-8000-000000000001',
@@ -250,8 +238,6 @@ export const TransactionList = z
               income_cents: 900000,
               my_expense_cents: 65000,
               my_income_cents: 900000,
-              amount_cents: 965000,
-              my_amount_cents: 965000,
             },
           ],
         },
