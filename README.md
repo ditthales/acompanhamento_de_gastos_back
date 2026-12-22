@@ -126,6 +126,13 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   `installment_number_in_closed_cycle`, com `installment_number`. Sem isso, o índice único
   `(plano, número)` impedia recriar a parcela e ela sumia do ciclo aberto. Código:
   `updatePlan` em `src/modules/installments/service.ts`.
+- **D-003 · O que eu devo a uma pessoa conta como despesa (BE-110).** Saldo negativo de uma pessoa
+  no ciclo deixa de sair no checklist como receita já recebida e vira o item `payable`
+  (`type: expense`, `amount_cents` em módulo, não quitado), que entra em `pending_expense_cents` e
+  no saldo projetado. Quita-se com `POST {ws}/settlements` e `settle_balance: true`. Todo item do
+  checklist e de `pending_items` ganha `pending_cents` (quanto ainda falta; quitado: 0), e
+  `cycle_summary` soma essa coluna. Muda BE-056, BE-058 e BE-059. Código:
+  `migrations/008_checklist_payable.sql` e `src/modules/cycles/`.
 
 ## Testes
 

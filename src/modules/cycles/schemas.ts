@@ -399,20 +399,27 @@ export const CloseCycleQuery = z.strictObject({
 
 export type CloseCycleQueryInput = z.output<typeof CloseCycleQuery>;
 
+const pendingCents = z
+  .number()
+  .int()
+  .describe('Quanto ainda falta pagar ou receber, em centavos. Quitado: 0.');
+
 /** Item do checklist ainda não quitado (BE-056). */
 export const PendingItem = z
   .object({
     item_kind: z
-      .enum(['statement', 'transaction', 'receivable'])
+      .enum(['statement', 'transaction', 'receivable', 'payable'])
       .describe(
         '`statement` (fatura de cartão), `transaction` (conta, empréstimo ou receita fora do ' +
-          'cartão) ou `receivable` (valor a receber de uma pessoa).',
+          'cartão), `receivable` (valor a receber de uma pessoa) ou `payable` (valor que eu ' +
+          'devo a uma pessoa).',
       ),
     item_id: uuid.describe('Id da fatura, do lançamento ou da pessoa, conforme `item_kind`.'),
     label: z.string().describe('Nome do cartão, descrição do lançamento ou nome da pessoa.'),
     type: z.enum(['expense', 'income']).describe('`expense` (a pagar) ou `income` (a receber).'),
     due_date: date.nullable().describe('Vencimento, quando houver.'),
     amount_cents: z.number().int().describe('Valor em centavos.'),
+    pending_cents: pendingCents,
   })
   .meta({ id: 'PendingItem', description: 'Item do checklist do ciclo ainda não quitado.' });
 
@@ -451,6 +458,7 @@ export const ClosedCycle = z
             type: 'expense',
             due_date: '2026-12-10',
             amount_cents: 154320,
+            pending_cents: 154320,
           },
         ],
       },
@@ -468,7 +476,9 @@ export const CycleSummary = z
     pending_income_cents: cents(
       'Receitas ainda não recebidas (inclui valores a receber de pessoas).',
     ),
-    pending_expense_cents: cents('Despesas ainda não pagas (faturas e contas).'),
+    pending_expense_cents: cents(
+      'Despesas ainda não pagas (faturas, contas e o que eu devo a pessoas).',
+    ),
     projected_balance_cents: cents('`pending_income_cents − pending_expense_cents`.'),
     total_income_cents: cents('Todas as receitas do ciclo, recebidas ou não.'),
     total_expense_cents: cents('Todas as despesas do ciclo, pagas ou não.'),
@@ -513,6 +523,7 @@ const checklistBase = {
   type: z.enum(['expense', 'income']).describe('`expense` (a pagar) ou `income` (a receber).'),
   due_date: date.nullable().describe('Vencimento, quando houver.'),
   amount_cents: z.number().int().describe('Valor em centavos.'),
+  pending_cents: pendingCents,
   is_settled: z.boolean().describe('Já marcado como pago (a coluna `pg` da planilha).'),
 };
 
@@ -563,13 +574,32 @@ export const ChecklistReceivableItem = z
     id: 'ChecklistReceivableItem',
     description:
       'Valor a receber de uma pessoa: `amount_cents = owed_cents − settled_cents`. Quitar: ' +
-      '`POST {ws}/settlements` com o saldo. Saldo negativo (eu devo a ela) vem como quitado.',
+      '`POST {ws}/settlements` com o saldo. Saldo zero vem como quitado, com valor 0; saldo ' +
+      'negativo (eu devo a ela) vem como `payable`.',
+  });
+
+/** Valor que eu devo a uma pessoa (BE-110). Quita-se com `POST {ws}/settlements` pelo saldo. */
+export const ChecklistPayableItem = z
+  .object({
+    item_kind: z.literal('payable'),
+    ...checklistBase,
+    item_id: uuid.describe('Id da pessoa (`people.id`).'),
+    owed_cents: z.number().int().describe('Quanto a pessoa deve no ciclo (soma das partes).'),
+    settled_cents: z.number().int().describe('Quanto ela já acertou no ciclo.'),
+  })
+  .meta({
+    id: 'ChecklistPayableItem',
+    description:
+      'Valor que eu devo a uma pessoa (saldo negativo no ciclo), sempre despesa pendente: ' +
+      '`amount_cents = settled_cents − owed_cents`. Quitar: `POST {ws}/settlements` com ' +
+      '`settle_balance: true` (grava um acerto negativo).',
   });
 
 export const ChecklistItem = z.discriminatedUnion('item_kind', [
   ChecklistStatementItem,
   ChecklistTransactionItem,
   ChecklistReceivableItem,
+  ChecklistPayableItem,
 ]);
 
 export type ChecklistItemBody = z.output<typeof ChecklistItem>;
@@ -599,6 +629,7 @@ export const CycleChecklist = z
             type: 'expense',
             due_date: '2027-01-10',
             amount_cents: 412350,
+            pending_cents: 412350,
             is_settled: false,
             account_id: 'c2000000-0000-4000-8000-000000000001',
             settled_amount_cents: null,
@@ -610,9 +641,22 @@ export const CycleChecklist = z
             type: 'expense',
             due_date: '2026-12-10',
             amount_cents: 65000,
+            pending_cents: 0,
             is_settled: true,
             account_id: 'c2000000-0000-4000-8000-000000000003',
             category_id: 'd3000000-0000-4000-8000-000000000002',
+          },
+          {
+            item_kind: 'payable',
+            item_id: 'a1000000-0000-4000-8000-000000000003',
+            label: 'Mãe',
+            type: 'expense',
+            due_date: null,
+            amount_cents: 3000,
+            pending_cents: 3000,
+            is_settled: false,
+            owed_cents: 0,
+            settled_cents: 3000,
           },
         ],
         incomes: [
@@ -623,6 +667,7 @@ export const CycleChecklist = z
             type: 'income',
             due_date: '2026-12-05',
             amount_cents: 900000,
+            pending_cents: 0,
             is_settled: true,
             account_id: 'c2000000-0000-4000-8000-000000000003',
             category_id: 'd3000000-0000-4000-8000-000000000013',
@@ -634,6 +679,7 @@ export const CycleChecklist = z
             type: 'income',
             due_date: null,
             amount_cents: 48210,
+            pending_cents: 48210,
             is_settled: false,
             owed_cents: 68210,
             settled_cents: 20000,

@@ -110,6 +110,7 @@ function toChecklistItem(row: ChecklistItemRow): ChecklistItemBody {
     type: row.type,
     due_date: row.due_date,
     amount_cents: row.amount_cents,
+    pending_cents: row.pending_cents,
     is_settled: row.is_settled,
   };
   switch (row.item_kind) {
@@ -128,8 +129,9 @@ function toChecklistItem(row: ChecklistItemRow): ChecklistItemBody {
         category_id: row.category_id,
       };
     case 'receivable':
+    case 'payable':
       return {
-        item_kind: 'receivable',
+        item_kind: row.item_kind,
         ...base,
         owed_cents: row.owed_cents ?? 0,
         settled_cents: row.settled_cents ?? 0,

@@ -225,7 +225,7 @@ export interface ChecklistItemRow extends PendingItemRow {
 /**
  * Checklist do ciclo (BE-059): a view `cycle_checklist` com os filtros e, por `item_kind`, os
  * campos para marcar como pago. Os extras vêm em `LEFT JOIN`s na mesma consulta (sem N+1): fatura
- * → `account_statements`, lançamento → `transactions`, valor a receber → `person_cycle_balances`.
+ * → `account_statements`, lançamento → `transactions`, pessoa → `person_cycle_balances`.
  */
 export async function listChecklistItems(
   tx: Tx,
@@ -235,7 +235,8 @@ export async function listChecklistItems(
 ): Promise<ChecklistItemRow[]> {
   const { rows } = await tx.query<ChecklistItemRow>(
     `SELECT k.item_kind, k.item_id, k.label, k.type::text AS type, k.due_date,
-            k.amount_cents::int8 AS amount_cents, k.is_settled,
+            k.amount_cents::int8 AS amount_cents, k.pending_cents::int8 AS pending_cents,
+            k.is_settled,
             COALESCE(s.account_id, t.account_id) AS account_id,
             s.settled_amount_cents::int8 AS settled_amount_cents,
             t.category_id,
@@ -244,7 +245,7 @@ export async function listChecklistItems(
        LEFT JOIN account_statements s ON k.item_kind = 'statement' AND s.id = k.item_id
        LEFT JOIN transactions t ON k.item_kind = 'transaction' AND t.id = k.item_id
        LEFT JOIN person_cycle_balances b
-              ON k.item_kind = 'receivable' AND b.workspace_id = k.workspace_id
+              ON k.item_kind IN ('receivable', 'payable') AND b.workspace_id = k.workspace_id
              AND b.cycle_id = k.cycle_id AND b.person_id = k.item_id
       WHERE k.workspace_id = $1 AND k.cycle_id = $2
         AND ($3::entry_type IS NULL OR k.type = $3::entry_type)
@@ -257,12 +258,14 @@ export async function listChecklistItems(
 
 /** Item pendente do checklist do ciclo (BE-056). */
 export interface PendingItemRow {
-  item_kind: 'statement' | 'transaction' | 'receivable';
+  item_kind: 'statement' | 'transaction' | 'receivable' | 'payable';
   item_id: string;
   label: string;
   type: 'expense' | 'income';
   due_date: IsoDate | null;
   amount_cents: number;
+  /** Quanto ainda falta pagar ou receber; 0 quando quitado. */
+  pending_cents: number;
 }
 
 /**
@@ -276,7 +279,7 @@ export async function listPendingItems(
 ): Promise<PendingItemRow[]> {
   const { rows } = await tx.query<PendingItemRow>(
     `SELECT item_kind, item_id, label, type::text AS type, due_date,
-            amount_cents::int8 AS amount_cents
+            amount_cents::int8 AS amount_cents, pending_cents::int8 AS pending_cents
        FROM cycle_checklist
       WHERE workspace_id = $1 AND cycle_id = $2 AND NOT is_settled
       ORDER BY type DESC, due_date NULLS LAST, label, item_id`,
