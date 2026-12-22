@@ -145,6 +145,9 @@ function toChecklistItem(row: ChecklistItemRow): ChecklistItemBody {
         ...base,
         owed_cents: row.owed_cents ?? 0,
         settled_cents: row.settled_cents ?? 0,
+        agreed_cents: row.agreed_cents,
+        carried_in_cents: row.carried_in_cents ?? 0,
+        forecast_in_cents: row.forecast_in_cents ?? 0,
       };
   }
 }

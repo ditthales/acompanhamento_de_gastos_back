@@ -1,10 +1,14 @@
 // Registra as rotas no Fastify: papel mínimo, schemas e chamada ao serviço. Sem SQL.
 import type { FastifyPluginCallback } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { z } from 'zod';
 import { created } from '../../lib/http.js';
 import { errorResponses, WsIdParams, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
+import { deleteAgreement, putAgreement } from './agreement.js';
 import {
+  Agreement,
+  AgreementParams,
   CloseCycleQuery,
   ClosedCycle,
   CreateCycleBody,
@@ -24,6 +28,7 @@ import {
   Cycle,
   ListCyclesQuery,
   OpenCycleBody,
+  PutAgreementBody,
   SuggestCycleQuery,
   UpdateCycleBody,
   UpdatedCycle,
@@ -206,7 +211,9 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
           'um com `is_settled` e `pending_cents` (quanto ainda falta). ' +
           'Cada item diz, por `item_kind`, como marcá-lo como pago: `statement` → ' +
           '`POST {ws}/statements/{id}/settle`; `transaction` → `POST {ws}/transactions/{id}/settle`; ' +
-          '`receivable` e `payable` → `POST {ws}/settlements` com o saldo. Pendentes primeiro, ' +
+          '`receivable` e `payable` → `POST {ws}/settlements` com o que falta. Com valor combinado, só ' +
+          'o combinado conta em `pending_cents`, e o resto aparece previsto (`forecast_in_cents`) no ' +
+          'próximo ciclo não fechado. Pendentes primeiro, ' +
           'depois por vencimento e nome. Filtros `type` e `pending_only`. O total pendente bate com o resumo ' +
           '(`GET {ws}/cycles/{id}/summary`). Ciclo que não existe no workspace dá `404 NOT_FOUND`.',
         tags: ['cycles'],
@@ -379,6 +386,60 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       },
     },
     (req) => withWorkspace(req, ({ tx, ws }) => service.reopenCycle(tx, ws.id, req.params.id)),
+  );
+
+  app.put(
+    '/v1/workspaces/:workspaceId/cycles/:id/people/:personId/agreement',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Combinar quanto a pessoa paga no ciclo',
+        description:
+          'Guarda (ou troca) quanto a pessoa vai pagar neste ciclo. Só o combinado, menos o que ' +
+          'ela já pagou, conta no saldo projetado; o resto do saldo aparece como previsto no ' +
+          'próximo ciclo não fechado. Compra nova aumenta o previsto, não o combinado. Combinado ' +
+          'maior que o saldo conta o saldo; 0 vale ("este mês ela não paga nada"); com saldo ' +
+          'negativo, fica guardado sem efeito. O saldo real não muda, e ao fechar o ciclo é ele ' +
+          'que passa para o seguinte. Pessoa "eu" dá `422 self_person`; arquivada, ' +
+          '`422 person_archived`; ciclo fechado, `409 CYCLE_CLOSED`.',
+        tags: ['settlements'],
+        params: AgreementParams,
+        body: PutAgreementBody,
+        response: {
+          200: Agreement,
+          ...errorResponses(400, 401, 403, 404, 409, 422, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) =>
+        putAgreement(tx, ws.id, req.params.id, req.params.personId, req.body),
+      ),
+  );
+
+  app.delete(
+    '/v1/workspaces/:workspaceId/cycles/:id/people/:personId/agreement',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Remover o combinado',
+        description:
+          'Remove o valor combinado: volta a contar o saldo inteiro da pessoa no ciclo. `204` ' +
+          'mesmo se não havia combinado. Ciclo fechado dá `409 CYCLE_CLOSED`.',
+        tags: ['settlements'],
+        params: AgreementParams,
+        response: {
+          204: z.null().describe('Combinado removido.'),
+          ...errorResponses(400, 401, 403, 404, 409, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      await withWorkspace(req, ({ tx, ws }) =>
+        deleteAgreement(tx, ws.id, req.params.id, req.params.personId),
+      );
+      return reply.code(204).send(null);
+    },
   );
 
   app.post(

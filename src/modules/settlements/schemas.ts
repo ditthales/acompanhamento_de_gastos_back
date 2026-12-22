@@ -57,7 +57,8 @@ export const CreateSettlementBody = z
       .optional()
       .describe(
         '`true`: usa o saldo atual da pessoa no ciclo como valor ("marcar recebido" do ' +
-          'checklist). Saldo 0 dá `422 nothing_to_settle`.',
+          'checklist). É o saldo inteiro, mesmo com valor combinado: para receber só o combinado, ' +
+          'mande `amount_cents`. Saldo 0 dá `422 nothing_to_settle`.',
       ),
     settled_on: date.optional().describe('Padrão: hoje, no fuso do usuário.'),
     account_id: uuid.nullable().optional().describe('Conta ativa onde o dinheiro entrou ou saiu.'),
