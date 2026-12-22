@@ -14,6 +14,7 @@ import { authRoutes } from './modules/auth/routes.js';
 import { budgetRoutes } from './modules/budgets/routes.js';
 import { categoryRoutes } from './modules/categories/routes.js';
 import { cycleRoutes } from './modules/cycles/routes.js';
+import { goalRoutes } from './modules/goals/routes.js';
 import { healthRoutes } from './modules/health/routes.js';
 import { installmentRoutes } from './modules/installments/routes.js';
 import { meRoutes } from './modules/me/routes.js';
@@ -129,6 +130,9 @@ export async function buildApp(config: Config, options: BuildAppOptions = {}) {
 
   // BE-101: {ws}/settlements.
   await app.register(settlementRoutes);
+
+  // BE-124: {ws}/goals.
+  await app.register(goalRoutes);
 
   // Rotas de /v1 (BE-022 em diante) são registradas aqui pelas próximas issues.
 

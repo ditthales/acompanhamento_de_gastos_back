@@ -617,7 +617,9 @@ const statementCarryFields = {
 
 const checklistBase = {
   item_id: uuid,
-  label: z.string().describe('Nome do cartão, descrição do lançamento ou nome da pessoa.'),
+  label: z
+    .string()
+    .describe('Nome do cartão, da pessoa ou da reserva, ou descrição do lançamento.'),
   type: z.enum(['expense', 'income']).describe('`expense` (a pagar) ou `income` (a receber).'),
   due_date: date.nullable().describe('Vencimento, quando houver.'),
   amount_cents: z.number().int().describe('Valor em centavos.'),
@@ -725,11 +727,42 @@ export const ChecklistPayableItem = z
       '`settle_balance: true` (grava um acerto negativo).',
   });
 
+/** Aporte do ciclo numa reserva (M8): conta a pagar, porque o dinheiro deixa de estar disponível. */
+export const ChecklistGoalContributionItem = z
+  .object({
+    item_kind: z.literal('goal_contribution'),
+    ...checklistBase,
+    item_id: uuid.describe('Id da reserva (`goals.id`).'),
+    planned_cents: z.number().int().describe('Aporte planejado para o ciclo.'),
+    deposited_cents: z.number().int().describe('Quanto já foi aportado no ciclo.'),
+  })
+  .meta({
+    id: 'ChecklistGoalContributionItem',
+    description:
+      'Aporte numa reserva. `amount_cents` é o maior entre planejado e aportado, e ' +
+      '`pending_cents`, o que falta do planejado.',
+  });
+
+/** Total retirado de uma reserva no ciclo (M8): dinheiro que voltou a ficar disponível. */
+export const ChecklistGoalWithdrawalItem = z
+  .object({
+    item_kind: z.literal('goal_withdrawal'),
+    ...checklistBase,
+    item_id: uuid.describe('Id da reserva (`goals.id`).'),
+  })
+  .meta({
+    id: 'ChecklistGoalWithdrawalItem',
+    description:
+      'Total retirado de uma reserva no ciclo. Vem sempre quitado e não muda o saldo projetado.',
+  });
+
 export const ChecklistItem = z.discriminatedUnion('item_kind', [
   ChecklistStatementItem,
   ChecklistTransactionItem,
   ChecklistReceivableItem,
   ChecklistPayableItem,
+  ChecklistGoalContributionItem,
+  ChecklistGoalWithdrawalItem,
 ]);
 
 export type ChecklistItemBody = z.output<typeof ChecklistItem>;

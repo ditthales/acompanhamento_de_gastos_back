@@ -24,6 +24,11 @@ describe('translatePgError', () => {
       { status: 409, code: 'DUPLICATE_NAME', details: [{ field: 'name', issue: 'taken' }] },
     ],
     [
+      '23505 goals_name_per_ws',
+      { code: '23505', constraint: 'goals_name_per_ws' },
+      { status: 409, code: 'DUPLICATE_NAME', details: [{ field: 'name', issue: 'taken' }] },
+    ],
+    [
       '23505 categories_code_per_ws',
       { code: '23505', constraint: 'categories_code_per_ws' },
       { status: 409, code: 'DUPLICATE_CODE', details: [{ field: 'code', issue: 'taken' }] },
