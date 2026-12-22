@@ -18,6 +18,7 @@ export const OPENAPI_TAGS = [
   { name: 'people', description: 'Pessoas' },
   { name: 'accounts', description: 'Contas' },
   { name: 'categories', description: 'Categorias' },
+  { name: 'budgets', description: 'Orçamentos por categoria' },
   { name: 'split-rules', description: 'Regras de divisão' },
   { name: 'cycles', description: 'Ciclos' },
   { name: 'statements', description: 'Faturas' },

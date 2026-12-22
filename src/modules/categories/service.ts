@@ -1,6 +1,7 @@
 // Regras de negócio. Recebe o `tx` da transação e chama o repositório.
 import type { Tx } from '../../db/tx.js';
 import { ApiError, businessRule, notFound } from '../../lib/errors.js';
+import { deleteDefaultBudgetsOfTree } from '../budgets/repository.js';
 import {
   archiveCategoryTree,
   findCategoryForUpdate,
@@ -129,7 +130,8 @@ export async function updateCategory(
  * `DELETE {ws}/categories/{id}` (BE-038): arquiva a categoria. Categoria-pai leva as subcategorias
  * junto. Lançamentos antigos continuam apontando para ela (os gráficos de ciclos antigos ainda a
  * mostram); ela só some dos seletores. Parcelamento ou recorrente ativo **não** bloqueia: as
- * próximas parcelas e itens continuam com a categoria arquivada.
+ * próximas parcelas e itens continuam com a categoria arquivada. O orçamento padrão dela e das
+ * subcategorias é apagado (BE-121); os próprios de um ciclo ficam.
  *
  * Trava a categoria com `FOR UPDATE`, então nenhum `POST` cria uma subcategoria nela no meio do
  * arquivamento (o `POST` trava o pai com `FOR SHARE` e confere se está ativo). Já arquivada: nada
@@ -143,4 +145,5 @@ export async function archiveCategory(
   const cur = await findCategoryForUpdate(tx, workspaceId, categoryId);
   if (!cur) throw notFound();
   await archiveCategoryTree(tx, workspaceId, categoryId);
+  await deleteDefaultBudgetsOfTree(tx, workspaceId, categoryId);
 }
