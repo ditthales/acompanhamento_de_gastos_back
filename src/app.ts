@@ -109,7 +109,7 @@ export async function buildApp(config: Config, options: BuildAppOptions = {}) {
   // BE-035: {ws}/categories.
   await app.register(categoryRoutes);
 
-  // BE-121: {ws}/budgets.
+  // BE-121: {ws}/budgets e {ws}/cycles/:id/budgets.
   await app.register(budgetRoutes);
 
   // BE-040: {ws}/split-rules.

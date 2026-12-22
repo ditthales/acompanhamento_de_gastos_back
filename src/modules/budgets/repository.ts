@@ -1,7 +1,7 @@
 // Só SQL. Funções pequenas, nomeadas pelo que fazem.
 import type { Tx } from '../../db/tx.js';
 import type { CategoryScopeValue } from '../categories/schemas.js';
-import type { BudgetBody, BudgetListBody } from './schemas.js';
+import type { BudgetBody, BudgetListBody, CycleBudgetsBody } from './schemas.js';
 
 /**
  * Categoria que vai receber o limite, travada com `FOR SHARE`: ninguém a arquiva entre a
@@ -32,6 +32,31 @@ export async function listBudgets(
        JOIN categories c ON c.workspace_id = b.workspace_id AND c.id = b.category_id
        LEFT JOIN categories p ON p.workspace_id = c.workspace_id AND p.id = c.parent_id
       WHERE b.workspace_id = $1 AND b.cycle_id IS NOT DISTINCT FROM $2::uuid
+      ORDER BY c.sort_order, lower(c.name), c.id`,
+    [workspaceId, cycleId],
+  );
+  return rows;
+}
+
+/** Limite que vale no ciclo e o gasto, com os dados da categoria (view `cycle_budgets`). */
+export type CycleBudgetRow = Omit<
+  CycleBudgetsBody['items'][number],
+  'remaining_cents' | 'percent' | 'status'
+>;
+
+/** Limites que valem no ciclo e quanto já foi gasto em cada um, na ordem das categorias. */
+export async function listCycleBudgets(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+): Promise<CycleBudgetRow[]> {
+  const { rows } = await tx.query<CycleBudgetRow>(
+    `SELECT b.category_id, c.name, c.code, COALESCE(c.color, p.color) AS color, c.parent_id,
+            b.limit_cents, b.is_override, b.spent_cents
+       FROM cycle_budgets b
+       JOIN categories c ON c.workspace_id = b.workspace_id AND c.id = b.category_id
+       LEFT JOIN categories p ON p.workspace_id = c.workspace_id AND p.id = c.parent_id
+      WHERE b.workspace_id = $1 AND b.cycle_id = $2
       ORDER BY c.sort_order, lower(c.name), c.id`,
     [workspaceId, cycleId],
   );

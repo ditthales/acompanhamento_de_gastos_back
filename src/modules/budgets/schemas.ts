@@ -42,6 +42,17 @@ const budgetFields = {
   amount_cents: z.number().int().describe('Limite de gasto por ciclo, em centavos.'),
 };
 
+/** Categoria do limite, como as listas de orçamentos a mostram. */
+const budgetCategoryFields = {
+  name: z.string().describe('Nome da categoria.'),
+  code: z.string().nullable().describe('Código curto da categoria.'),
+  color: z
+    .string()
+    .nullable()
+    .describe('Cor `#RRGGBB`. Subcategoria sem cor própria devolve a cor do pai.'),
+  parent_id: uuid.nullable().describe('Categoria pai, quando é subcategoria.'),
+};
+
 const budgetExample = {
   category_id: 'd3000000-0000-4000-8000-000000000006',
   cycle_id: null,
@@ -64,13 +75,7 @@ export const BudgetList = z
       .array(
         z.object({
           ...budgetFields,
-          name: z.string().describe('Nome da categoria.'),
-          code: z.string().nullable().describe('Código curto da categoria.'),
-          color: z
-            .string()
-            .nullable()
-            .describe('Cor `#RRGGBB`. Subcategoria sem cor própria devolve a cor do pai.'),
-          parent_id: uuid.nullable().describe('Categoria pai, quando é subcategoria.'),
+          ...budgetCategoryFields,
         }),
       )
       .describe('Na ordem das categorias: `sort_order` e depois nome.'),
@@ -88,3 +93,72 @@ export const BudgetList = z
   });
 
 export type BudgetListBody = z.output<typeof BudgetList>;
+
+/** Situação do gasto contra o limite (BE-122). */
+export const BudgetStatus = z
+  .enum(['ok', 'near', 'over'])
+  .describe(
+    '`ok`: abaixo de 80% do limite; `near`: de 80% até o limite, inclusive; `over`: acima dele.',
+  );
+
+export type BudgetStatusValue = z.output<typeof BudgetStatus>;
+
+const usageFields = {
+  limit_cents: z.number().int().describe('Limite que vale no ciclo.'),
+  spent_cents: z
+    .number()
+    .int()
+    .describe('A minha parte das despesas do ciclo. Negativo se houver mais estornos que gastos.'),
+  remaining_cents: z.number().int().describe('Limite − gasto. Negativo quando passou do limite.'),
+};
+
+/** Resposta de `GET {ws}/cycles/{id}/budgets` (BE-122). */
+export const CycleBudgets = z
+  .object({
+    items: z
+      .array(
+        z.object({
+          category_id: uuid,
+          ...budgetCategoryFields,
+          ...usageFields,
+          is_override: z.boolean().describe('`true` se o limite é próprio deste ciclo.'),
+          percent: z
+            .number()
+            .describe(
+              'Gasto ÷ limite, com 3 casas; passa de 1 acima do limite. Limite 0: 0 sem gasto e 1 ' +
+                'com gasto. Gasto negativo: 0.',
+            ),
+          status: BudgetStatus,
+        }),
+      )
+      .describe('`over`, depois `near`, depois `ok`; em cada um, maior `percent` primeiro.'),
+    totals: z
+      .object(usageFields)
+      .describe('Soma sem repetição: subcategoria cujo pai também tem limite não entra.'),
+  })
+  .meta({
+    id: 'CycleBudgets',
+    description: 'Gasto contra limite de cada categoria com orçamento no ciclo.',
+    examples: [
+      {
+        items: [
+          {
+            category_id: budgetExample.category_id,
+            name: 'Transporte',
+            code: 'T',
+            color: '#F6B26B',
+            parent_id: null,
+            limit_cents: 60000,
+            is_override: false,
+            spent_cents: 52000,
+            remaining_cents: 8000,
+            percent: 0.867,
+            status: 'near',
+          },
+        ],
+        totals: { limit_cents: 60000, spent_cents: 52000, remaining_cents: 8000 },
+      },
+    ],
+  });
+
+export type CycleBudgetsBody = z.output<typeof CycleBudgets>;

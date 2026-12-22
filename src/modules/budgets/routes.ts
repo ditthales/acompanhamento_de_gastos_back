@@ -2,12 +2,19 @@
 import type { FastifyPluginCallback } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import { errorResponses, WsParams } from '../../lib/schemas.js';
+import { errorResponses, WsIdParams, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
-import { Budget, BudgetList, BudgetParams, BudgetScopeQuery, PutBudgetBody } from './schemas.js';
+import {
+  Budget,
+  BudgetList,
+  BudgetParams,
+  BudgetScopeQuery,
+  CycleBudgets,
+  PutBudgetBody,
+} from './schemas.js';
 import * as service from './service.js';
 
-/** Rotas de `{ws}/budgets` (BE-121). */
+/** Rotas de `{ws}/budgets` (BE-121) e `{ws}/cycles/{id}/budgets` (BE-122). */
 export const budgetRoutes: FastifyPluginCallback = (instance, _opts, done) => {
   const app = instance.withTypeProvider<ZodTypeProvider>();
 
@@ -87,6 +94,30 @@ export const budgetRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       );
       return reply.code(204).send(null);
     },
+  );
+
+  app.get(
+    '/v1/workspaces/:workspaceId/cycles/:id/budgets',
+    {
+      config: { minRole: 'viewer' },
+      schema: {
+        summary: 'Orçamentos do ciclo',
+        description:
+          'Para cada categoria com limite, quanto foi gasto no ciclo e quanto resta. O gasto é a ' +
+          '**minha parte**, a mesma de `category-totals?share=mine`; o limite da categoria ' +
+          'principal soma as subcategorias. Pai e filha podem ter limite ao mesmo tempo, e aí só ' +
+          'o pai entra em `totals`. Sem limites, `items` vem vazio e os totais, 0. O orçamento só ' +
+          'avisa: não bloqueia lançamento nem entra no saldo projetado. Ciclo que não existe no ' +
+          'workspace dá `404 NOT_FOUND`.',
+        tags: ['budgets'],
+        params: WsIdParams,
+        response: {
+          200: CycleBudgets,
+          ...errorResponses(400, 401, 404, 429),
+        },
+      },
+    },
+    (req) => withWorkspace(req, ({ tx, ws }) => service.getCycleBudgets(tx, ws.id, req.params.id)),
   );
 
   done();
