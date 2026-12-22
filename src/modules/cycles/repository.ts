@@ -647,15 +647,21 @@ export interface CyclePersonBalanceRow {
   person_id: string;
   name: string;
   owed_cents: number;
+  i_owe_cents: number;
   settled_cents: number;
+  carried_in_cents: number;
+  carried_out_cents: number;
   balance_cents: number;
+  agreed_cents: number | null;
+  forecast_in_cents: number;
+  pending_cents: number;
   previous_balance_cents: number;
 }
 
 /**
- * `person_cycle_balances` do ciclo, por pessoa (menos "eu"), mais a soma dos saldos dela nos
- * ciclos com `reference_month` anterior. Fica de fora quem não tem partes nem acertos no ciclo e
- * não tem saldo anterior. Pessoa arquivada com saldo aparece.
+ * `person_cycle_expected` do ciclo, por pessoa (menos "eu"), mais a soma dos saldos dela nos
+ * ciclos com `reference_month` anterior. Fica de fora quem não tem movimento nem previsão no ciclo
+ * e não tem saldo anterior. Pessoa arquivada com saldo aparece.
  */
 export async function listCyclePeopleBalances(
   tx: Tx,
@@ -664,8 +670,7 @@ export async function listCyclePeopleBalances(
 ): Promise<CyclePersonBalanceRow[]> {
   const { rows } = await tx.query<CyclePersonBalanceRow>(
     `WITH cur AS (
-       SELECT person_id, owed_cents, settled_cents, balance_cents
-         FROM person_cycle_balances WHERE workspace_id = $1 AND cycle_id = $2
+       SELECT * FROM person_cycle_expected WHERE workspace_id = $1 AND cycle_id = $2
      ), prev AS (
        SELECT b.person_id, SUM(b.balance_cents) AS previous_balance_cents
          FROM person_cycle_balances b
@@ -677,12 +682,19 @@ export async function listCyclePeopleBalances(
      )
      SELECT p.id AS person_id, p.name,
             COALESCE(cur.owed_cents, 0)::int8 AS owed_cents,
+            COALESCE(cur.i_owe_cents, 0)::int8 AS i_owe_cents,
             COALESCE(cur.settled_cents, 0)::int8 AS settled_cents,
+            COALESCE(cur.carried_in_cents, 0)::int8 AS carried_in_cents,
+            COALESCE(cur.carried_out_cents, 0)::int8 AS carried_out_cents,
             COALESCE(cur.balance_cents, 0)::int8 AS balance_cents,
+            a.amount_cents AS agreed_cents,
+            COALESCE(cur.forecast_in_cents, 0)::int8 AS forecast_in_cents,
+            COALESCE(cur.pending_cents, 0)::int8 AS pending_cents,
             COALESCE(prev.previous_balance_cents, 0)::int8 AS previous_balance_cents
        FROM people p
        LEFT JOIN cur ON cur.person_id = p.id
        LEFT JOIN prev ON prev.person_id = p.id
+       LEFT JOIN person_cycle_agreements a ON a.person_id = p.id AND a.cycle_id = $2
       WHERE p.workspace_id = $1 AND NOT p.is_self
         AND (cur.person_id IS NOT NULL OR COALESCE(prev.previous_balance_cents, 0) <> 0)
       ORDER BY COALESCE(cur.balance_cents, 0) + COALESCE(prev.previous_balance_cents, 0) DESC,

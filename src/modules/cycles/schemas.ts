@@ -948,6 +948,52 @@ export const SettleStatementBody = z
 
 export type SettleStatementInput = z.output<typeof SettleStatementBody>;
 
+/**
+ * De onde vem o saldo de uma pessoa num ciclo (BE-115), igual em `people-balances` e no extrato.
+ * `owed − i_owe − settled + carried_in − carried_out = balance`.
+ */
+export const personCycleFields = {
+  owed_cents: z.number().int().describe('Soma das partes dela nos lançamentos que eu paguei.'),
+  i_owe_cents: z
+    .number()
+    .int()
+    .describe('Soma da minha parte nos lançamentos que ela pagou: o que eu devo a ela.'),
+  settled_cents: z.number().int().describe('Soma dos acertos dela no ciclo.'),
+  carried_in_cents: z
+    .number()
+    .int()
+    .describe('Saldo que veio de ciclos já fechados. Negativo: dívida minha com ela.'),
+  carried_out_cents: z
+    .number()
+    .int()
+    .describe('Saldo que passou para um ciclo seguinte quando este fechou.'),
+  balance_cents: z
+    .number()
+    .int()
+    .describe(
+      'Saldo do ciclo: `owed − i_owe − settled + carried_in − carried_out`. Positivo: ela me deve.',
+    ),
+  agreed_cents: z
+    .number()
+    .int()
+    .nullable()
+    .describe('Quanto ela combinou pagar no ciclo; `null` sem combinado.'),
+  forecast_in_cents: z
+    .number()
+    .int()
+    .describe(
+      'Previsto do ciclo anterior ainda não fechado: o que passa do combinado lá. Não está em ' +
+        '`balance_cents`, porque ainda pode mudar.',
+    ),
+  pending_cents: z
+    .number()
+    .int()
+    .describe(
+      'O que se espera receber dela no ciclo, com a previsão e o combinado, como no checklist. ' +
+        'Negativo: o que eu devo pagar a ela.',
+    ),
+};
+
 /** Resposta de `GET {ws}/cycles/{id}/people-balances` (BE-104). */
 export const CyclePeopleBalances = z
   .object({
@@ -956,25 +1002,19 @@ export const CyclePeopleBalances = z
         z.object({
           person_id: uuid,
           name: z.string(),
-          owed_cents: z
-            .number()
-            .int()
-            .describe('Soma das partes dela nos lançamentos do ciclo que eu paguei.'),
-          settled_cents: z.number().int().describe('Soma dos acertos dela no ciclo.'),
-          balance_cents: z
-            .number()
-            .int()
-            .describe(
-              'Devido − acertado − a minha parte no que ela pagou, neste ciclo. Positivo: ela ainda me deve.',
-            ),
+          ...personCycleFields,
           previous_balance_cents: z
             .number()
             .int()
-            .describe('Soma dos saldos dela nos ciclos com `reference_month` anterior.'),
+            .describe(
+              'Soma dos saldos dela nos ciclos com `reference_month` anterior. O que já passou ' +
+                'para frente não conta; o que está em `forecast_in_cents` ainda conta, então não ' +
+                'some os dois.',
+            ),
         }),
       )
       .describe(
-        'Pessoas com partes ou acertos no ciclo, ou com saldo anterior (arquivadas também; "eu" ' +
+        'Pessoas com movimento ou previsão no ciclo, ou com saldo anterior (arquivadas também; "eu" ' +
           'nunca), por `balance_cents + previous_balance_cents` decrescente e nome.',
       ),
   })
@@ -988,16 +1028,28 @@ export const CyclePeopleBalances = z
             person_id: 'a1000000-0000-4000-8000-000000000002',
             name: 'Parceira',
             owed_cents: 68210,
+            i_owe_cents: 0,
             settled_cents: 20000,
+            carried_in_cents: 0,
+            carried_out_cents: 0,
             balance_cents: 48210,
+            agreed_cents: null,
+            forecast_in_cents: 0,
+            pending_cents: 48210,
             previous_balance_cents: 50000,
           },
           {
             person_id: 'a1000000-0000-4000-8000-000000000003',
             name: 'Mãe',
             owed_cents: 31540,
+            i_owe_cents: 0,
             settled_cents: 0,
+            carried_in_cents: 0,
+            carried_out_cents: 0,
             balance_cents: 31540,
+            agreed_cents: null,
+            forecast_in_cents: 0,
+            pending_cents: 31540,
             previous_balance_cents: 0,
           },
         ],

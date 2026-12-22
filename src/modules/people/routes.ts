@@ -80,10 +80,11 @@ export const peopleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         summary: 'Extrato da pessoa',
         description:
           'Ciclo a ciclo, quanto a pessoa devia (soma das partes dela nos lançamentos), quanto ' +
-          'acertou e o saldo, do ciclo mais recente para o mais antigo. Ciclos com saldo 0 só ' +
-          'com `include_zero=true`. `total_balance_cents` soma os saldos de todos os ciclos (o ' +
+          'acertou, o que eu devo a ela, o que veio de antes ou passou para frente e o saldo, do ' +
+          'ciclo mais recente para o mais antigo. Ciclos com saldo 0 só com ' +
+          '`include_zero=true`, a menos que tenham transferência ou previsão. `total_balance_cents` soma os saldos de todos os ciclos (o ' +
           'que ela deve no total, inclusive de meses passados). Com `cycle_id`, `detail` traz as ' +
-          'partes e os acertos daquele ciclo. Vale para pessoa arquivada. Pessoa ou ciclo que ' +
+          'partes, o que ela pagou, os acertos e as transferências daquele ciclo. Vale para pessoa arquivada. Pessoa ou ciclo que ' +
           'não existem: `404`.',
         tags: ['settlements'],
         params: WsIdParams,
