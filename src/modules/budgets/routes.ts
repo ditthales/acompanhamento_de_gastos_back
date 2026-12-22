@@ -106,9 +106,10 @@ export const budgetRoutes: FastifyPluginCallback = (instance, _opts, done) => {
           'Para cada categoria com limite, quanto foi gasto no ciclo e quanto resta. O gasto é a ' +
           '**minha parte**, a mesma de `category-totals?share=mine`; o limite da categoria ' +
           'principal soma as subcategorias. Pai e filha podem ter limite ao mesmo tempo, e aí só ' +
-          'o pai entra em `totals`. Sem limites, `items` vem vazio e os totais, 0. O orçamento só ' +
-          'avisa: não bloqueia lançamento nem entra no saldo projetado. Ciclo que não existe no ' +
-          'workspace dá `404 NOT_FOUND`.',
+          'o pai entra em `totals`. Sem limites, `items` vem vazio e os totais, 0. Ciclo fechado ' +
+          'só mostra os limites guardados nele ao fechar: limite padrão criado depois não entra. ' +
+          'O orçamento só avisa: não bloqueia lançamento nem entra no saldo projetado. Ciclo que ' +
+          'não existe no workspace dá `404 NOT_FOUND`.',
         tags: ['budgets'],
         params: WsIdParams,
         response: {
