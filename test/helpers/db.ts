@@ -16,7 +16,10 @@ export async function asOwner<R extends pg.QueryResultRow = pg.QueryResultRow>(
   return ownerPool.query<R>(sql, params);
 }
 
-/** Tabelas com o gatilho de ciclo fechado (BE-064, migração 007; BE-112, 010; BE-114, 011; BE-120, 014). */
+/**
+ * Tabelas com o gatilho de ciclo fechado (BE-064, migração 007; BE-112, 010; BE-114, 011; BE-120, 014;
+ * BE-123, 015).
+ */
 const CYCLE_GUARDED = [
   'transactions',
   'transaction_shares',
@@ -25,6 +28,8 @@ const CYCLE_GUARDED = [
   'balance_carryovers',
   'person_cycle_agreements',
   'budgets',
+  'goal_cycle_plans',
+  'goal_movements',
 ];
 
 /**
