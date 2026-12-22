@@ -166,9 +166,10 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
 - **D-008 · Fechar o ciclo guarda os orçamentos, e arquivar a categoria apaga o padrão (BE-121).**
   O limite padrão vale para todos os ciclos, então mudá-lo mudaria também o que os já fechados
   mostram. Ao fechar, cada limite padrão vira o limite próprio daquele ciclo, se ele ainda não tem
-  um. Reabrir mantém esses limites: para voltar a seguir o padrão, remova o do ciclo. Arquivar uma
-  categoria apaga o limite padrão dela e das subcategorias, e desarquivar não o traz de volta. Muda
-  BE-038, BE-052, BE-055, BE-056 e BE-057. Código: `src/modules/budgets/repository.ts`.
+  um. Ciclo fechado só mostra os limites guardados nele: um padrão criado depois não aparece
+  (BE-136). Reabrir mantém esses limites: para voltar a seguir o padrão, remova o do ciclo. Arquivar
+  uma categoria apaga o limite padrão dela e das subcategorias, e desarquivar não o traz de volta.
+  Muda BE-038, BE-052, BE-055, BE-056 e BE-057. Código: `src/modules/budgets/repository.ts`.
 - **D-009 · O aporte nas reservas conta como conta a pagar do ciclo (BE-126).** Todo ciclo novo nasce
   com o aporte de cada reserva ativa (`generated.goal_contributions`), sem passar do que falta para o
   alvo, descontado o que os outros ciclos não fechados ainda vão aportar. Ele reduz o saldo
