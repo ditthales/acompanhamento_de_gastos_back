@@ -173,6 +173,13 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   projetado até ser feito. Ao fechar, o aporte não feito vem em `pending_items` e não passa para o
   ciclo seguinte: o mês seguinte já tem o seu. Arquivar a reserva tira o planejado dos ciclos não
   fechados. Muda BE-052, BE-056, BE-058 e BE-059. Código: `src/modules/goals/plan.ts`.
+- **D-010 · As parcelas somam o total, e a primeira leva a diferença (BE-130).** Com o total, cada
+  parcela é o total ÷ quantidade para baixo, e a primeira leva o resto, ou o valor de
+  `first_installment_amount_cents`. Total e parcela juntos precisam bater. No `PATCH`, mudar só a
+  parcela ou só a quantidade mantém o valor das parcelas e ajusta o total do plano para a soma; para
+  redividir o mesmo total em outra quantidade, envie os dois. Planos antigos e parcelas de ciclo
+  fechado não mudam. Muda BE-080 a BE-083, BE-085, BE-086 e BE-087. Código:
+  `src/modules/installments/amounts.ts`.
 
 ## Testes
 

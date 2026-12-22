@@ -85,15 +85,19 @@ export const installmentRoutes: FastifyPluginCallback = (instance, _opts, done) 
         summary: 'Registrar parcelamento ou empréstimo',
         description:
           'Registra uma compra parcelada ou um empréstimo, nova ou antiga. **Valor:** ' +
-          '`installment_amount_cents` ou `total_amount_cents` (só o total: parcela = ' +
-          '`round(total / installments_count)`, sem distribuir a diferença de centavos). ' +
+          '`installment_amount_cents` ou `total_amount_cents`. A soma das parcelas é sempre ' +
+          'igual ao total: a primeira leva a diferença de centavos (R$ 100,00 em 3x = 33,34 + ' +
+          '33,33 + 33,33), ou o valor de `first_installment_amount_cents`. ' +
           '**Início:** `first_reference_month`, ou `current_installment` + ' +
           '`current_reference_month` para compra antiga ("estou na 6ª em dez/26" → 1ª em ' +
           'jul/26). Gera na hora as parcelas que caem nos ciclos abertos ou planejados que já ' +
           'existem (`generated_transactions`); ciclo fechado não recebe parcela, e as demais ' +
           'nascem quando o ciclo for criado. `status` é a situação no mês do ciclo aberto. A ' +
           'descrição não leva o `X/Y` (`400`). Erros de negócio em `422 BUSINESS_RULE`: ' +
-          '`amount_required`, `start_required`, `current_out_of_range`, `account_archived`, ' +
+          '`amount_required`, `total_too_small` (menos de 1 centavo por parcela), ' +
+          '`installments_do_not_match_total` (vem com `suggestion`: ' +
+          '`first_installment_amount_cents` e `installment_amount_cents` que somam o total), ' +
+          '`start_required`, `current_out_of_range`, `account_archived`, ' +
           '`archived_reference` (categoria ou regra), `category_scope_mismatch`.',
         tags: ['installments'],
         params: WsParams,
@@ -129,8 +133,10 @@ export const installmentRoutes: FastifyPluginCallback = (instance, _opts, done) 
           '12 para 10, são excluídas (`deleted`); as que entraram são criadas (`created`). Mudar ' +
           '`first_reference_month` renumera as parcelas (recriadas, contam em `updated`). Ciclo ' +
           'fechado não muda. O `occurred_on` que o usuário editou numa parcela é mantido. ' +
-          '`total_amount_cents` sem `installment_amount_cents` recalcula a parcela. Erros de ' +
-          'negócio em `422 BUSINESS_RULE`: `plan_cancelled`, `account_archived`, ' +
+          '`total_amount_cents` divide de novo, como no `POST`; mudar só a parcela ou só a ' +
+          'quantidade ajusta o total do plano para a soma. Erros de negócio em ' +
+          '`422 BUSINESS_RULE`: `plan_cancelled`, `account_archived`, `total_too_small`, ' +
+          '`installments_do_not_match_total` (com `suggestion`), ' +
           '`installment_number_in_closed_cycle` (o novo mês inicial daria a uma parcela de ciclo ' +
           'aberto o número de uma parcela que já está num ciclo fechado; vem com ' +
           '`installment_number`), ' +
