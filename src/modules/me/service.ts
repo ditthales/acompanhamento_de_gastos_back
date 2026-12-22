@@ -30,29 +30,34 @@ export async function getMe(tx: Tx): Promise<MeBody> {
 }
 
 /**
- * `PATCH /v1/me` (BE-016): muda nome, idioma, fuso e senha numa transação só; se uma parte
+ * `PATCH /v1/me` (BE-016): grava nome, idioma, fuso e senha numa transação só; se uma parte
  * falhar, nada muda.
  *
  * - `display_name` também renomeia a pessoa "eu" de cada workspace em que o usuário é owner.
  * - Senha: confere a atual (errada → `401 INVALID_CREDENTIALS`), grava o hash da nova e revoga
  *   os refresh tokens das outras sessões. A sessão que fez o pedido (`sessionId`, o `sid` do
- *   access token) continua valendo. O hash da nova é feito antes da transação (é lento e não
- *   precisa de conexão).
+ *   access token) continua valendo. A atual é conferida, e o hash da nova é feito, **sem conexão**
+ *   (BE-132); se a senha mudou no meio, a gravação não acontece → `401 INVALID_CREDENTIALS`.
  */
 export async function updateMe(
   user: { id: string; sessionId?: string },
   input: UpdateMeInput,
 ): Promise<UserRow> {
   const { current_password, new_password, ...profile } = input;
-  const newHash = new_password === undefined ? undefined : await hashPassword(new_password);
+  let password: { verified: string; next: string } | undefined;
+  if (current_password !== undefined && new_password !== undefined) {
+    const stored = await withUserTx(user.id, (tx) => findPasswordHash(tx, user.id));
+    if (!stored || !(await verifyPassword(stored, current_password))) {
+      throw new ApiError(401, 'INVALID_CREDENTIALS');
+    }
+    password = { verified: stored, next: await hashPassword(new_password) };
+  }
 
   return withUserTx(user.id, async (tx) => {
-    if (current_password !== undefined && newHash !== undefined) {
-      const stored = await findPasswordHash(tx, user.id);
-      if (!stored || !(await verifyPassword(stored, current_password))) {
+    if (password) {
+      if (!(await updatePasswordHash(tx, user.id, password.verified, password.next))) {
         throw new ApiError(401, 'INVALID_CREDENTIALS');
       }
-      await updatePasswordHash(tx, user.id, newHash);
       await revokeOtherRefreshTokens(tx, user.id, user.sessionId);
     }
 

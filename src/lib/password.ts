@@ -1,4 +1,5 @@
 import { hash, verify, type Algorithm } from '@node-rs/argon2';
+import { Limiter } from './limiter.js';
 
 /** `Algorithm.Argon2id`. O enum é `const` no .d.ts, que não dá para usar com `isolatedModules`. */
 const ARGON2ID = 2 as Algorithm;
@@ -18,13 +19,26 @@ export const ARGON = {
 /** Prefixo de todo hash gerado com os parâmetros atuais. */
 const CURRENT_PREFIX = `$argon2id$v=19$m=${ARGON.memoryCost},t=${ARGON.timeCost},p=${ARGON.parallelism}$`;
 
-/** Hash argon2id da senha (formato PHC, com sal aleatório). Lento de propósito (~dezenas de ms). */
-export const hashPassword = (password: string): Promise<string> => hash(password, ARGON);
+/**
+ * No máximo 4 cálculos de Argon2 ao mesmo tempo no processo (BE-132): cada um ocupa um núcleo e
+ * 19 MiB. Os outros esperam a vez.
+ */
+export const argonLimiter = new Limiter(4);
 
-/** `true` se a senha confere com o hash. Hash malformado conta como senha errada. */
+/**
+ * Hash argon2id da senha (formato PHC, com sal aleatório). Lento de propósito (~dezenas de ms) e
+ * com fila (`argonLimiter`): **não chame com uma transação aberta**, que prenderia a conexão.
+ */
+export const hashPassword = (password: string): Promise<string> =>
+  argonLimiter.run(() => hash(password, ARGON));
+
+/**
+ * `true` se a senha confere com o hash. Hash malformado conta como senha errada. Como
+ * `hashPassword`, é lento e tem fila: não chame com uma transação aberta.
+ */
 export async function verifyPassword(passwordHash: string, password: string): Promise<boolean> {
   try {
-    return await verify(passwordHash, password);
+    return await argonLimiter.run(() => verify(passwordHash, password));
   } catch {
     return false;
   }

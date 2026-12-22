@@ -97,6 +97,8 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
     `src/plugins/rate-limit.ts` no `config.rateLimit` da rota).
   - 5 falhas seguidas de login do mesmo e-mail bloqueiam o e-mail por 15 min
     (`app.loginLockout`, `src/modules/auth/lockout.ts`).
+- **Senhas** (Argon2id): conferidas e geradas sem conexão do banco, com no máximo 4 cálculos ao
+  mesmo tempo por processo; os outros esperam a vez (BE-132, `src/lib/password.ts`).
 - **`TRUST_PROXY=true`** quando a API roda atrás de proxy ou load balancer: o IP do cliente passa
   a vir do `X-Forwarded-For`. Sem isso, todos os clientes dividem o limite do IP do proxy. Não
   ligue com a API exposta direto, senão o cliente escolhe o próprio IP.
