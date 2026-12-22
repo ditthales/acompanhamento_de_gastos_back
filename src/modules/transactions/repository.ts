@@ -162,10 +162,26 @@ export interface TotalsRow {
   count: number;
   amount_cents: number;
   my_amount_cents: number;
+  expense_cents: number;
+  income_cents: number;
+  my_expense_cents: number;
+  my_income_cents: number;
 }
+
+const EMPTY_TOTALS: TotalsRow = {
+  account_id: null,
+  count: 0,
+  amount_cents: 0,
+  my_amount_cents: 0,
+  expense_cents: 0,
+  income_cents: 0,
+  my_expense_cents: 0,
+  my_income_cents: 0,
+};
 
 /**
  * Totais do filtro inteiro (sem cursor nem limite): o geral e por conta, com `GROUPING SETS`.
+ * Despesa e receita vêm separadas; estorno (despesa negativa) reduz a despesa (BE-118).
  * `is_total` marca a linha do total geral. Por conta: ordem das contas, sem conta por último.
  */
 export async function transactionTotals(
@@ -178,7 +194,15 @@ export async function transactionTotals(
     `SELECT t.account_id, GROUPING(t.account_id) = 1 AS is_total,
             count(*)::int AS count,
             COALESCE(SUM(t.amount_cents), 0)::int8 AS amount_cents,
-            COALESCE(SUM(t.my_amount_cents), 0)::int8 AS my_amount_cents
+            COALESCE(SUM(t.my_amount_cents), 0)::int8 AS my_amount_cents,
+            COALESCE(SUM(t.amount_cents) FILTER (WHERE t.type = 'expense'), 0)::int8
+              AS expense_cents,
+            COALESCE(SUM(t.amount_cents) FILTER (WHERE t.type = 'income'), 0)::int8
+              AS income_cents,
+            COALESCE(SUM(t.my_amount_cents) FILTER (WHERE t.type = 'expense'), 0)::int8
+              AS my_expense_cents,
+            COALESCE(SUM(t.my_amount_cents) FILTER (WHERE t.type = 'income'), 0)::int8
+              AS my_income_cents
      ${FROM}
       WHERE ${where}
       GROUP BY GROUPING SETS ((), (t.account_id, a.sort_order, a.name))
@@ -190,12 +214,14 @@ export async function transactionTotals(
     count: r.count,
     amount_cents: r.amount_cents,
     my_amount_cents: r.my_amount_cents,
+    expense_cents: r.expense_cents,
+    income_cents: r.income_cents,
+    my_expense_cents: r.my_expense_cents,
+    my_income_cents: r.my_income_cents,
   });
   const totalRow = rows.find((r) => r.is_total);
   return {
-    total: totalRow
-      ? strip(totalRow)
-      : { account_id: null, count: 0, amount_cents: 0, my_amount_cents: 0 },
+    total: totalRow ? strip(totalRow) : EMPTY_TOTALS,
     byAccount: rows.filter((r) => !r.is_total).map(strip),
   };
 }

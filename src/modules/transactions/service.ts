@@ -96,6 +96,10 @@ export async function listTransactions(
       count: total.count,
       amount_cents: total.amount_cents,
       my_amount_cents: total.my_amount_cents,
+      expense_cents: total.expense_cents,
+      income_cents: total.income_cents,
+      my_expense_cents: total.my_expense_cents,
+      my_income_cents: total.my_income_cents,
       by_account: byAccount,
     },
   };
