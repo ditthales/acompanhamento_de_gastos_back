@@ -200,8 +200,20 @@ export type ListTransactionsInput = z.output<typeof ListTransactionsQuery>;
 
 const Totals = z.object({
   count: int,
-  amount_cents: int.describe('Soma do valor cheio.'),
-  my_amount_cents: int.describe('Soma da minha parte.'),
+  expense_cents: int.describe('Despesas, valor cheio. Estorno (despesa negativa) reduz.'),
+  income_cents: int.describe('Receitas, valor cheio.'),
+  my_expense_cents: int.describe('Despesas, minha parte.'),
+  my_income_cents: int.describe('Receitas, minha parte.'),
+  amount_cents: int.meta({
+    deprecated: true,
+    description:
+      'Soma do valor cheio, misturando despesa e receita. Use `expense_cents` e `income_cents`.',
+  }),
+  my_amount_cents: int.meta({
+    deprecated: true,
+    description:
+      'Soma da minha parte, misturando despesa e receita. Use `my_expense_cents` e `my_income_cents`.',
+  }),
 });
 
 /** Resposta de `GET {ws}/transactions` (BE-070). */
@@ -221,20 +233,26 @@ export const TransactionList = z
     examples: [
       {
         items: [],
-        next_cursor:
-          'eyJvIjoiMjAyNi0xMi0xMCIsImMiOiIyMDI2LTEyLTEwVDEyOjAwOjAwLjAwMDAwMFoiLCJpIjoiNzAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAxIn0',
+        next_cursor: null,
         totals: {
-          count: 38,
-          amount_cents: 412350,
-          my_amount_cents: 301220,
+          count: 2,
+          expense_cents: 65000,
+          income_cents: 900000,
+          my_expense_cents: 65000,
+          my_income_cents: 900000,
+          amount_cents: 965000,
+          my_amount_cents: 965000,
           by_account: [
             {
               account_id: 'c2000000-0000-4000-8000-000000000001',
-              count: 21,
-              amount_cents: 268900,
-              my_amount_cents: 190110,
+              count: 2,
+              expense_cents: 65000,
+              income_cents: 900000,
+              my_expense_cents: 65000,
+              my_income_cents: 900000,
+              amount_cents: 965000,
+              my_amount_cents: 965000,
             },
-            { account_id: null, count: 2, amount_cents: 4500, my_amount_cents: 4500 },
           ],
         },
       },

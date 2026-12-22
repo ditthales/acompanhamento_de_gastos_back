@@ -31,9 +31,11 @@ export const transactionRoutes: FastifyPluginCallback = (instance, _opts, done) 
           'mensal. Excluídos nunca aparecem. Ordem: `occurred_on`, `created_at` e `id`, do mais ' +
           'novo para o mais antigo. Paginado por `cursor` (o `next_cursor` da página anterior; ' +
           'malformado dá `400`). `totals` soma o filtro inteiro, não só a página, no geral e por ' +
-          'conta (`account_id: null` = sem conta); os totais de um cartão num ciclo batem com a ' +
-          'fatura, menos o que veio da anterior (`carried_in_cents`). `account_id` e `category_id` aceitam vários valores e `none`; categoria-pai ' +
-          'inclui as subcategorias. `q` busca na descrição sem diferenciar maiúsculas nem acentos.',
+          'conta (`account_id: null` = sem conta), com despesa e receita separadas. O ' +
+          '`expense_cents` de um cartão num ciclo bate com o valor da fatura, menos o que veio da anterior ' +
+          '(`carried_in_cents`). `account_id` e `category_id` aceitam vários valores e `none`; ' +
+          'categoria-pai inclui as subcategorias. `q` busca na descrição sem diferenciar ' +
+          'maiúsculas nem acentos.',
         tags: ['transactions'],
         params: WsParams,
         querystring: ListTransactionsQuery,
