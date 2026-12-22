@@ -88,6 +88,7 @@ describe('POST {ws}/cycles (BE-052)', () => {
         statements: 0,
         recurring_transactions: 0,
         installment_transactions: 0,
+        goal_contributions: 0,
         carryovers: 0,
       },
     });

@@ -280,3 +280,46 @@ export async function deleteMovement(tx: Tx, workspaceId: string, id: string): P
     id,
   ]);
 }
+
+/**
+ * Grava o planejado de todas as reservas no ciclo recém-criado e devolve quantas entraram. Só as
+ * não arquivadas, com aporte e com o alvo não atingido. O planejado é o aporte mensal, sem passar
+ * do que falta para o alvo menos o que os outros ciclos não fechados ainda vão aportar.
+ */
+export async function insertCyclePlans(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+): Promise<number> {
+  const { rowCount } = await tx.query(
+    `INSERT INTO goal_cycle_plans (workspace_id, goal_id, cycle_id, planned_cents)
+     SELECT g.workspace_id, g.id, $2, LEAST(g.monthly_contribution_cents, g.remaining_cents - o.cents)
+       FROM goal_status g
+       LEFT JOIN (SELECT t.goal_id, SUM(GREATEST(t.planned_cents - t.deposited_cents, 0)) AS cents
+                    FROM goal_cycle_totals t
+                    JOIN cycles c ON c.workspace_id = t.workspace_id AND c.id = t.cycle_id
+                   WHERE t.workspace_id = $1 AND c.status <> 'closed' AND c.id <> $2
+                   GROUP BY t.goal_id) x ON x.goal_id = g.id
+       CROSS JOIN LATERAL (SELECT COALESCE(x.cents, 0) AS cents) o
+      WHERE g.workspace_id = $1 AND g.archived_at IS NULL
+        AND g.monthly_contribution_cents > 0 AND g.remaining_cents > o.cents
+     ON CONFLICT (goal_id, cycle_id) DO NOTHING`,
+    [workspaceId, cycleId],
+  );
+  return rowCount ?? 0;
+}
+
+/** Planejado e aportado da reserva no ciclo; zeros sem nenhum dos dois. */
+export async function findCyclePlan(
+  tx: Tx,
+  workspaceId: string,
+  goalId: string,
+  cycleId: string,
+): Promise<{ planned_cents: number; deposited_cents: number }> {
+  const { rows } = await tx.query<{ planned_cents: number; deposited_cents: number }>(
+    `SELECT planned_cents, deposited_cents FROM goal_cycle_totals
+      WHERE workspace_id = $1 AND goal_id = $2 AND cycle_id = $3`,
+    [workspaceId, goalId, cycleId],
+  );
+  return rows[0] ?? { planned_cents: 0, deposited_cents: 0 };
+}

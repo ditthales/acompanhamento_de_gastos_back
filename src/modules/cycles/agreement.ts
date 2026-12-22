@@ -9,7 +9,7 @@ import { findCycleWithNeighbors } from './repository.js';
 import type { AgreementBody, PutAgreementInput } from './schemas.js';
 
 /** Ciclo da URL: não existe → `404`; fechado → `409 CYCLE_CLOSED`. Fica travado (`FOR SHARE`). */
-async function writableCycle(tx: Tx, workspaceId: string, cycleId: string): Promise<void> {
+export async function writableCycle(tx: Tx, workspaceId: string, cycleId: string): Promise<void> {
   if (!(await findCycleWithNeighbors(tx, workspaceId, cycleId))) throw notFound();
   await assertCycleWritable(tx, workspaceId, cycleId);
 }

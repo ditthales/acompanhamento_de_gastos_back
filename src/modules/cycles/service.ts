@@ -12,6 +12,7 @@ import {
 import { ApiError, businessRule, notFound } from '../../lib/errors.js';
 import { findAccount } from '../accounts/repository.js';
 import { freezeBudgets } from '../budgets/repository.js';
+import { applyGoalPlans } from '../goals/plan.js';
 import { syncInstallments } from '../installments/sync.js';
 import { applyRecurring } from '../recurring/apply.js';
 import {
@@ -337,7 +338,8 @@ async function carryForward(tx: Tx, workspaceId: string, from: CycleRow): Promis
  *    `close_current` (antes do INSERT, por causa do índice único de `open`).
  * 2. Datas padrão: começa no dia seguinte ao fim do ciclo anterior (ou no `reference_month`) e
  *    termina um mês depois, menos um dia; nome padrão como as abas.
- * 3. Uma fatura por cartão ativo, os recorrentes do mês (BE-094) e as parcelas do mês (BE-087).
+ * 3. Uma fatura por cartão ativo, os recorrentes do mês (BE-094), as parcelas do mês (BE-087) e o
+ *    aporte de cada reserva ativa (BE-126).
  * 4. Os saldos das pessoas (BE-113) e os restos de fatura (BE-117) que estavam presos em ciclos
  *    fechados anteriores, inclusive os do ciclo que `close_current` acabou de fechar.
  */
@@ -386,6 +388,7 @@ export async function createCycle(
   }
   const recurring = await applyRecurring(tx, { wsId: workspaceId, cycleId: row.id });
   const installments = await syncInstallments(tx, { wsId: workspaceId, cycleId: row.id });
+  const goals = await applyGoalPlans(tx, { wsId: workspaceId, cycleId: row.id });
   if (closed) await carryForward(tx, workspaceId, closed);
   await carryIntoNew(tx, workspaceId, row);
 
@@ -395,6 +398,7 @@ export async function createCycle(
       statements,
       recurring_transactions: recurring,
       installment_transactions: installments.created,
+      goal_contributions: goals,
       carryovers: await countCarriedInto(tx, workspaceId, row.id),
     },
   };
@@ -478,6 +482,9 @@ export async function openCycle(
  * O saldo de cada pessoa (BE-113) e o resto de cada fatura paga em parte (BE-117) passam para o
  * próximo ciclo não fechado e vêm em `carryovers`, não em `pending_items`. Sem próximo ciclo,
  * `to_cycle` é `null` e eles passam quando ele for criado.
+ *
+ * O aporte não feito numa reserva vem em `pending_items` e **não** passa para o ciclo seguinte
+ * (BE-126).
  *
  * Os limites padrão dos orçamentos ficam gravados no ciclo (BE-121).
  */

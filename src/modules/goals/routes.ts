@@ -6,6 +6,7 @@ import { created } from '../../lib/http.js';
 import { errorResponses, WsIdParams, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
 import { createMovement, deleteMovement, listMovements } from './movements.js';
+import { putGoalPlan } from './plan.js';
 import {
   CreateGoalBody,
   CreateGoalMovementBody,
@@ -13,13 +14,16 @@ import {
   Goal,
   GoalList,
   GoalMovementList,
+  GoalPlan,
+  GoalPlanParams,
   ListGoalMovementsQuery,
   ListGoalsQuery,
+  PutGoalPlanBody,
   UpdateGoalBody,
 } from './schemas.js';
 import * as service from './service.js';
 
-/** Rotas de `{ws}/goals` (BE-124) e dos aportes e retiradas (BE-125). */
+/** Rotas de `{ws}/goals` (BE-124) dos aportes e retiradas (BE-125) e do planejado (BE-126). */
 export const goalRoutes: FastifyPluginCallback = (instance, _opts, done) => {
   const app = instance.withTypeProvider<ZodTypeProvider>();
 
@@ -207,6 +211,33 @@ export const goalRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       await withWorkspace(req, ({ tx, ws }) => deleteMovement(tx, ws.id, req.params.id));
       return reply.code(204).send(null);
     },
+  );
+
+  app.put(
+    '/v1/workspaces/:workspaceId/cycles/:id/goals/:goalId/plan',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Mudar o aporte de um ciclo',
+        description:
+          'Muda quanto se planeja aportar na reserva só neste ciclo; os outros ciclos e o aporte ' +
+          'mensal ficam como estão. 0 vale ("este mês não vou guardar") e tira o item do ' +
+          'checklist. Mudar depois o alvo, o saldo inicial ou o aporte mensal da reserva ' +
+          'recalcula os ciclos não fechados e troca este valor. Ciclo ou reserva inexistente dá ' +
+          '`404`; ciclo fechado, `409 CYCLE_CLOSED`; reserva arquivada, `422 archived_reference`.',
+        tags: ['goals'],
+        params: GoalPlanParams,
+        body: PutGoalPlanBody,
+        response: {
+          200: GoalPlan,
+          ...errorResponses(400, 401, 403, 404, 409, 422, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) =>
+        putGoalPlan(tx, ws.id, req.params.id, req.params.goalId, req.body),
+      ),
   );
 
   done();
