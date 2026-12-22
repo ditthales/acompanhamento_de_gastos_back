@@ -167,6 +167,7 @@ describe('GET {ws}/cycles/{id}/checklist (BE-059)', () => {
           is_settled: false,
           account_id: s.inter.id,
           settled_amount_cents: null,
+          status: 'open',
         },
         {
           item_kind: 'transaction',
@@ -235,7 +236,7 @@ describe('GET {ws}/cycles/{id}/checklist (BE-059)', () => {
       settled: true,
     });
     await asOwner(
-      `UPDATE account_statements SET settled_at = now(), settled_amount_cents = 412000
+      `UPDATE account_statements SET settled_at = now(), settled_amount_cents = 412350
         WHERE id = $1`,
       [s.statementId],
     );
@@ -249,7 +250,8 @@ describe('GET {ws}/cycles/{id}/checklist (BE-059)', () => {
     });
     expect(body.expenses.find((i) => i.item_id === s.statementId)).toMatchObject({
       is_settled: true,
-      settled_amount_cents: 412000,
+      settled_amount_cents: 412350,
+      status: 'paid',
     });
   });
 

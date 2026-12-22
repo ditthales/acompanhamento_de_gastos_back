@@ -2,6 +2,7 @@
 import type { Tx } from '../../db/tx.js';
 import type { PageCursor } from '../../lib/cursor.js';
 import type { IsoDate } from '../../lib/dates.js';
+import { statementPaid } from '../shared/statements.js';
 
 /** Linha de lançamento como a API precisa (sem as partes, que vêm de `load.ts`). */
 export interface TransactionRow {
@@ -62,11 +63,11 @@ const FROM = `
          ON a.kind = 'credit_card' AND st.account_id = t.account_id AND st.cycle_id = t.cycle_id`;
 
 /**
- * Pago: com fatura (cartão), a fatura está paga; sem fatura, `settled_at`. Não é o `COALESCE` da
+ * Pago: com fatura (cartão), a fatura está quitada; sem fatura, `settled_at`. Não é o `COALESCE` da
  * especificação: `st.settled_at IS NOT NULL` dá `false` (e não `NULL`) quando não há fatura, e o
  * `COALESCE` nunca chegaria ao `settled_at` das outras contas.
  */
-const IS_SETTLED = `CASE WHEN st.id IS NOT NULL THEN st.settled_at IS NOT NULL
+const IS_SETTLED = `CASE WHEN st.id IS NOT NULL THEN ${statementPaid('st')}
                          ELSE t.settled_at IS NOT NULL END`;
 
 /** `%`, `_` e `\` viram literais num `ILIKE`. */

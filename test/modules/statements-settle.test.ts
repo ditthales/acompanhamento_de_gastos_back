@@ -17,6 +17,8 @@ interface Statement {
   transactions_count: number;
   settled_at: string | null;
   settled_amount_cents: number | null;
+  pending_cents: number;
+  status: string;
 }
 
 describe('POST {ws}/statements/{id}/settle (BE-062)', () => {
@@ -110,18 +112,20 @@ describe('POST {ws}/statements/{id}/settle (BE-062)', () => {
       amount_cents: 412350,
       settled_amount_cents: 400000,
       settled_at: '2027-01-10T12:00:00.000Z',
+      pending_cents: 12350,
+      status: 'partial',
     });
   });
 
-  it('pagar de novo: 200 com o estado atual, nada muda', async () => {
+  it('fatura quitada: pagar de novo dá 200 com o estado atual, nada muda', async () => {
     const { ana, statementId } = await setup();
-    await settle(ana, ana.workspaceId, statementId, { settled_amount_cents: 400000 });
+    await settle(ana, ana.workspaceId, statementId);
     const first = await stored(statementId);
 
     const res = await settle(ana, ana.workspaceId, statementId, { settled_amount_cents: 1 });
 
     expect(res.statusCode).toBe(200);
-    expect(res.json<Statement>().settled_amount_cents).toBe(400000);
+    expect(res.json<Statement>().settled_amount_cents).toBe(412350);
     expect(await stored(statementId)).toEqual(first);
   });
 

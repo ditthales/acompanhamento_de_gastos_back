@@ -130,6 +130,7 @@ function toChecklistItem(row: ChecklistItemRow): ChecklistItemBody {
         ...base,
         account_id: row.account_id!,
         settled_amount_cents: row.settled_amount_cents,
+        status: row.statement_status!,
       };
     case 'transaction':
       return {

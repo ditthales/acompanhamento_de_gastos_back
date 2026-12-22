@@ -416,6 +416,16 @@ export const CloseCycleQuery = z.strictObject({
 
 export type CloseCycleQueryInput = z.output<typeof CloseCycleQuery>;
 
+/** Situação da fatura (BE-116). */
+export const StatementStatus = z
+  .enum(['open', 'partial', 'paid'])
+  .describe(
+    '`open`: sem pagamento registrado. `partial`: há pagamento, mas ainda falta (pagamento parcial ' +
+      'ou compra depois de pagar). `paid`: nada falta.',
+  );
+
+export type StatementStatusValue = z.output<typeof StatementStatus>;
+
 const pendingCents = z
   .number()
   .int()
@@ -434,7 +444,10 @@ export const PendingItem = z
     label: z.string().describe('Nome do cartão ou descrição do lançamento.'),
     type: z.enum(['expense', 'income']).describe('`expense` (a pagar) ou `income` (a receber).'),
     due_date: date.nullable().describe('Vencimento, quando houver.'),
-    amount_cents: z.number().int().describe('Valor em centavos.'),
+    amount_cents: z
+      .number()
+      .int()
+      .describe('O que falta, em centavos, e não o valor cheio de uma fatura paga em parte.'),
     pending_cents: pendingCents,
   })
   .meta({ id: 'PendingItem', description: 'Item do checklist do ciclo ainda não quitado.' });
@@ -591,7 +604,8 @@ export const ChecklistStatementItem = z
       .number()
       .int()
       .nullable()
-      .describe('Valor efetivamente pago, quando difere da soma; `null` se não informado.'),
+      .describe('Total já pago; `null` se não há pagamento registrado.'),
+    status: StatementStatus,
   })
   .meta({
     id: 'ChecklistStatementItem',
@@ -716,6 +730,7 @@ export const CycleChecklist = z
             is_settled: false,
             account_id: 'c2000000-0000-4000-8000-000000000001',
             settled_amount_cents: null,
+            status: 'open',
           },
           {
             item_kind: 'transaction',
@@ -892,12 +907,19 @@ export const Statement = z
     settled_at: z.iso
       .datetime({ offset: true })
       .nullable()
-      .describe('Quando foi marcada como paga ("pg"); `null` se não foi.'),
+      .describe('Quando o último pagamento foi registrado ("pg"); `null` se não há.'),
     settled_amount_cents: z
       .number()
       .int()
       .nullable()
-      .describe('Valor efetivamente pago, quando informado.'),
+      .describe('Total já pago; `null` se não há pagamento registrado.'),
+    pending_cents: z
+      .number()
+      .int()
+      .describe(
+        'O que falta pagar: valor − pago, nunca menor que 0. Sem pagamento, o valor da fatura.',
+      ),
+    status: StatementStatus,
   })
   .meta({
     id: 'Statement',
@@ -913,6 +935,21 @@ export const Statement = z
         transactions_count: 38,
         settled_at: null,
         settled_amount_cents: null,
+        pending_cents: 412350,
+        status: 'open',
+      },
+      {
+        id: '60000000-0000-4000-8000-000000000002',
+        account_id: 'c2000000-0000-4000-8000-000000000002',
+        account_name: 'Nubank',
+        closing_date: '2026-12-03',
+        due_date: '2026-12-10',
+        amount_cents: 15000,
+        transactions_count: 2,
+        settled_at: '2026-12-10T12:00:00Z',
+        settled_amount_cents: 10000,
+        pending_cents: 5000,
+        status: 'partial',
       },
     ],
   });
@@ -933,7 +970,9 @@ export const SettleStatementBody = z
       .number()
       .int()
       .optional()
-      .describe('Valor pago, em centavos. Padrão: o valor atual da fatura.'),
+      .describe(
+        'Total pago, em centavos. Substitui o que já estava registrado, não soma. Padrão: o valor atual da fatura.',
+      ),
     settled_at: z.iso
       .datetime({ offset: true })
       .optional()

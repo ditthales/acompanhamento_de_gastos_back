@@ -147,6 +147,13 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   passagem, ou dá `422 carryover_in_closed_cycle` se o destino já fechou. Criar, abrir, fechar e
   reabrir ciclos do mesmo espaço rodam um de cada vez (`pg_advisory_xact_lock`). Muda BE-052,
   BE-055, BE-056 e BE-057. Código: `src/modules/cycles/carryover.ts`.
+- **D-006 · O que falta de uma fatura é a fatura menos o que foi pago (BE-116).** Antes, qualquer
+  pagamento quitava a fatura inteira. Agora ela pode estar `open`, `partial` ou `paid`, e uma
+  compra depois do pagamento volta a aparecer como pendente. `settled_amount_cents` é o total pago:
+  informar de novo substitui, e repetir sem valor completa. Com a fatura paga em parte, os
+  lançamentos do cartão contam como não pagos. Pagar a mais não vira crédito, e fatura negativa sem
+  pagamento continua abatendo do que falta pagar, como antes. Muda BE-056, BE-058, BE-059, BE-061,
+  BE-062, BE-070, BE-082 e BE-092. Código: view `statement_totals`.
 
 ## Testes
 

@@ -4,6 +4,7 @@
 import { buildPatch } from '../../db/patch.js';
 import type { Tx } from '../../db/tx.js';
 import type { IsoDate } from '../../lib/dates.js';
+import { statementPaid } from '../shared/statements.js';
 
 /** Plano não cancelado com o que a geração de parcelas precisa da conta (BE-087). */
 export interface PlanToSyncRow {
@@ -333,7 +334,7 @@ export interface PlanInstallmentRow {
 }
 
 /**
- * Parcelas não excluídas do plano. Pago: no cartão com fatura, a fatura está paga; senão,
+ * Parcelas não excluídas do plano. Pago: no cartão com fatura, a fatura está quitada; senão,
  * `settled_at` (o mesmo critério de `GET {ws}/transactions`).
  */
 export async function listPlanInstallments(
@@ -343,7 +344,7 @@ export async function listPlanInstallments(
 ): Promise<PlanInstallmentRow[]> {
   const { rows } = await tx.query<PlanInstallmentRow>(
     `SELECT t.id, t.installment_number::int AS installment_number, t.cycle_id,
-            CASE WHEN st.id IS NOT NULL THEN st.settled_at IS NOT NULL
+            CASE WHEN st.id IS NOT NULL THEN ${statementPaid('st')}
                  ELSE t.settled_at IS NOT NULL END AS is_settled
        FROM transactions t
        LEFT JOIN accounts a ON a.id = t.account_id

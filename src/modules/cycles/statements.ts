@@ -5,7 +5,12 @@ import type { IsoDate } from '../../lib/dates.js';
 import { notFound } from '../../lib/errors.js';
 import { assertCycleWritable } from './guard.js';
 import { findCycleWithNeighbors } from './repository.js';
-import type { SettleStatementInput, StatementBody, StatementListBody } from './schemas.js';
+import type {
+  SettleStatementInput,
+  StatementBody,
+  StatementListBody,
+  StatementStatusValue,
+} from './schemas.js';
 
 export interface StatementRow {
   id: string;
@@ -17,12 +22,14 @@ export interface StatementRow {
   settled_at: Date | null;
   settled_amount_cents: number | null;
   amount_cents: number;
+  pending_cents: number;
+  status: StatementStatusValue;
   transactions_count: number;
 }
 
 /**
- * Faturas com valor (soma das despesas não excluídas do cartão no ciclo, estornos inclusive) e
- * quantidade de lançamentos. Filtra por ciclo e/ou por fatura. Ordem: `sort_order` da conta, nome.
+ * Faturas com valor, o que falta e situação (`statement_totals`) e quantidade de lançamentos.
+ * Filtra por ciclo e/ou por fatura. Ordem: `sort_order` da conta, nome.
  */
 export async function statementRows(
   tx: Tx,
@@ -30,18 +37,16 @@ export async function statementRows(
   filter: { cycleId?: string; statementId?: string },
 ): Promise<StatementRow[]> {
   const { rows } = await tx.query<StatementRow>(
-    `SELECT s.id, s.cycle_id, s.account_id, a.name AS account_name, s.closing_date, s.due_date,
-            s.settled_at, s.settled_amount_cents::int8 AS settled_amount_cents,
-            COALESCE(SUM(t.amount_cents), 0)::int8 AS amount_cents,
-            count(t.id)::int AS transactions_count
-       FROM account_statements s
+    `SELECT s.id, s.cycle_id, s.account_id, s.label AS account_name, s.closing_date, s.due_date,
+            s.settled_at, s.settled_amount_cents, s.amount_cents, s.pending_cents, s.status,
+            (SELECT count(*) FROM transactions t
+              WHERE t.account_id = s.account_id AND t.cycle_id = s.cycle_id
+                AND t.deleted_at IS NULL AND t.type = 'expense')::int AS transactions_count
+       FROM statement_totals s
        JOIN accounts a ON a.id = s.account_id
-       LEFT JOIN transactions t ON t.account_id = s.account_id AND t.cycle_id = s.cycle_id
-                               AND t.deleted_at IS NULL AND t.type = 'expense'
       WHERE s.workspace_id = $1
         AND ($2::uuid IS NULL OR s.cycle_id = $2)
         AND ($3::uuid IS NULL OR s.id = $3)
-      GROUP BY s.id, a.name, a.sort_order
       ORDER BY a.sort_order, a.name, s.id`,
     [workspaceId, filter.cycleId ?? null, filter.statementId ?? null],
   );
@@ -59,6 +64,8 @@ export function toStatement(row: StatementRow): StatementBody {
     transactions_count: row.transactions_count,
     settled_at: row.settled_at ? row.settled_at.toISOString() : null,
     settled_amount_cents: row.settled_amount_cents,
+    pending_cents: row.pending_cents,
+    status: row.status,
   };
 }
 
@@ -74,10 +81,11 @@ export async function listCycleStatements(
 }
 
 /**
- * `POST {ws}/statements/{id}/settle` (BE-062): marca a fatura como paga (o `pg` do cartão). Sem
- * `settled_amount_cents`, grava o valor atual da fatura; sem `settled_at`, agora. Já paga: devolve
- * como está (o `WHERE settled_at IS NULL` mantém a idempotência mesmo com pedidos simultâneos).
- * Ciclo fechado: `409 CYCLE_CLOSED`. Não existe no workspace: `404`.
+ * `POST {ws}/statements/{id}/settle` (BE-062, BE-116): registra o pagamento da fatura (o `pg` do
+ * cartão). `settled_amount_cents` é o **total** pago: substitui o que havia, não soma. Sem ele, o
+ * valor atual da fatura, o que também completa uma fatura paga em parte. Sem `settled_at`, agora.
+ * Já quitada: devolve como está. A linha fica travada, então de dois pedidos simultâneos o segundo
+ * vê o resultado do primeiro. Ciclo fechado: `409 CYCLE_CLOSED`. Não existe no workspace: `404`.
  */
 export async function settleStatement(
   tx: Tx,
@@ -85,13 +93,18 @@ export async function settleStatement(
   statementId: string,
   input: SettleStatementInput,
 ): Promise<StatementBody> {
-  const current = (await statementRows(tx, workspaceId, { statementId }))[0];
-  if (!current) throw notFound();
-  await assertCycleWritable(tx, workspaceId, current.cycle_id);
-  if (current.settled_at) return toStatement(current);
+  const found = (await statementRows(tx, workspaceId, { statementId }))[0];
+  if (!found) throw notFound();
+  await assertCycleWritable(tx, workspaceId, found.cycle_id);
+  await tx.query(
+    'SELECT 1 FROM account_statements WHERE workspace_id = $1 AND id = $2 FOR UPDATE',
+    [workspaceId, statementId],
+  );
+  const current = (await statementRows(tx, workspaceId, { statementId }))[0]!;
+  if (current.status === 'paid') return toStatement(current);
   await tx.query(
     `UPDATE account_statements SET settled_at = $1, settled_amount_cents = $2
-      WHERE workspace_id = $3 AND id = $4 AND settled_at IS NULL`,
+      WHERE workspace_id = $3 AND id = $4`,
     [
       input?.settled_at ?? new Date(),
       input?.settled_amount_cents ?? current.amount_cents,
