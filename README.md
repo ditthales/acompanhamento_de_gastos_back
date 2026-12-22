@@ -154,6 +154,13 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   lançamentos do cartão contam como não pagos. Pagar a mais não vira crédito, e fatura negativa sem
   pagamento continua abatendo do que falta pagar, como antes. Muda BE-056, BE-058, BE-059, BE-061,
   BE-062, BE-070, BE-082 e BE-092. Código: view `statement_totals`.
+- **D-007 · O resto da fatura paga em parte passa para a seguinte (BE-117).** Ao fechar o ciclo, o
+  que faltou entra na próxima fatura do cartão (`carried_in_cents`), que é criada se não existir, e
+  a de origem fica quitada. Ela sai de `pending_items` e vem em `carryovers`
+  (`kind: "statement"`), como as pessoas na D-005. Fatura sem pagamento registrado não passa e
+  continua em `pending_items`. O valor transferido não é lançamento: não entra na lista nem nos
+  totais por categoria. Muda BE-034, BE-052, BE-056, BE-057, BE-059, BE-061 e BE-070. Código:
+  `src/modules/cycles/carryover.ts` e view `statement_totals`.
 
 ## Testes
 

@@ -131,6 +131,8 @@ function toChecklistItem(row: ChecklistItemRow): ChecklistItemBody {
         account_id: row.account_id!,
         settled_amount_cents: row.settled_amount_cents,
         status: row.statement_status!,
+        carried_in_cents: row.carried_in_cents ?? 0,
+        carried_out_cents: row.carried_out_cents ?? 0,
       };
     case 'transaction':
       return {
@@ -310,10 +312,10 @@ async function closeOpenCycle(
   return closeCycle(tx, workspaceId, current.id);
 }
 
-/** Passa os saldos do ciclo que fechou para o próximo não fechado, se houver (BE-113). */
+/** Passa o que resta do ciclo que fechou para o próximo não fechado, se houver (BE-113, BE-117). */
 async function carryForward(tx: Tx, workspaceId: string, from: CycleRow): Promise<void> {
   const to = await carryTarget(tx, workspaceId, from.reference_month);
-  if (to) await carryOut(tx, workspaceId, from.id, to.id);
+  if (to) await carryOut(tx, workspaceId, [from.id], to.id);
 }
 
 /**
@@ -325,8 +327,8 @@ async function carryForward(tx: Tx, workspaceId: string, from: CycleRow): Promis
  * 2. Datas padrão: começa no dia seguinte ao fim do ciclo anterior (ou no `reference_month`) e
  *    termina um mês depois, menos um dia; nome padrão como as abas.
  * 3. Uma fatura por cartão ativo, os recorrentes do mês (BE-094) e as parcelas do mês (BE-087).
- * 4. Os saldos das pessoas que estavam presos em ciclos fechados anteriores (BE-113), inclusive os
- *    do ciclo que `close_current` acabou de fechar.
+ * 4. Os saldos das pessoas (BE-113) e os restos de fatura (BE-117) que estavam presos em ciclos
+ *    fechados anteriores, inclusive os do ciclo que `close_current` acabou de fechar.
  */
 export async function createCycle(
   tx: Tx,
@@ -462,8 +464,9 @@ export async function openCycle(
  * mesmo, sem fechar. Já fechado: devolve como está (idempotente). O `FOR UPDATE` serializa com as
  * escritas no ciclo (a guarda de BE-064 usa `FOR SHARE`).
  *
- * O saldo de cada pessoa passa para o próximo ciclo não fechado (BE-113) e vem em `carryovers`, não
- * em `pending_items`. Sem próximo ciclo, `to_cycle` é `null` e o saldo passa quando ele for criado.
+ * O saldo de cada pessoa (BE-113) e o resto de cada fatura paga em parte (BE-117) passam para o
+ * próximo ciclo não fechado e vêm em `carryovers`, não em `pending_items`. Sem próximo ciclo,
+ * `to_cycle` é `null` e eles passam quando ele for criado.
  */
 export async function closeCycleById(
   tx: Tx,
@@ -486,7 +489,7 @@ export async function closeCycleById(
   const to = await carryTarget(tx, workspaceId, cycle.reference_month);
   const carryovers = await pendingCarryovers(tx, workspaceId, cycleId, to ?? null);
   if (dryRun) return { cycle: toCycle(cycle), pending_items: pending, carryovers };
-  if (to) await carryOut(tx, workspaceId, cycleId, to.id);
+  if (to) await carryOut(tx, workspaceId, [cycleId], to.id);
   const row = await closeCycle(tx, workspaceId, cycleId);
   return { cycle: toCycle(row), pending_items: pending, carryovers };
 }

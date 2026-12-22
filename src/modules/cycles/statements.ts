@@ -24,6 +24,8 @@ export interface StatementRow {
   amount_cents: number;
   pending_cents: number;
   status: StatementStatusValue;
+  carried_in_cents: number;
+  carried_out_cents: number;
   transactions_count: number;
 }
 
@@ -39,6 +41,7 @@ export async function statementRows(
   const { rows } = await tx.query<StatementRow>(
     `SELECT s.id, s.cycle_id, s.account_id, s.label AS account_name, s.closing_date, s.due_date,
             s.settled_at, s.settled_amount_cents, s.amount_cents, s.pending_cents, s.status,
+            s.carried_in_cents, s.carried_out_cents,
             (SELECT count(*) FROM transactions t
               WHERE t.account_id = s.account_id AND t.cycle_id = s.cycle_id
                 AND t.deleted_at IS NULL AND t.type = 'expense')::int AS transactions_count
@@ -66,6 +69,8 @@ export function toStatement(row: StatementRow): StatementBody {
     settled_amount_cents: row.settled_amount_cents,
     pending_cents: row.pending_cents,
     status: row.status,
+    carried_in_cents: row.carried_in_cents,
+    carried_out_cents: row.carried_out_cents,
   };
 }
 
