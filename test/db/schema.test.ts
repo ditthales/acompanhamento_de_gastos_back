@@ -159,6 +159,7 @@ const expectedColumns: Record<string, string[]> = {
     'created_at',
     'updated_at',
     'deleted_at',
+    'paid_by_person_id',
   ],
   transaction_shares: ['workspace_id', 'transaction_id', 'person_id', 'amount_cents'],
   settlements: [

@@ -133,6 +133,13 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   checklist e de `pending_items` ganha `pending_cents` (quanto ainda falta; quitado: 0), e
   `cycle_summary` soma essa coluna. Muda BE-056, BE-058 e BE-059. Código:
   `migrations/008_checklist_payable.sql` e `src/modules/cycles/`.
+- **D-004 · Pago por outra pessoa: casos que a especificação não dizia (BE-111).** Além das regras
+  da issue: lançamento gerado por recorrente não aceita `paid_by_person_id`
+  (`422 paid_by_with_recurring`); desfazer o pagamento dá `422 paid_by_always_settled`; ao voltar
+  para "eu", o lançamento com `due_date` fica pendente e sem ele continua pago; reaplicar uma regra
+  de divisão que poria um terceiro num lançamento pago por outra pessoa não muda nada e dá
+  `422 third_party_share`, com `transaction_ids`. Código: `validatePaidBy` em
+  `src/modules/transactions/refs.ts` e `updateSplitRule` em `src/modules/split-rules/service.ts`.
 
 ## Testes
 

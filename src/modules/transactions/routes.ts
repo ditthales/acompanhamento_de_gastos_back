@@ -81,10 +81,15 @@ export const transactionRoutes: FastifyPluginCallback = (instance, _opts, done) 
           'Pix) e com `due_date` nasce pendente; `settled` informado é respeitado. **Divisão:** ' +
           '`split_rule_id` (partes pela regra) ou `shares` (partes manuais das outras pessoas, ' +
           'mesmo sinal do valor, soma em módulo até o valor), nunca os dois; receita não se ' +
-          'divide. Ciclo fechado dá `409 CYCLE_CLOSED`. Erros de negócio em `422 BUSINESS_RULE`: ' +
+          'divide. **Pago por outra pessoa:** `paid_by_person_id` numa despesa sem conta, com partes ' +
+          'só de quem pagou; nasce pago, não entra no checklist e a minha parte ' +
+          '(`my_amount_cents`) vira dívida minha no saldo da pessoa. ' +
+          'Ciclo fechado dá `409 CYCLE_CLOSED`. Erros de negócio em `422 BUSINESS_RULE`: ' +
           '`no_cycle_for_date`, `settle_statement_instead`, `category_scope_mismatch`, ' +
           '`archived_reference`, `split_and_shares`, `income_cannot_be_split`, ' +
-          '`person_archived`, `self_in_shares`, `share_sign`, `shares_exceed_amount`.',
+          '`person_archived`, `self_in_shares`, `share_sign`, `shares_exceed_amount`, ' +
+          '`paid_by_requires_expense`, `paid_by_with_account`, `paid_by_always_settled`, ' +
+          '`third_party_share`.',
         tags: ['transactions'],
         params: WsParams,
         body: CreateTransactionBody,
@@ -119,7 +124,8 @@ export const transactionRoutes: FastifyPluginCallback = (instance, _opts, done) 
           'dão `422 shares_exceed_amount` (reenvie `shares`). `split_rule_id: null` com ' +
           '`shares: []` deixa o gasto 100% meu. **Parcela:** só `notes` e `occurred_on`; o resto ' +
           'é do parcelamento (`422 managed_by_installment_plan`). Referência já arquivada que não ' +
-          'mudou não dá erro. Demais erros como no `POST`.',
+          'mudou não dá erro. `paid_by_person_id` num lançamento de recorrente dá `422 ' +
+          'paid_by_with_recurring`. Demais erros como no `POST`.',
         tags: ['transactions'],
         params: WsIdParams,
         body: UpdateTransactionBody,
@@ -197,7 +203,8 @@ export const transactionRoutes: FastifyPluginCallback = (instance, _opts, done) 
           'Desfaz o `pg` (marcou errado): `settled_at` volta a `null` e o item volta a pendente no ' +
           'checklist e no resumo. Já pendente devolve `200` sem mudança. **Cartão:** `422 ' +
           'settle_statement_instead` com o `statement_id` (use `DELETE ' +
-          '{ws}/statements/{id}/settle`). Ciclo fechado dá `409 CYCLE_CLOSED`.',
+          '{ws}/statements/{id}/settle`). Pago por outra pessoa: `422 paid_by_always_settled`. ' +
+          'Ciclo fechado dá `409 CYCLE_CLOSED`.',
         tags: ['transactions'],
         params: WsIdParams,
         response: {

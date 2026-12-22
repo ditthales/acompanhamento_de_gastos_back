@@ -184,7 +184,7 @@ export async function listPersonCycleBalances(
   return rows;
 }
 
-/** Parte da pessoa num lançamento (não excluído) do ciclo (detalhe do extrato, BE-103). */
+/** Parte da pessoa num lançamento (não excluído) que eu paguei no ciclo (detalhe do extrato, BE-103). */
 export interface PersonShareRow {
   transaction_id: string;
   description: string;
@@ -204,6 +204,7 @@ export async function listPersonCycleShares(
             t.amount_cents::int8 AS amount_cents, sh.amount_cents::int8 AS share_cents
        FROM transaction_shares sh
        JOIN transactions t ON t.id = sh.transaction_id AND t.deleted_at IS NULL
+                          AND t.paid_by_person_id IS NULL
       WHERE sh.workspace_id = $1 AND sh.person_id = $2 AND t.cycle_id = $3
       ORDER BY t.occurred_on, t.created_at, t.id`,
     [workspaceId, personId, cycleId],

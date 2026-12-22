@@ -17,6 +17,7 @@ export interface TransactionRow {
   settled_at: Date | null;
   is_settled: boolean;
   counterparty_person_id: string | null;
+  paid_by_person_id: string | null;
   split_rule_id: string | null;
   my_amount_cents: number;
   installment_plan_id: string | null;
@@ -98,9 +99,11 @@ function buildWhere(workspaceId: string, f: TransactionFilters) {
   }
   if (f.type) conds.push(`t.type = ${p(f.type)}::entry_type`);
   if (f.personId) {
+    const person = p(f.personId);
     conds.push(
-      `EXISTS (SELECT 1 FROM transaction_shares sh
-                WHERE sh.transaction_id = t.id AND sh.person_id = ${p(f.personId)})`,
+      `(EXISTS (SELECT 1 FROM transaction_shares sh
+                 WHERE sh.transaction_id = t.id AND sh.person_id = ${person})
+        OR t.paid_by_person_id = ${person})`,
     );
   }
   if (f.installments === 'only') conds.push('t.installment_plan_id IS NOT NULL');
@@ -119,7 +122,8 @@ function buildWhere(workspaceId: string, f: TransactionFilters) {
 const COLUMNS = `
   t.id, t.cycle_id, t.type::text AS type, t.account_id, t.category_id, t.description,
   t.amount_cents::int8 AS amount_cents, t.occurred_on, t.due_date, t.settled_at,
-  ${IS_SETTLED} AS is_settled, t.counterparty_person_id, t.split_rule_id,
+  ${IS_SETTLED} AS is_settled, t.counterparty_person_id, t.paid_by_person_id,
+  t.split_rule_id,
   t.my_amount_cents::int8 AS my_amount_cents, t.installment_plan_id, t.installment_number,
   p.installments_count::int AS installments_count, t.recurring_template_id, t.notes, t.created_by,
   t.created_at, t.updated_at,
@@ -252,7 +256,7 @@ export interface CategoryRefRow extends RefRow {
 }
 
 /**
- * Conta, categoria, pessoa contraparte e regra citadas por um lançamento, travadas com
+ * Conta, categoria, pessoa contraparte, quem pagou e regra citadas por um lançamento, travadas com
  * `FOR SHARE` até o fim da transação (ninguém as arquiva no meio da gravação). `undefined` =
  * não existe no workspace.
  */
@@ -264,15 +268,23 @@ export async function findTransactionRefs(
     categoryId: string | null;
     personId: string | null;
     ruleId: string | null;
+    payerId?: string | null;
   },
 ): Promise<{
   account: AccountRefRow | undefined;
   category: CategoryRefRow | undefined;
   person: RefRow | undefined;
+  payer: RefRow | undefined;
   rule: RefRow | undefined;
 }> {
   const one = async <R extends RefRow>(sql: string, id: string | null) =>
     id ? (await tx.query<R>(sql, [workspaceId, id])).rows[0] : undefined;
+  const person = (id: string | null) =>
+    one<RefRow>(
+      `SELECT id, archived_at IS NOT NULL AS archived
+         FROM people WHERE workspace_id = $1 AND id = $2 FOR SHARE`,
+      id,
+    );
   return {
     account: await one<AccountRefRow>(
       `SELECT id, kind::text AS kind, closing_day, due_day, archived_at IS NOT NULL AS archived
@@ -284,11 +296,8 @@ export async function findTransactionRefs(
          FROM categories WHERE workspace_id = $1 AND id = $2 FOR SHARE`,
       ids.categoryId,
     ),
-    person: await one<RefRow>(
-      `SELECT id, archived_at IS NOT NULL AS archived
-         FROM people WHERE workspace_id = $1 AND id = $2 FOR SHARE`,
-      ids.personId,
-    ),
+    person: await person(ids.personId),
+    payer: await person(ids.payerId ?? null),
     rule: await one<RefRow>(
       `SELECT id, archived_at IS NOT NULL AS archived
          FROM split_rules WHERE workspace_id = $1 AND id = $2 FOR SHARE`,
@@ -309,6 +318,7 @@ export interface InsertTransactionFields {
   due_date: IsoDate | null;
   settled_at: Date | null;
   counterparty_person_id: string | null;
+  paid_by_person_id: string | null;
   split_rule_id: string | null;
   notes: string | null;
 }
@@ -325,9 +335,10 @@ export async function insertTransaction(
   const { rows } = await tx.query<{ id: string }>(
     `INSERT INTO transactions (id, workspace_id, cycle_id, type, account_id, category_id,
                                description, amount_cents, occurred_on, due_date, settled_at,
-                               counterparty_person_id, split_rule_id, notes, created_by)
+                               counterparty_person_id, split_rule_id, notes,
+                               paid_by_person_id, created_by)
      VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4::entry_type, $5, $6, $7, $8, $9,
-             $10, $11, $12, $13, $14, current_app_user())
+             $10, $11, $12, $13, $14, $15, current_app_user())
      RETURNING id`,
     [
       f.id ?? null,
@@ -344,6 +355,7 @@ export async function insertTransaction(
       f.counterparty_person_id,
       f.split_rule_id,
       f.notes,
+      f.paid_by_person_id,
     ],
   );
   return rows[0]!.id;
@@ -362,8 +374,10 @@ export interface TransactionForUpdateRow {
   due_date: IsoDate | null;
   settled_at: Date | null;
   counterparty_person_id: string | null;
+  paid_by_person_id: string | null;
   split_rule_id: string | null;
   installment_plan_id: string | null;
+  recurring_template_id: string | null;
   notes: string | null;
 }
 
@@ -376,7 +390,8 @@ export async function findTransactionForUpdate(
   const { rows } = await tx.query<TransactionForUpdateRow>(
     `SELECT id, cycle_id, type::text AS type, account_id, category_id, description,
             amount_cents::int8 AS amount_cents, occurred_on, due_date, settled_at,
-            counterparty_person_id, split_rule_id, installment_plan_id, notes
+            counterparty_person_id, paid_by_person_id, split_rule_id, installment_plan_id,
+            recurring_template_id, notes
        FROM transactions
       WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL
       FOR UPDATE`,
@@ -396,7 +411,8 @@ export async function updateTransaction(
     `UPDATE transactions
         SET cycle_id = $3, type = $4::entry_type, account_id = $5, category_id = $6,
             description = $7, amount_cents = $8, occurred_on = $9, due_date = $10,
-            settled_at = $11, counterparty_person_id = $12, split_rule_id = $13, notes = $14
+            settled_at = $11, counterparty_person_id = $12, split_rule_id = $13, notes = $14,
+            paid_by_person_id = $15
       WHERE workspace_id = $1 AND id = $2`,
     [
       workspaceId,
@@ -413,6 +429,7 @@ export async function updateTransaction(
       f.counterparty_person_id,
       f.split_rule_id,
       f.notes,
+      f.paid_by_person_id,
     ],
   );
 }
@@ -507,4 +524,13 @@ export async function restoreTransaction(
     workspaceId,
     transactionId,
   ]);
+}
+
+/** O id da pessoa "eu" do workspace (BE-111: `paid_by_person_id` = "eu" vira `null`). */
+export async function findSelfId(tx: Tx, workspaceId: string): Promise<string | undefined> {
+  const { rows } = await tx.query<{ id: string }>(
+    'SELECT id FROM people WHERE workspace_id = $1 AND is_self',
+    [workspaceId],
+  );
+  return rows[0]?.id;
 }

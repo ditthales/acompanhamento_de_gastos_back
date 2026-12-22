@@ -567,13 +567,17 @@ export const ChecklistReceivableItem = z
     item_kind: z.literal('receivable'),
     ...checklistBase,
     item_id: uuid.describe('Id da pessoa (`people.id`).'),
-    owed_cents: z.number().int().describe('Quanto a pessoa deve no ciclo (soma das partes).'),
+    owed_cents: z
+      .number()
+      .int()
+      .describe('Quanto a pessoa deve no ciclo: soma das partes no que eu paguei.'),
     settled_cents: z.number().int().describe('Quanto ela já acertou no ciclo.'),
   })
   .meta({
     id: 'ChecklistReceivableItem',
     description:
-      'Valor a receber de uma pessoa: `amount_cents = owed_cents − settled_cents`. Quitar: ' +
+      'Valor a receber de uma pessoa: `owed_cents − settled_cents`, menos a minha parte no que ela ' +
+      'pagou. Quitar: ' +
       '`POST {ws}/settlements` com o saldo. Saldo zero vem como quitado, com valor 0; saldo ' +
       'negativo (eu devo a ela) vem como `payable`.',
   });
@@ -584,14 +588,17 @@ export const ChecklistPayableItem = z
     item_kind: z.literal('payable'),
     ...checklistBase,
     item_id: uuid.describe('Id da pessoa (`people.id`).'),
-    owed_cents: z.number().int().describe('Quanto a pessoa deve no ciclo (soma das partes).'),
+    owed_cents: z
+      .number()
+      .int()
+      .describe('Quanto a pessoa deve no ciclo: soma das partes no que eu paguei.'),
     settled_cents: z.number().int().describe('Quanto ela já acertou no ciclo.'),
   })
   .meta({
     id: 'ChecklistPayableItem',
     description:
       'Valor que eu devo a uma pessoa (saldo negativo no ciclo), sempre despesa pendente: ' +
-      '`amount_cents = settled_cents − owed_cents`. Quitar: `POST {ws}/settlements` com ' +
+      '`settled_cents − owed_cents`, mais a minha parte no que ela pagou. Quitar: `POST {ws}/settlements` com ' +
       '`settle_balance: true` (grava um acerto negativo).',
   });
 
@@ -867,12 +874,17 @@ export const CyclePeopleBalances = z
         z.object({
           person_id: uuid,
           name: z.string(),
-          owed_cents: z.number().int().describe('Soma das partes dela nos lançamentos do ciclo.'),
+          owed_cents: z
+            .number()
+            .int()
+            .describe('Soma das partes dela nos lançamentos do ciclo que eu paguei.'),
           settled_cents: z.number().int().describe('Soma dos acertos dela no ciclo.'),
           balance_cents: z
             .number()
             .int()
-            .describe('Devido − acertado neste ciclo. Positivo: ela ainda me deve.'),
+            .describe(
+              'Devido − acertado − a minha parte no que ela pagou, neste ciclo. Positivo: ela ainda me deve.',
+            ),
           previous_balance_cents: z
             .number()
             .int()
