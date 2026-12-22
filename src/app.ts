@@ -131,7 +131,7 @@ export async function buildApp(config: Config, options: BuildAppOptions = {}) {
   // BE-101: {ws}/settlements.
   await app.register(settlementRoutes);
 
-  // BE-124: {ws}/goals.
+  // BE-124: {ws}/goals e {ws}/goal-movements.
   await app.register(goalRoutes);
 
   // Rotas de /v1 (BE-022 em diante) são registradas aqui pelas próximas issues.

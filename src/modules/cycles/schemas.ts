@@ -740,7 +740,8 @@ export const ChecklistGoalContributionItem = z
     id: 'ChecklistGoalContributionItem',
     description:
       'Aporte numa reserva. `amount_cents` é o maior entre planejado e aportado, e ' +
-      '`pending_cents`, o que falta do planejado.',
+      '`pending_cents`, o que falta do planejado. Marcar: `POST {ws}/goals/{id}/movements` com ' +
+      '`fulfill_plan: true` e o `cycle_id`.',
   });
 
 /** Total retirado de uma reserva no ciclo (M8): dinheiro que voltou a ficar disponível. */

@@ -1,6 +1,7 @@
 // Só SQL. Funções pequenas, nomeadas pelo que fazem.
 import { buildPatch } from '../../db/patch.js';
 import type { Tx } from '../../db/tx.js';
+import type { PageCursor } from '../../lib/cursor.js';
 import type { IsoDate } from '../../lib/dates.js';
 
 /** Reserva com o saldo calculado (view `goal_status`). */
@@ -176,4 +177,106 @@ export async function deleteOpenPlans(tx: Tx, workspaceId: string, goalId: strin
         AND c.workspace_id = p.workspace_id AND c.id = p.cycle_id AND c.status <> 'closed'`,
     [workspaceId, goalId],
   );
+}
+
+/** Aporte ou retirada de uma reserva (BE-125). */
+export interface MovementRow {
+  id: string;
+  goal_id: string;
+  cycle_id: string;
+  amount_cents: number;
+  occurred_on: IsoDate;
+  notes: string | null;
+  created_at: Date;
+  /** `created_at` com microssegundos, para o cursor. */
+  created_at_text: string;
+}
+
+const MOVEMENT_COLUMNS = `id, goal_id, cycle_id, amount_cents, occurred_on, notes, created_at,
+       to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_text`;
+
+/** Um movimento do workspace, ou `undefined`. */
+export async function findMovement(
+  tx: Tx,
+  workspaceId: string,
+  id: string,
+): Promise<MovementRow | undefined> {
+  const { rows } = await tx.query<MovementRow>(
+    `SELECT ${MOVEMENT_COLUMNS} FROM goal_movements WHERE workspace_id = $1 AND id = $2`,
+    [workspaceId, id],
+  );
+  return rows[0];
+}
+
+/** Quanto falta aportar do planejado da reserva no ciclo; 0 sem planejado ou já aportado. */
+export async function missingContribution(
+  tx: Tx,
+  workspaceId: string,
+  goalId: string,
+  cycleId: string,
+): Promise<number> {
+  const { rows } = await tx.query<{ missing: number }>(
+    `SELECT GREATEST(planned_cents - deposited_cents, 0) AS missing
+       FROM goal_cycle_totals
+      WHERE workspace_id = $1 AND goal_id = $2 AND cycle_id = $3`,
+    [workspaceId, goalId, cycleId],
+  );
+  return rows[0]?.missing ?? 0;
+}
+
+export interface InsertMovementFields {
+  id: string | undefined;
+  goal_id: string;
+  cycle_id: string;
+  amount_cents: number;
+  occurred_on: IsoDate;
+  notes: string | null;
+}
+
+/** Grava o movimento e devolve o `id`. `id` repetido lança `goal_movements_pkey`. */
+export async function insertMovement(
+  tx: Tx,
+  workspaceId: string,
+  m: InsertMovementFields,
+): Promise<string> {
+  const { rows } = await tx.query<{ id: string }>(
+    `INSERT INTO goal_movements (id, workspace_id, goal_id, cycle_id, amount_cents, occurred_on,
+                                 notes)
+     VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7)
+     RETURNING id`,
+    [m.id ?? null, workspaceId, m.goal_id, m.cycle_id, m.amount_cents, m.occurred_on, m.notes],
+  );
+  return rows[0]!.id;
+}
+
+/**
+ * Uma página de movimentos da reserva em `(occurred_on, created_at, id) DESC`, depois do `cursor`.
+ * Busca `limit + 1` linhas: a sobra diz se há próxima página.
+ */
+export async function listMovements(
+  tx: Tx,
+  workspaceId: string,
+  goalId: string,
+  limit: number,
+  cursor?: PageCursor,
+): Promise<MovementRow[]> {
+  const { rows } = await tx.query<MovementRow>(
+    `SELECT ${MOVEMENT_COLUMNS}
+       FROM goal_movements
+      WHERE workspace_id = $1 AND goal_id = $2
+        AND ($3::date IS NULL
+             OR (occurred_on, created_at, id) < ($3::date, $4::timestamptz, $5::uuid))
+      ORDER BY occurred_on DESC, created_at DESC, id DESC
+      LIMIT $6`,
+    [workspaceId, goalId, cursor?.o ?? null, cursor?.c ?? null, cursor?.i ?? null, limit + 1],
+  );
+  return rows;
+}
+
+/** Exclusão definitiva do movimento. */
+export async function deleteMovement(tx: Tx, workspaceId: string, id: string): Promise<void> {
+  await tx.query('DELETE FROM goal_movements WHERE workspace_id = $1 AND id = $2', [
+    workspaceId,
+    id,
+  ]);
 }
