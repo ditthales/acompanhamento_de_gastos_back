@@ -4,6 +4,7 @@
 import type { Tx } from '../../db/tx.js';
 import { buildPatch } from '../../db/patch.js';
 import type { IsoDate } from '../../lib/dates.js';
+import { statementPaid } from '../shared/statements.js';
 
 /** Modelo recorrente que deve gerar lançamento no ciclo, com as datas do ciclo (BE-094). */
 export interface TemplateToApplyRow {
@@ -259,7 +260,7 @@ export interface PendingRecurringRow {
 
 /**
  * Lançamentos do modelo ainda **pendentes** em ciclos não fechados, travados para atualização.
- * Pendente: no cartão, a fatura do ciclo não está paga; fora dele, o próprio item não está pago.
+ * Pendente: no cartão, a fatura do ciclo não está quitada; fora dele, o próprio item não está pago.
  * Excluídos ficam de fora.
  */
 export async function listPendingRecurringTransactions(
@@ -276,7 +277,7 @@ export async function listPendingRecurringTransactions(
               ON a.kind = 'credit_card' AND st.account_id = t.account_id AND st.cycle_id = t.cycle_id
       WHERE t.workspace_id = $1 AND t.recurring_template_id = $2 AND t.deleted_at IS NULL
         AND c.status <> 'closed'
-        AND NOT CASE WHEN a.kind = 'credit_card' THEN COALESCE(st.settled_at IS NOT NULL, false)
+        AND NOT CASE WHEN a.kind = 'credit_card' THEN COALESCE(${statementPaid('st')}, false)
                      ELSE t.settled_at IS NOT NULL END
       ORDER BY c.reference_month, t.id
       FOR UPDATE OF t`,

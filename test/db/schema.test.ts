@@ -192,6 +192,7 @@ const expectedViews = [
   'cycle_summary',
   'person_cycle_balances',
   'person_cycle_expected',
+  'statement_totals',
   'transactions_effective',
 ];
 

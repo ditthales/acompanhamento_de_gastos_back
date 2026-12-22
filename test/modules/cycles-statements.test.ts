@@ -21,6 +21,8 @@ interface Statement {
   transactions_count: number;
   settled_at: string | null;
   settled_amount_cents: number | null;
+  pending_cents: number;
+  status: string;
 }
 
 describe('GET {ws}/cycles/{id}/statements (BE-061)', () => {
@@ -125,6 +127,8 @@ describe('GET {ws}/cycles/{id}/statements (BE-061)', () => {
         transactions_count: 3,
         settled_at: null,
         settled_amount_cents: null,
+        pending_cents: 412350,
+        status: 'open',
       },
       {
         id: s.sNubank,
@@ -136,6 +140,8 @@ describe('GET {ws}/cycles/{id}/statements (BE-061)', () => {
         transactions_count: 0,
         settled_at: null,
         settled_amount_cents: null,
+        pending_cents: 0,
+        status: 'open',
       },
       {
         id: s.sC6,
@@ -147,6 +153,8 @@ describe('GET {ws}/cycles/{id}/statements (BE-061)', () => {
         transactions_count: 1,
         settled_at: '2027-01-08T12:00:00.000Z',
         settled_amount_cents: 41000,
+        pending_cents: 0,
+        status: 'paid',
       },
     ]);
   });

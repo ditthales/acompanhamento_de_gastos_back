@@ -7,7 +7,7 @@
 import { buildPatch } from '../../db/patch.js';
 import type { Tx } from '../../db/tx.js';
 import type { IsoDate } from '../../lib/dates.js';
-import type { CycleStatusValue } from './schemas.js';
+import type { CycleStatusValue, StatementStatusValue } from './schemas.js';
 
 /** Linha de `cycles` como a API devolve (BE-050 em diante). */
 export interface CycleRow {
@@ -218,6 +218,7 @@ export interface ChecklistItemRow extends Omit<PendingItemRow, 'item_kind'> {
   is_settled: boolean;
   account_id: string | null;
   settled_amount_cents: number | null;
+  statement_status: StatementStatusValue | null;
   category_id: string | null;
   owed_cents: number | null;
   settled_cents: number | null;
@@ -229,7 +230,7 @@ export interface ChecklistItemRow extends Omit<PendingItemRow, 'item_kind'> {
 /**
  * Checklist do ciclo (BE-059): a view `cycle_checklist` com os filtros e, por `item_kind`, os
  * campos para marcar como pago. Os extras vêm em `LEFT JOIN`s na mesma consulta (sem N+1): fatura
- * → `account_statements`, lançamento → `transactions`, pessoa → `person_cycle_expected`.
+ * → `statement_totals`, lançamento → `transactions`, pessoa → `person_cycle_expected`.
  */
 export async function listChecklistItems(
   tx: Tx,
@@ -242,13 +243,13 @@ export async function listChecklistItems(
             k.amount_cents::int8 AS amount_cents, k.pending_cents::int8 AS pending_cents,
             k.is_settled,
             COALESCE(s.account_id, t.account_id) AS account_id,
-            s.settled_amount_cents::int8 AS settled_amount_cents,
+            s.settled_amount_cents, s.status AS statement_status,
             t.category_id,
             e.owed_cents::int8 AS owed_cents, e.settled_cents::int8 AS settled_cents,
             e.agreed_cents, e.carried_in_cents::int8 AS carried_in_cents,
             e.forecast_in_cents::int8 AS forecast_in_cents
        FROM cycle_checklist k
-       LEFT JOIN account_statements s ON k.item_kind = 'statement' AND s.id = k.item_id
+       LEFT JOIN statement_totals s ON k.item_kind = 'statement' AND s.id = k.item_id
        LEFT JOIN transactions t ON k.item_kind = 'transaction' AND t.id = k.item_id
        LEFT JOIN person_cycle_expected e
               ON k.item_kind IN ('receivable', 'payable') AND e.workspace_id = k.workspace_id
@@ -276,7 +277,8 @@ export interface PendingItemRow {
 
 /**
  * Itens do checklist do ciclo ainda não quitados (`NOT is_settled` na view `cycle_checklist`):
- * receitas primeiro, depois por vencimento e nome. O saldo das pessoas não entra: ele passa para o
+ * receitas primeiro, depois por vencimento e nome. `amount_cents` é o que falta, e não o valor
+ * cheio, para a fatura paga em parte (BE-116). O saldo das pessoas não entra: ele passa para o
  * ciclo seguinte e vem em `carryovers` (BE-113).
  */
 export async function listPendingItems(
@@ -286,7 +288,7 @@ export async function listPendingItems(
 ): Promise<PendingItemRow[]> {
   const { rows } = await tx.query<PendingItemRow>(
     `SELECT item_kind, item_id, label, type::text AS type, due_date,
-            amount_cents::int8 AS amount_cents, pending_cents::int8 AS pending_cents
+            pending_cents::int8 AS amount_cents, pending_cents::int8 AS pending_cents
        FROM cycle_checklist
       WHERE workspace_id = $1 AND cycle_id = $2 AND NOT is_settled
         AND item_kind IN ('statement', 'transaction')

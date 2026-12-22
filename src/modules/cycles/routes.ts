@@ -449,10 +449,12 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       schema: {
         summary: 'Marcar fatura como paga',
         description:
-          'Marca a fatura do cartão como paga (o `pg` no checklist). `settled_amount_cents` é ' +
-          'opcional (padrão: o valor atual da fatura; informe outro para pagamento parcial) e ' +
-          '`settled_at` também (padrão: agora). O corpo é opcional. Fatura já paga devolve `200` ' +
-          'com o estado atual, sem mudança. Fatura de ciclo fechado dá `409 CYCLE_CLOSED`. ' +
+          'Registra o pagamento da fatura do cartão (o `pg` no checklist). `settled_amount_cents` é ' +
+          'o total pago: substitui o que já havia, não soma, e o que faltar fica em ' +
+          '`pending_cents`, com `status: "partial"`. Sem ele, paga o valor atual, o que também ' +
+          'completa uma fatura paga em parte ou com compra depois do pagamento. `settled_at` é ' +
+          'opcional (padrão: agora), e o corpo também. Fatura já quitada devolve `200` com o ' +
+          'estado atual, sem mudança. Fatura de ciclo fechado dá `409 CYCLE_CLOSED`. ' +
           'Resposta no formato de `GET {ws}/cycles/{id}/statements`.',
         tags: ['statements'],
         params: WsIdParams,

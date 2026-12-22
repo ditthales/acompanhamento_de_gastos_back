@@ -30,7 +30,7 @@ export const Transaction = z
     is_settled: z
       .boolean()
       .describe(
-        'Pago. Cartão de crédito: a fatura do ciclo está paga. Outras contas: `settled_at` ' +
+        'Pago. Cartão de crédito: a fatura do ciclo está quitada (paga em parte não conta). Outras contas: `settled_at` ' +
           'preenchido.',
       ),
     counterparty_person_id: uuid.nullable().describe('Fonte da receita ou beneficiário.'),
