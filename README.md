@@ -176,8 +176,16 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
 
 ## Testes
 
-`npm test` sobe **um** container `postgres:16` por execução, cria os papéis, roda as migrações e
-executa os testes contra ele. Só precisa do Docker rodando. Helpers em `test/helpers/`:
+`npm test` sobe **um** container do PostgreSQL 16 por execução, cria os papéis, roda as migrações e
+executa os testes contra ele. Só precisa do Docker rodando.
+
+As imagens (PostgreSQL e Node) vêm de `public.ecr.aws/docker/library`, o espelho das imagens oficiais
+no Amazon ECR Public, que não tem o limite de downloads do Docker Hub (BE-133). Para usar outra nos
+testes: `POSTGRES_IMAGE=postgres:16 npm test`. A única exceção é o Ryuk, que o Testcontainers usa
+para limpar containers e só existe no Docker Hub: roda na sua máquina, e no CI fica desligado
+(`TESTCONTAINERS_RYUK_DISABLED`), porque o runner é descartado no fim.
+
+Helpers em `test/helpers/`:
 
 - `db.ts`: `resetDb()` (esvazia todas as tabelas; use em `beforeEach`) e `asOwner(sql)`
   (consultas de preparação, ignoram RLS).
