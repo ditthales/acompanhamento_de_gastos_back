@@ -106,6 +106,24 @@ describe('RLS e restrições (conectado como app_user)', () => {
     });
   });
 
+  it('o que A deve a uma pessoa (payable) só aparece para A', async () => {
+    await asOwner(
+      `WITH p AS (INSERT INTO people (workspace_id, name) VALUES ($1, 'Mãe') RETURNING id)
+       INSERT INTO settlements (workspace_id, person_id, cycle_id, amount_cents, settled_on)
+       SELECT $1, p.id, $2, 3000, '2026-12-10' FROM p`,
+      [a.workspaceId, a.cycleId],
+    );
+    const payables = `SELECT pending_cents::int AS cents FROM cycle_checklist
+                       WHERE item_kind = 'payable'`;
+
+    await asAppUser(a.userId, async (client) => {
+      expect((await client.query(payables)).rows).toEqual([{ cents: 3000 }]);
+    });
+    await asAppUser(b.userId, async (client) => {
+      expect((await client.query(payables)).rows).toEqual([]);
+    });
+  });
+
   it('sem app.user_id o app_user não lê nada', async () => {
     await asAppUser(null, async (client) => {
       const { rows } = await client.query<{ n: number }>(

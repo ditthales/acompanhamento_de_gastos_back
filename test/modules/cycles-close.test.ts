@@ -7,6 +7,7 @@ import {
   addMember,
   makeAccount,
   makeCycle,
+  makePerson,
   makeRegisteredUser,
   makeUser,
 } from '../helpers/factories.js';
@@ -20,6 +21,7 @@ interface Closed {
     type: string;
     due_date: string | null;
     amount_cents: number;
+    pending_cents: number;
   }[];
 }
 
@@ -101,6 +103,7 @@ describe('POST {ws}/cycles/{id}/close (BE-056)', () => {
         type: 'expense',
         due_date: '2026-12-10',
         amount_cents: 65000,
+        pending_cents: 65000,
       },
       {
         item_kind: 'statement',
@@ -109,6 +112,7 @@ describe('POST {ws}/cycles/{id}/close (BE-056)', () => {
         type: 'expense',
         due_date: '2027-01-10',
         amount_cents: 154320,
+        pending_cents: 154320,
       },
     ]);
     expect((await statusOf(dec.id)).status).toBe('closed');
@@ -178,6 +182,30 @@ describe('POST {ws}/cycles/{id}/close (BE-056)', () => {
       type: 'income',
       due_date: null,
       amount_cents: 26000,
+      pending_cents: 26000,
+    });
+  });
+
+  it('prévia lista o que eu devo a uma pessoa como despesa pendente (BE-110)', async () => {
+    const { ana, ws, dec } = await setup();
+    const mae = await makePerson(ws, { name: 'Mãe' });
+    await asOwner(
+      `INSERT INTO settlements (workspace_id, person_id, cycle_id, amount_cents, settled_on)
+       VALUES ($1, $2, $3, 3000, '2026-12-15')`,
+      [ws.id, mae.id, dec.id],
+    );
+
+    const body = (await close(ana, ana.workspaceId, dec.id, '?dry_run=true')).json<Closed>();
+
+    expect(body.pending_items.map((i) => i.label)).toEqual(['Condomínio', 'Nubank', 'Mãe']);
+    expect(body.pending_items[2]).toEqual({
+      item_kind: 'payable',
+      item_id: mae.id,
+      label: 'Mãe',
+      type: 'expense',
+      due_date: null,
+      amount_cents: 3000,
+      pending_cents: 3000,
     });
   });
 

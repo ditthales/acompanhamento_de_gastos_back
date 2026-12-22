@@ -155,8 +155,8 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         description:
           'O Resumo do mês da planilha: quanto falta receber (`pending_income_cents`), quanto ' +
           'falta pagar (`pending_expense_cents`) e o saldo projetado, mais os totais e contagens ' +
-          'do checklist (faturas, contas e valores a receber de pessoas). Marcar um item como ' +
-          'pago reduz o `pending_*` pelo valor dele. Ciclo vazio devolve tudo 0. Ciclo que não ' +
+          'do checklist (faturas, contas, valores a receber de pessoas e o que eu devo a elas). ' +
+          'Marcar um item como pago reduz o `pending_*` pelo valor dele. Ciclo vazio devolve tudo 0. Ciclo que não ' +
           'existe no workspace dá `404 NOT_FOUND`.',
         tags: ['cycles'],
         params: WsIdParams,
@@ -201,11 +201,12 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         summary: 'Checklist do ciclo',
         description:
           'O checklist de despesas e receitas da planilha (a coluna `pg`): faturas de cartão, ' +
-          'lançamentos fora do cartão e valores a receber de pessoas, cada um com `is_settled`. ' +
+          'lançamentos fora do cartão, valores a receber de pessoas e o que eu devo a elas, cada ' +
+          'um com `is_settled` e `pending_cents` (quanto ainda falta). ' +
           'Cada item diz, por `item_kind`, como marcá-lo como pago: `statement` → ' +
           '`POST {ws}/statements/{id}/settle`; `transaction` → `POST {ws}/transactions/{id}/settle`; ' +
-          '`receivable` → `POST {ws}/settlements` com o saldo. Pendentes primeiro, depois por ' +
-          'vencimento e nome. Filtros `type` e `pending_only`. O total pendente bate com o resumo ' +
+          '`receivable` e `payable` → `POST {ws}/settlements` com o saldo. Pendentes primeiro, ' +
+          'depois por vencimento e nome. Filtros `type` e `pending_only`. O total pendente bate com o resumo ' +
           '(`GET {ws}/cycles/{id}/summary`). Ciclo que não existe no workspace dá `404 NOT_FOUND`.',
         tags: ['cycles'],
         params: WsIdParams,
@@ -334,7 +335,7 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         description:
           'Fecha o ciclo: ele vira somente leitura (`status: "closed"`, `closed_at`). Ciclo ' +
           '`open` ou `planned` pode ser fechado. Itens pendentes no checklist (faturas e contas ' +
-          'não pagas, valores a receber) não impedem: a resposta traz `pending_items` para o ' +
+          'não pagas, valores a receber ou a pagar a pessoas) não impedem: a resposta traz `pending_items` para o ' +
           'frontend avisar. Com `dry_run=true` devolve o mesmo sem fechar, para conferir antes. ' +
           'Fechar um ciclo já fechado devolve `200` com o estado atual.',
         tags: ['cycles'],
