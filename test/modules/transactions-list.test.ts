@@ -35,7 +35,22 @@ interface Totals {
   count: number;
   amount_cents: number;
   my_amount_cents: number;
+  expense_cents: number;
+  income_cents: number;
+  my_expense_cents: number;
+  my_income_cents: number;
 }
+
+/** Totais esperados; os campos antigos (`amount_cents`) são a soma dos dois lados. */
+const totals = (count: number, expense: number, income = 0, myExpense = expense): Totals => ({
+  count,
+  expense_cents: expense,
+  income_cents: income,
+  my_expense_cents: myExpense,
+  my_income_cents: income,
+  amount_cents: expense + income,
+  my_amount_cents: myExpense + income,
+});
 
 interface List {
   items: Tx[];
@@ -445,16 +460,97 @@ describe('GET {ws}/transactions (BE-070)', () => {
 
     expect(body.items).toHaveLength(2);
     expect(body.next_cursor).not.toBeNull();
+    const rest = 20000 + 3000 + 2500 + 28063 + 1200;
     expect(body.totals).toEqual({
-      count: 6,
-      amount_cents: 24000 + 20000 + 3000 + 2500 + 28063 + 1200,
-      my_amount_cents: 14400 + 20000 + 3000 + 2500 + 28063 + 1200,
+      ...totals(6, 24000 + rest, 0, 14400 + rest),
       by_account: [
-        { account_id: s.inter.id, count: 1, amount_cents: 24000, my_amount_cents: 14400 },
-        { account_id: s.nubank.id, count: 3, amount_cents: 51063, my_amount_cents: 51063 },
-        { account_id: s.itau.id, count: 1, amount_cents: 2500, my_amount_cents: 2500 },
-        { account_id: null, count: 1, amount_cents: 1200, my_amount_cents: 1200 },
+        { account_id: s.inter.id, ...totals(1, 24000, 0, 14400) },
+        { account_id: s.nubank.id, ...totals(3, 51063) },
+        { account_id: s.itau.id, ...totals(1, 2500) },
+        { account_id: null, ...totals(1, 1200) },
       ],
+    });
+  });
+
+  describe('despesa e receita separadas (BE-118)', () => {
+    const base = async () => {
+      const ana = await makeRegisteredUser();
+      const ws = { id: ana.workspaceId };
+      const dec = await makeCycle(ws, {
+        start_date: '2026-12-05',
+        end_date: '2027-01-04',
+        status: 'open',
+      });
+      const itau = await makeAccount(ws, { name: 'Itaú', kind: 'checking' });
+      const add = (t: Omit<NewTx, 'cycle_id'>) => insertTx(ws, { cycle_id: dec.id, ...t });
+      const totalsOf = async (query = '') => (await get(ana, ws.id, query)).json<List>().totals;
+      return { ana, ws, dec, itau, add, totalsOf };
+    };
+
+    it('conta com salário de 9.000,00 e condomínio de 650,00', async () => {
+      const s = await base();
+      await s.add({ type: 'income', account_id: s.itau.id, amount_cents: 900000 });
+      await s.add({ account_id: s.itau.id, amount_cents: 65000 });
+
+      expect(await s.totalsOf()).toEqual({
+        ...totals(2, 65000, 900000),
+        by_account: [{ account_id: s.itau.id, ...totals(2, 65000, 900000) }],
+      });
+    });
+
+    it('estorno reduz a despesa e não vira receita', async () => {
+      const s = await base();
+      await s.add({ account_id: s.itau.id, amount_cents: 10000 });
+      await s.add({ account_id: s.itau.id, amount_cents: -3000 });
+
+      expect(await s.totalsOf()).toEqual({
+        ...totals(2, 7000),
+        by_account: [{ account_id: s.itau.id, ...totals(2, 7000) }],
+      });
+    });
+
+    it('com filtro de tipo, o outro lado vem 0', async () => {
+      const s = await base();
+      await s.add({ type: 'income', account_id: s.itau.id, amount_cents: 900000 });
+      await s.add({ account_id: s.itau.id, amount_cents: 65000 });
+
+      expect(await s.totalsOf('?type=expense')).toMatchObject(totals(1, 65000));
+      expect(await s.totalsOf('?type=income')).toMatchObject(totals(1, 0, 900000));
+    });
+
+    it('pago por outra pessoa entra em account_id null, com a minha parte', async () => {
+      const s = await base();
+      const bia = await makePerson(s.ws, { name: 'Bia' });
+      const res = await app.inject({
+        method: 'POST',
+        url: `/v1/workspaces/${s.ws.id}/transactions`,
+        headers: await login(s.ana),
+        payload: {
+          type: 'expense',
+          description: 'Jantar',
+          amount_cents: 10000,
+          occurred_on: '2026-12-10',
+          paid_by_person_id: bia.id,
+          shares: [{ person_id: bia.id, amount_cents: 6000 }],
+        },
+      });
+      expect(res.statusCode, res.body).toBe(201);
+
+      expect(await s.totalsOf()).toEqual({
+        ...totals(1, 10000, 0, 4000),
+        by_account: [{ account_id: null, ...totals(1, 10000, 0, 4000) }],
+      });
+    });
+
+    it('a soma de by_account é o total geral em todos os campos', async () => {
+      const s = await setup();
+      const { by_account, ...total } = (await get(s.ana, s.ana.workspaceId)).json<List>().totals;
+
+      expect(total.income_cents).toBe(900000);
+      for (const field of Object.keys(totals(0, 0)) as (keyof Totals)[]) {
+        const sum = by_account.reduce((acc, a) => acc + a[field], 0);
+        expect(sum, field).toBe(total[field]);
+      }
     });
   });
 
@@ -528,7 +624,7 @@ describe('GET {ws}/transactions (BE-070)', () => {
     expect((await get(viewer, s.ana.workspaceId)).json<List>().items).toHaveLength(8);
     const other = (await get(bia, bia.workspaceId)).json<List>();
     expect(other.items).toEqual([]);
-    expect(other.totals).toEqual({ count: 0, amount_cents: 0, my_amount_cents: 0, by_account: [] });
+    expect(other.totals).toEqual({ ...totals(0, 0), by_account: [] });
     expect((await get(bia, s.ana.workspaceId)).statusCode).toBe(404);
   });
 });

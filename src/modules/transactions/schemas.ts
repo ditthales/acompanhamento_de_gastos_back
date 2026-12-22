@@ -30,10 +30,15 @@ export const Transaction = z
     is_settled: z
       .boolean()
       .describe(
-        'Pago. Cartão de crédito: a fatura do ciclo está paga. Outras contas: `settled_at` ' +
+        'Pago. Cartão de crédito: a fatura do ciclo está quitada (paga em parte não conta). Outras contas: `settled_at` ' +
           'preenchido.',
       ),
     counterparty_person_id: uuid.nullable().describe('Fonte da receita ou beneficiário.'),
+    paid_by_person_id: uuid
+      .nullable()
+      .describe(
+        'Quem pagou a despesa; `null` = eu. Se foi outra pessoa, devo a ela `my_amount_cents`.',
+      ),
     split_rule_id: uuid.nullable(),
     shares: z.array(Share).describe('Partes das outras pessoas, por nome.'),
     my_amount_cents: int.describe('A minha parte: `amount_cents` menos as partes dos outros.'),
@@ -63,6 +68,7 @@ export const Transaction = z
         settled_at: null,
         is_settled: false,
         counterparty_person_id: null,
+        paid_by_person_id: null,
         split_rule_id: 'f5000000-0000-4000-8000-000000000001',
         shares: [
           {
@@ -121,6 +127,7 @@ export const TransactionDetail = Transaction.extend({
       settled_at: null,
       is_settled: false,
       counterparty_person_id: null,
+      paid_by_person_id: null,
       split_rule_id: null,
       shares: [],
       my_amount_cents: 28063,
@@ -162,7 +169,7 @@ export const ListTransactionsQuery = z.strictObject({
   type: z
     .enum(['expense', 'income'], { error: () => "must be one of 'expense', 'income'" })
     .optional(),
-  person_id: uuid.optional().describe('Só lançamentos com parte desta pessoa.'),
+  person_id: uuid.optional().describe('Só lançamentos com parte desta pessoa ou pagos por ela.'),
   installments: z
     .enum(['only', 'exclude'], { error: () => "must be one of 'only', 'exclude'" })
     .optional()
@@ -193,8 +200,20 @@ export type ListTransactionsInput = z.output<typeof ListTransactionsQuery>;
 
 const Totals = z.object({
   count: int,
-  amount_cents: int.describe('Soma do valor cheio.'),
-  my_amount_cents: int.describe('Soma da minha parte.'),
+  expense_cents: int.describe('Despesas, valor cheio. Estorno (despesa negativa) reduz.'),
+  income_cents: int.describe('Receitas, valor cheio.'),
+  my_expense_cents: int.describe('Despesas, minha parte.'),
+  my_income_cents: int.describe('Receitas, minha parte.'),
+  amount_cents: int.meta({
+    deprecated: true,
+    description:
+      'Soma do valor cheio, misturando despesa e receita. Use `expense_cents` e `income_cents`.',
+  }),
+  my_amount_cents: int.meta({
+    deprecated: true,
+    description:
+      'Soma da minha parte, misturando despesa e receita. Use `my_expense_cents` e `my_income_cents`.',
+  }),
 });
 
 /** Resposta de `GET {ws}/transactions` (BE-070). */
@@ -214,20 +233,26 @@ export const TransactionList = z
     examples: [
       {
         items: [],
-        next_cursor:
-          'eyJvIjoiMjAyNi0xMi0xMCIsImMiOiIyMDI2LTEyLTEwVDEyOjAwOjAwLjAwMDAwMFoiLCJpIjoiNzAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAxIn0',
+        next_cursor: null,
         totals: {
-          count: 38,
-          amount_cents: 412350,
-          my_amount_cents: 301220,
+          count: 2,
+          expense_cents: 65000,
+          income_cents: 900000,
+          my_expense_cents: 65000,
+          my_income_cents: 900000,
+          amount_cents: 965000,
+          my_amount_cents: 965000,
           by_account: [
             {
               account_id: 'c2000000-0000-4000-8000-000000000001',
-              count: 21,
-              amount_cents: 268900,
-              my_amount_cents: 190110,
+              count: 2,
+              expense_cents: 65000,
+              income_cents: 900000,
+              my_expense_cents: 65000,
+              my_income_cents: 900000,
+              amount_cents: 965000,
+              my_amount_cents: 965000,
             },
-            { account_id: null, count: 2, amount_cents: 4500, my_amount_cents: 4500 },
           ],
         },
       },
@@ -300,6 +325,13 @@ export const CreateTransactionBody = z
       .nullable()
       .optional()
       .describe('Quem paga a receita (ex.: a mesada do pai) ou o beneficiário.'),
+    paid_by_person_id: uuid
+      .nullable()
+      .optional()
+      .describe(
+        'Quem pagou, se não fui eu (`null` ou o id de "eu"). Só em despesa sem conta; as partes ' +
+          'só podem ser de quem pagou, e eu devo a ela `my_amount_cents`. Nasce sempre pago.',
+      ),
     split_rule_id: uuid.nullable().optional().describe('Regra de divisão. Exclusivo com `shares`.'),
     shares: z
       .array(ShareInput)
@@ -362,6 +394,15 @@ export const CreateTransactionBody = z
         account_id: 'c2000000-0000-4000-8000-000000000001',
         category_id: 'd3000000-0000-4000-8000-000000000011',
         shares: [{ person_id: 'a1000000-0000-4000-8000-000000000003', amount_cents: 2350 }],
+      },
+      {
+        type: 'expense',
+        description: 'Jantar',
+        amount_cents: 40000,
+        occurred_on: '2026-12-12',
+        category_id: 'd3000000-0000-4000-8000-000000000007',
+        paid_by_person_id: 'a1000000-0000-4000-8000-000000000002',
+        shares: [{ person_id: 'a1000000-0000-4000-8000-000000000002', amount_cents: 20000 }],
       },
       {
         type: 'income',

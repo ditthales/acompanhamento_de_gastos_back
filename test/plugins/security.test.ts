@@ -44,7 +44,7 @@ describe('CORS (BE-010)', () => {
     });
     expect(res.statusCode).toBe(204);
     expect(res.headers['access-control-allow-origin']).toBe(ALLOWED);
-    expect(res.headers['access-control-allow-methods']).toBe('GET, POST, PATCH, DELETE');
+    expect(res.headers['access-control-allow-methods']).toBe('GET, POST, PUT, PATCH, DELETE');
     expect(res.headers['access-control-allow-headers']).toBe(
       'Authorization, Content-Type, X-Requested-With, X-Request-Id',
     );

@@ -7,6 +7,7 @@ import {
   addMember,
   makeAccount,
   makeCycle,
+  makePerson,
   makeRegisteredUser,
   makeUser,
 } from '../helpers/factories.js';
@@ -153,6 +154,38 @@ describe('GET {ws}/cycles/{id}/summary (BE-058)', () => {
       projected_balance_cents: 873765,
       pending_count: 3,
       items_count: 4,
+    });
+  });
+
+  it('eu devo a uma pessoa: entra em pending_expense_cents até o acerto que zera (BE-110)', async () => {
+    const { ana, ws, dec } = await setup();
+    const mae = await makePerson(ws, { name: 'Mãe' });
+    const before = (await summary(ana, ws.id, dec.id)).json<Summary>();
+    const settle = async (body: object) => {
+      const res = await app.inject({
+        method: 'POST',
+        url: `/v1/workspaces/${ws.id}/settlements`,
+        headers: await login(ana),
+        payload: { person_id: mae.id, cycle_id: dec.id, ...body },
+      });
+      expect(res.statusCode).toBe(201);
+    };
+
+    // Ela me pagou R$ 30,00 sem dever nada: saldo −R$ 30,00.
+    await settle({ amount_cents: 3000 });
+    expect((await summary(ana, ws.id, dec.id)).json<Summary>()).toEqual({
+      ...before,
+      pending_expense_cents: before.pending_expense_cents + 3000,
+      projected_balance_cents: before.projected_balance_cents - 3000,
+      total_expense_cents: before.total_expense_cents + 3000,
+      pending_count: before.pending_count + 1,
+      items_count: before.items_count + 1,
+    });
+
+    await settle({ settle_balance: true });
+    expect((await summary(ana, ws.id, dec.id)).json<Summary>()).toEqual({
+      ...before,
+      items_count: before.items_count + 1,
     });
   });
 

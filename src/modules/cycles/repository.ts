@@ -7,7 +7,7 @@
 import { buildPatch } from '../../db/patch.js';
 import type { Tx } from '../../db/tx.js';
 import type { IsoDate } from '../../lib/dates.js';
-import type { CycleStatusValue } from './schemas.js';
+import type { CycleStatusValue, StatementStatusValue } from './schemas.js';
 
 /** Linha de `cycles` como a API devolve (BE-050 em diante). */
 export interface CycleRow {
@@ -102,9 +102,9 @@ export async function findCycleWithNeighbors(
 export async function findOpenCycleForUpdate(
   tx: Tx,
   workspaceId: string,
-): Promise<{ id: string } | undefined> {
-  const { rows } = await tx.query<{ id: string }>(
-    `SELECT id FROM cycles WHERE workspace_id = $1 AND status = 'open' FOR UPDATE`,
+): Promise<CycleRow | undefined> {
+  const { rows } = await tx.query<CycleRow>(
+    `SELECT ${CYCLE_COLUMNS} FROM cycles WHERE workspace_id = $1 AND status = 'open' FOR UPDATE`,
     [workspaceId],
   );
   return rows[0];
@@ -213,19 +213,25 @@ export async function listCategoryTotals(
 }
 
 /** Item do checklist do ciclo (BE-059), já com os campos extras de cada `item_kind`. */
-export interface ChecklistItemRow extends PendingItemRow {
+export interface ChecklistItemRow extends Omit<PendingItemRow, 'item_kind'> {
+  item_kind: 'statement' | 'transaction' | 'receivable' | 'payable';
   is_settled: boolean;
   account_id: string | null;
   settled_amount_cents: number | null;
+  statement_status: StatementStatusValue | null;
   category_id: string | null;
   owed_cents: number | null;
   settled_cents: number | null;
+  agreed_cents: number | null;
+  carried_in_cents: number | null;
+  carried_out_cents: number | null;
+  forecast_in_cents: number | null;
 }
 
 /**
  * Checklist do ciclo (BE-059): a view `cycle_checklist` com os filtros e, por `item_kind`, os
  * campos para marcar como pago. Os extras vêm em `LEFT JOIN`s na mesma consulta (sem N+1): fatura
- * → `account_statements`, lançamento → `transactions`, valor a receber → `person_cycle_balances`.
+ * → `statement_totals`, lançamento → `transactions`, pessoa → `person_cycle_expected`.
  */
 export async function listChecklistItems(
   tx: Tx,
@@ -235,17 +241,21 @@ export async function listChecklistItems(
 ): Promise<ChecklistItemRow[]> {
   const { rows } = await tx.query<ChecklistItemRow>(
     `SELECT k.item_kind, k.item_id, k.label, k.type::text AS type, k.due_date,
-            k.amount_cents::int8 AS amount_cents, k.is_settled,
+            k.amount_cents::int8 AS amount_cents, k.pending_cents::int8 AS pending_cents,
+            k.is_settled,
             COALESCE(s.account_id, t.account_id) AS account_id,
-            s.settled_amount_cents::int8 AS settled_amount_cents,
+            s.settled_amount_cents, s.status AS statement_status,
             t.category_id,
-            b.owed_cents::int8 AS owed_cents, b.settled_cents::int8 AS settled_cents
+            e.owed_cents::int8 AS owed_cents, e.settled_cents::int8 AS settled_cents,
+            e.agreed_cents, COALESCE(s.carried_in_cents, e.carried_in_cents)::int8 AS carried_in_cents,
+            s.carried_out_cents,
+            e.forecast_in_cents::int8 AS forecast_in_cents
        FROM cycle_checklist k
-       LEFT JOIN account_statements s ON k.item_kind = 'statement' AND s.id = k.item_id
+       LEFT JOIN statement_totals s ON k.item_kind = 'statement' AND s.id = k.item_id
        LEFT JOIN transactions t ON k.item_kind = 'transaction' AND t.id = k.item_id
-       LEFT JOIN person_cycle_balances b
-              ON k.item_kind = 'receivable' AND b.workspace_id = k.workspace_id
-             AND b.cycle_id = k.cycle_id AND b.person_id = k.item_id
+       LEFT JOIN person_cycle_expected e
+              ON k.item_kind IN ('receivable', 'payable') AND e.workspace_id = k.workspace_id
+             AND e.cycle_id = k.cycle_id AND e.person_id = k.item_id
       WHERE k.workspace_id = $1 AND k.cycle_id = $2
         AND ($3::entry_type IS NULL OR k.type = $3::entry_type)
         AND (NOT $4 OR NOT k.is_settled)
@@ -257,17 +267,20 @@ export async function listChecklistItems(
 
 /** Item pendente do checklist do ciclo (BE-056). */
 export interface PendingItemRow {
-  item_kind: 'statement' | 'transaction' | 'receivable';
+  item_kind: 'statement' | 'transaction';
   item_id: string;
   label: string;
   type: 'expense' | 'income';
   due_date: IsoDate | null;
   amount_cents: number;
+  /** Quanto ainda falta pagar ou receber; 0 quando quitado. */
+  pending_cents: number;
 }
 
 /**
  * Itens do checklist do ciclo ainda não quitados (`NOT is_settled` na view `cycle_checklist`):
- * receitas primeiro, depois por vencimento e nome.
+ * receitas primeiro, depois por vencimento e nome. O saldo das pessoas (BE-113) e a fatura paga em parte (BE-117)
+ * não entram: passam para o ciclo seguinte e vêm em `carryovers`.
  */
 export async function listPendingItems(
   tx: Tx,
@@ -276,9 +289,13 @@ export async function listPendingItems(
 ): Promise<PendingItemRow[]> {
   const { rows } = await tx.query<PendingItemRow>(
     `SELECT item_kind, item_id, label, type::text AS type, due_date,
-            amount_cents::int8 AS amount_cents
+            pending_cents::int8 AS amount_cents, pending_cents::int8 AS pending_cents
        FROM cycle_checklist
       WHERE workspace_id = $1 AND cycle_id = $2 AND NOT is_settled
+        AND (item_kind = 'transaction'
+             OR item_kind = 'statement' AND item_id IN (
+                  SELECT id FROM statement_totals
+                   WHERE workspace_id = $1 AND cycle_id = $2 AND status = 'open'))
       ORDER BY type DESC, due_date NULLS LAST, label, item_id`,
     [workspaceId, cycleId],
   );
@@ -610,7 +627,8 @@ export async function currentReferenceMonth(tx: Tx, workspaceId: string): Promis
 }
 
 /**
- * Apaga as faturas da conta em ciclos `planned` que não têm lançamento (não excluído) dela
+ * Apaga as faturas da conta em ciclos `planned` que não têm lançamento (não excluído) dela nem
+ * resto da fatura anterior (BE-117)
  * (BE-034: a conta foi arquivada e não deve aparecer no checklist dos próximos ciclos). Faturas
  * de ciclos `open`/`closed`, ou com lançamento, ficam.
  */
@@ -626,7 +644,9 @@ export async function deleteEmptyPlannedStatements(
         AND c.workspace_id = s.workspace_id AND c.id = s.cycle_id AND c.status = 'planned'
         AND NOT EXISTS (SELECT 1 FROM transactions t
                          WHERE t.workspace_id = s.workspace_id AND t.account_id = s.account_id
-                           AND t.cycle_id = s.cycle_id AND t.deleted_at IS NULL)`,
+                           AND t.cycle_id = s.cycle_id AND t.deleted_at IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM balance_carryovers k
+                         WHERE k.account_id = s.account_id AND k.to_cycle_id = s.cycle_id)`,
     [workspaceId, accountId],
   );
 }
@@ -636,15 +656,21 @@ export interface CyclePersonBalanceRow {
   person_id: string;
   name: string;
   owed_cents: number;
+  i_owe_cents: number;
   settled_cents: number;
+  carried_in_cents: number;
+  carried_out_cents: number;
   balance_cents: number;
+  agreed_cents: number | null;
+  forecast_in_cents: number;
+  pending_cents: number;
   previous_balance_cents: number;
 }
 
 /**
- * `person_cycle_balances` do ciclo, por pessoa (menos "eu"), mais a soma dos saldos dela nos
- * ciclos com `reference_month` anterior. Fica de fora quem não tem partes nem acertos no ciclo e
- * não tem saldo anterior. Pessoa arquivada com saldo aparece.
+ * `person_cycle_expected` do ciclo, por pessoa (menos "eu"), mais a soma dos saldos dela nos
+ * ciclos com `reference_month` anterior. Fica de fora quem não tem movimento nem previsão no ciclo
+ * e não tem saldo anterior. Pessoa arquivada com saldo aparece.
  */
 export async function listCyclePeopleBalances(
   tx: Tx,
@@ -653,8 +679,7 @@ export async function listCyclePeopleBalances(
 ): Promise<CyclePersonBalanceRow[]> {
   const { rows } = await tx.query<CyclePersonBalanceRow>(
     `WITH cur AS (
-       SELECT person_id, owed_cents, settled_cents, balance_cents
-         FROM person_cycle_balances WHERE workspace_id = $1 AND cycle_id = $2
+       SELECT * FROM person_cycle_expected WHERE workspace_id = $1 AND cycle_id = $2
      ), prev AS (
        SELECT b.person_id, SUM(b.balance_cents) AS previous_balance_cents
          FROM person_cycle_balances b
@@ -666,12 +691,19 @@ export async function listCyclePeopleBalances(
      )
      SELECT p.id AS person_id, p.name,
             COALESCE(cur.owed_cents, 0)::int8 AS owed_cents,
+            COALESCE(cur.i_owe_cents, 0)::int8 AS i_owe_cents,
             COALESCE(cur.settled_cents, 0)::int8 AS settled_cents,
+            COALESCE(cur.carried_in_cents, 0)::int8 AS carried_in_cents,
+            COALESCE(cur.carried_out_cents, 0)::int8 AS carried_out_cents,
             COALESCE(cur.balance_cents, 0)::int8 AS balance_cents,
+            a.amount_cents AS agreed_cents,
+            COALESCE(cur.forecast_in_cents, 0)::int8 AS forecast_in_cents,
+            COALESCE(cur.pending_cents, 0)::int8 AS pending_cents,
             COALESCE(prev.previous_balance_cents, 0)::int8 AS previous_balance_cents
        FROM people p
        LEFT JOIN cur ON cur.person_id = p.id
        LEFT JOIN prev ON prev.person_id = p.id
+       LEFT JOIN person_cycle_agreements a ON a.person_id = p.id AND a.cycle_id = $2
       WHERE p.workspace_id = $1 AND NOT p.is_self
         AND (cur.person_id IS NOT NULL OR COALESCE(prev.previous_balance_cents, 0) <> 0)
       ORDER BY COALESCE(cur.balance_cents, 0) + COALESCE(prev.previous_balance_cents, 0) DESC,

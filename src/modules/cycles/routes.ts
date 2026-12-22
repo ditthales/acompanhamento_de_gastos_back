@@ -1,10 +1,14 @@
 // Registra as rotas no Fastify: papel mínimo, schemas e chamada ao serviço. Sem SQL.
 import type { FastifyPluginCallback } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { z } from 'zod';
 import { created } from '../../lib/http.js';
 import { errorResponses, WsIdParams, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
+import { deleteAgreement, putAgreement } from './agreement.js';
 import {
+  Agreement,
+  AgreementParams,
   CloseCycleQuery,
   ClosedCycle,
   CreateCycleBody,
@@ -24,6 +28,7 @@ import {
   Cycle,
   ListCyclesQuery,
   OpenCycleBody,
+  PutAgreementBody,
   SuggestCycleQuery,
   UpdateCycleBody,
   UpdatedCycle,
@@ -70,7 +75,8 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
           'obrigatório: o ciclo começa no dia seguinte ao fim do anterior (ou no próprio mês, se ' +
           'for o primeiro), termina um mês depois menos um dia e ganha o nome das abas. Na mesma ' +
           'transação, cria uma fatura por cartão ativo, os lançamentos dos recorrentes ativos no ' +
-          'mês e as parcelas que caem nele; `generated` traz os contadores. `status: "open"` com ' +
+          'mês e as parcelas que caem nele, e traz os saldos das pessoas e os restos de fatura ' +
+          'que ficaram em ciclos fechados anteriores; `generated` traz os contadores. `status: "open"` com ' +
           'outro ciclo aberto dá `409 OPEN_CYCLE_EXISTS`, a menos que `close_current: true`, que ' +
           'fecha o atual. Datas que cruzam outro ciclo dão `409 CYCLE_OVERLAP`; mês repetido, ' +
           '`409 REFERENCE_MONTH_TAKEN`. Devolve `201` com o cabeçalho `Location`.',
@@ -155,8 +161,8 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         description:
           'O Resumo do mês da planilha: quanto falta receber (`pending_income_cents`), quanto ' +
           'falta pagar (`pending_expense_cents`) e o saldo projetado, mais os totais e contagens ' +
-          'do checklist (faturas, contas e valores a receber de pessoas). Marcar um item como ' +
-          'pago reduz o `pending_*` pelo valor dele. Ciclo vazio devolve tudo 0. Ciclo que não ' +
+          'do checklist (faturas, contas, valores a receber de pessoas e o que eu devo a elas). ' +
+          'Marcar um item como pago reduz o `pending_*` pelo valor dele. Ciclo vazio devolve tudo 0. Ciclo que não ' +
           'existe no workspace dá `404 NOT_FOUND`.',
         tags: ['cycles'],
         params: WsIdParams,
@@ -176,9 +182,9 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       schema: {
         summary: 'Saldos por pessoa no ciclo',
         description:
-          'Para o painel do ciclo: quanto cada pessoa me deve neste ciclo (devido, acertado e ' +
-          'saldo) e o que ficou de ciclos anteriores (`previous_balance_cents`, soma dos saldos ' +
-          'nos ciclos com mês de referência anterior). Pessoas sem partes nem acertos no ciclo e ' +
+          'Para o painel do ciclo: quanto cada pessoa me deve neste ciclo e de onde vem o valor ' +
+          '(compras, o que eu devo a ela, acertos, transferências, combinado e previsão), e o que ficou de ciclos anteriores (`previous_balance_cents`, soma dos saldos ' +
+          'nos ciclos com mês de referência anterior). Pessoas sem movimento nem previsão no ciclo e ' +
           'sem saldo anterior não aparecem; arquivadas com saldo aparecem; "eu" nunca. Ciclo que ' +
           'não existe no workspace dá `404 NOT_FOUND`.',
         tags: ['settlements'],
@@ -201,11 +207,14 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         summary: 'Checklist do ciclo',
         description:
           'O checklist de despesas e receitas da planilha (a coluna `pg`): faturas de cartão, ' +
-          'lançamentos fora do cartão e valores a receber de pessoas, cada um com `is_settled`. ' +
+          'lançamentos fora do cartão, valores a receber de pessoas e o que eu devo a elas, cada ' +
+          'um com `is_settled` e `pending_cents` (quanto ainda falta). ' +
           'Cada item diz, por `item_kind`, como marcá-lo como pago: `statement` → ' +
           '`POST {ws}/statements/{id}/settle`; `transaction` → `POST {ws}/transactions/{id}/settle`; ' +
-          '`receivable` → `POST {ws}/settlements` com o saldo. Pendentes primeiro, depois por ' +
-          'vencimento e nome. Filtros `type` e `pending_only`. O total pendente bate com o resumo ' +
+          '`receivable` e `payable` → `POST {ws}/settlements` com o que falta. Com valor combinado, só ' +
+          'o combinado conta em `pending_cents`, e o resto aparece previsto (`forecast_in_cents`) no ' +
+          'próximo ciclo não fechado. Pendentes primeiro, ' +
+          'depois por vencimento e nome. Filtros `type` e `pending_only`. O total pendente bate com o resumo ' +
           '(`GET {ws}/cycles/{id}/summary`). Ciclo que não existe no workspace dá `404 NOT_FOUND`.',
         tags: ['cycles'],
         params: WsIdParams,
@@ -261,7 +270,8 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         description:
           'As faturas dos cartões no ciclo, com valor e situação. `amount_cents` soma as ' +
           'despesas não excluídas do cartão no ciclo (estornos reduzem; receitas, como cashback, ' +
-          'não entram) e `transactions_count` conta esses lançamentos. Fatura sem lançamentos ' +
+          'não entram) e o resto da fatura anterior (`carried_in_cents`); `transactions_count` conta só ' +
+          'os lançamentos. Fatura sem lançamentos ' +
           'vem com 0. Pela ordem das contas. Ciclo que não existe no workspace dá ' +
           '`404 NOT_FOUND`.',
         tags: ['cycles'],
@@ -310,7 +320,8 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         description:
           'Torna um ciclo `planned` o atual (`open`): a aba `(s)` vira `(a)`. Havendo outro ' +
           'aberto, dá `409 OPEN_CYCLE_EXISTS`, a menos que `close_current: true`, que o fecha ' +
-          'antes, na mesma transação. Ciclo já aberto devolve `200` sem mudança. Ciclo fechado ' +
+          'antes, na mesma transação, e passa os saldos das pessoas e os restos de fatura ' +
+          'para o próximo ciclo não fechado. Ciclo já aberto devolve `200` sem mudança. Ciclo fechado ' +
           'dá `422 BUSINESS_RULE` (`issue: "use_reopen"`): use a reabertura. O corpo é opcional.',
         tags: ['cycles'],
         params: WsIdParams,
@@ -334,8 +345,10 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         description:
           'Fecha o ciclo: ele vira somente leitura (`status: "closed"`, `closed_at`). Ciclo ' +
           '`open` ou `planned` pode ser fechado. Itens pendentes no checklist (faturas e contas ' +
-          'não pagas, valores a receber) não impedem: a resposta traz `pending_items` para o ' +
-          'frontend avisar. Com `dry_run=true` devolve o mesmo sem fechar, para conferir antes. ' +
+          'não pagas) não impedem: a resposta traz `pending_items` para o frontend avisar. O ' +
+          'saldo de cada pessoa e o resto de cada fatura paga em parte passam para o próximo ciclo ' +
+          'não fechado e vêm em `carryovers`; sem próximo ciclo, `to_cycle` é `null` e eles ' +
+          'passam quando ele for criado. Fatura sem pagamento registrado não passa. Com `dry_run=true` devolve o mesmo sem fechar, para conferir antes. ' +
           'Fechar um ciclo já fechado devolve `200` com o estado atual.',
         tags: ['cycles'],
         params: WsIdParams,
@@ -363,7 +376,9 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
           'volta como `planned`, não como `open`, para não disputar com o ciclo atual, e ' +
           '`closed_at` vira `null`. O frontend mostra "Reaberto" quando um ciclo `planned` é ' +
           'anterior ao `open`. Ciclo que não está fechado dá `422 BUSINESS_RULE` ' +
-          '(`issue: "not_closed"`). Para fechar de novo, use `POST {ws}/cycles/{id}/close`.',
+          '(`issue: "not_closed"`). Os saldos e restos de fatura que passaram para frente voltam; ' +
+          'se foram para um ciclo que já fechou, nada muda e dá `422 carryover_in_closed_cycle`, ' +
+          'com o `cycle_id` a reabrir primeiro. Para fechar de novo, use `POST {ws}/cycles/{id}/close`.',
         tags: ['cycles'],
         params: WsIdParams,
         response: {
@@ -375,6 +390,60 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
     (req) => withWorkspace(req, ({ tx, ws }) => service.reopenCycle(tx, ws.id, req.params.id)),
   );
 
+  app.put(
+    '/v1/workspaces/:workspaceId/cycles/:id/people/:personId/agreement',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Combinar quanto a pessoa paga no ciclo',
+        description:
+          'Guarda (ou troca) quanto a pessoa vai pagar neste ciclo. Só o combinado, menos o que ' +
+          'ela já pagou, conta no saldo projetado; o resto do saldo aparece como previsto no ' +
+          'próximo ciclo não fechado. Compra nova aumenta o previsto, não o combinado. Combinado ' +
+          'maior que o saldo conta o saldo; 0 vale ("este mês ela não paga nada"); com saldo ' +
+          'negativo, fica guardado sem efeito. O saldo real não muda, e ao fechar o ciclo é ele ' +
+          'que passa para o seguinte. Pessoa "eu" dá `422 self_person`; arquivada, ' +
+          '`422 person_archived`; ciclo fechado, `409 CYCLE_CLOSED`.',
+        tags: ['settlements'],
+        params: AgreementParams,
+        body: PutAgreementBody,
+        response: {
+          200: Agreement,
+          ...errorResponses(400, 401, 403, 404, 409, 422, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) =>
+        putAgreement(tx, ws.id, req.params.id, req.params.personId, req.body),
+      ),
+  );
+
+  app.delete(
+    '/v1/workspaces/:workspaceId/cycles/:id/people/:personId/agreement',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Remover o combinado',
+        description:
+          'Remove o valor combinado: volta a contar o saldo inteiro da pessoa no ciclo. `204` ' +
+          'mesmo se não havia combinado. Ciclo fechado dá `409 CYCLE_CLOSED`.',
+        tags: ['settlements'],
+        params: AgreementParams,
+        response: {
+          204: z.null().describe('Combinado removido.'),
+          ...errorResponses(400, 401, 403, 404, 409, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      await withWorkspace(req, ({ tx, ws }) =>
+        deleteAgreement(tx, ws.id, req.params.id, req.params.personId),
+      );
+      return reply.code(204).send(null);
+    },
+  );
+
   app.post(
     '/v1/workspaces/:workspaceId/statements/:id/settle',
     {
@@ -382,10 +451,12 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       schema: {
         summary: 'Marcar fatura como paga',
         description:
-          'Marca a fatura do cartão como paga (o `pg` no checklist). `settled_amount_cents` é ' +
-          'opcional (padrão: o valor atual da fatura; informe outro para pagamento parcial) e ' +
-          '`settled_at` também (padrão: agora). O corpo é opcional. Fatura já paga devolve `200` ' +
-          'com o estado atual, sem mudança. Fatura de ciclo fechado dá `409 CYCLE_CLOSED`. ' +
+          'Registra o pagamento da fatura do cartão (o `pg` no checklist). `settled_amount_cents` é ' +
+          'o total pago: substitui o que já havia, não soma, e o que faltar fica em ' +
+          '`pending_cents`, com `status: "partial"`. Sem ele, paga o valor atual, o que também ' +
+          'completa uma fatura paga em parte ou com compra depois do pagamento. `settled_at` é ' +
+          'opcional (padrão: agora), e o corpo também. Fatura já quitada devolve `200` com o ' +
+          'estado atual, sem mudança. Fatura de ciclo fechado dá `409 CYCLE_CLOSED`. ' +
           'Resposta no formato de `GET {ws}/cycles/{id}/statements`.',
         tags: ['statements'],
         params: WsIdParams,

@@ -2,6 +2,7 @@
 import type { Tx } from '../../db/tx.js';
 import type { PageCursor } from '../../lib/cursor.js';
 import type { IsoDate } from '../../lib/dates.js';
+import { statementPaid } from '../shared/statements.js';
 
 /** Linha de lançamento como a API precisa (sem as partes, que vêm de `load.ts`). */
 export interface TransactionRow {
@@ -17,6 +18,7 @@ export interface TransactionRow {
   settled_at: Date | null;
   is_settled: boolean;
   counterparty_person_id: string | null;
+  paid_by_person_id: string | null;
   split_rule_id: string | null;
   my_amount_cents: number;
   installment_plan_id: string | null;
@@ -61,11 +63,11 @@ const FROM = `
          ON a.kind = 'credit_card' AND st.account_id = t.account_id AND st.cycle_id = t.cycle_id`;
 
 /**
- * Pago: com fatura (cartão), a fatura está paga; sem fatura, `settled_at`. Não é o `COALESCE` da
+ * Pago: com fatura (cartão), a fatura está quitada; sem fatura, `settled_at`. Não é o `COALESCE` da
  * especificação: `st.settled_at IS NOT NULL` dá `false` (e não `NULL`) quando não há fatura, e o
  * `COALESCE` nunca chegaria ao `settled_at` das outras contas.
  */
-const IS_SETTLED = `CASE WHEN st.id IS NOT NULL THEN st.settled_at IS NOT NULL
+const IS_SETTLED = `CASE WHEN st.id IS NOT NULL THEN ${statementPaid('st')}
                          ELSE t.settled_at IS NOT NULL END`;
 
 /** `%`, `_` e `\` viram literais num `ILIKE`. */
@@ -98,9 +100,11 @@ function buildWhere(workspaceId: string, f: TransactionFilters) {
   }
   if (f.type) conds.push(`t.type = ${p(f.type)}::entry_type`);
   if (f.personId) {
+    const person = p(f.personId);
     conds.push(
-      `EXISTS (SELECT 1 FROM transaction_shares sh
-                WHERE sh.transaction_id = t.id AND sh.person_id = ${p(f.personId)})`,
+      `(EXISTS (SELECT 1 FROM transaction_shares sh
+                 WHERE sh.transaction_id = t.id AND sh.person_id = ${person})
+        OR t.paid_by_person_id = ${person})`,
     );
   }
   if (f.installments === 'only') conds.push('t.installment_plan_id IS NOT NULL');
@@ -119,7 +123,8 @@ function buildWhere(workspaceId: string, f: TransactionFilters) {
 const COLUMNS = `
   t.id, t.cycle_id, t.type::text AS type, t.account_id, t.category_id, t.description,
   t.amount_cents::int8 AS amount_cents, t.occurred_on, t.due_date, t.settled_at,
-  ${IS_SETTLED} AS is_settled, t.counterparty_person_id, t.split_rule_id,
+  ${IS_SETTLED} AS is_settled, t.counterparty_person_id, t.paid_by_person_id,
+  t.split_rule_id,
   t.my_amount_cents::int8 AS my_amount_cents, t.installment_plan_id, t.installment_number,
   p.installments_count::int AS installments_count, t.recurring_template_id, t.notes, t.created_by,
   t.created_at, t.updated_at,
@@ -157,10 +162,26 @@ export interface TotalsRow {
   count: number;
   amount_cents: number;
   my_amount_cents: number;
+  expense_cents: number;
+  income_cents: number;
+  my_expense_cents: number;
+  my_income_cents: number;
 }
+
+const EMPTY_TOTALS: TotalsRow = {
+  account_id: null,
+  count: 0,
+  amount_cents: 0,
+  my_amount_cents: 0,
+  expense_cents: 0,
+  income_cents: 0,
+  my_expense_cents: 0,
+  my_income_cents: 0,
+};
 
 /**
  * Totais do filtro inteiro (sem cursor nem limite): o geral e por conta, com `GROUPING SETS`.
+ * Despesa e receita vêm separadas; estorno (despesa negativa) reduz a despesa (BE-118).
  * `is_total` marca a linha do total geral. Por conta: ordem das contas, sem conta por último.
  */
 export async function transactionTotals(
@@ -173,7 +194,15 @@ export async function transactionTotals(
     `SELECT t.account_id, GROUPING(t.account_id) = 1 AS is_total,
             count(*)::int AS count,
             COALESCE(SUM(t.amount_cents), 0)::int8 AS amount_cents,
-            COALESCE(SUM(t.my_amount_cents), 0)::int8 AS my_amount_cents
+            COALESCE(SUM(t.my_amount_cents), 0)::int8 AS my_amount_cents,
+            COALESCE(SUM(t.amount_cents) FILTER (WHERE t.type = 'expense'), 0)::int8
+              AS expense_cents,
+            COALESCE(SUM(t.amount_cents) FILTER (WHERE t.type = 'income'), 0)::int8
+              AS income_cents,
+            COALESCE(SUM(t.my_amount_cents) FILTER (WHERE t.type = 'expense'), 0)::int8
+              AS my_expense_cents,
+            COALESCE(SUM(t.my_amount_cents) FILTER (WHERE t.type = 'income'), 0)::int8
+              AS my_income_cents
      ${FROM}
       WHERE ${where}
       GROUP BY GROUPING SETS ((), (t.account_id, a.sort_order, a.name))
@@ -185,12 +214,14 @@ export async function transactionTotals(
     count: r.count,
     amount_cents: r.amount_cents,
     my_amount_cents: r.my_amount_cents,
+    expense_cents: r.expense_cents,
+    income_cents: r.income_cents,
+    my_expense_cents: r.my_expense_cents,
+    my_income_cents: r.my_income_cents,
   });
   const totalRow = rows.find((r) => r.is_total);
   return {
-    total: totalRow
-      ? strip(totalRow)
-      : { account_id: null, count: 0, amount_cents: 0, my_amount_cents: 0 },
+    total: totalRow ? strip(totalRow) : EMPTY_TOTALS,
     byAccount: rows.filter((r) => !r.is_total).map(strip),
   };
 }
@@ -252,7 +283,7 @@ export interface CategoryRefRow extends RefRow {
 }
 
 /**
- * Conta, categoria, pessoa contraparte e regra citadas por um lançamento, travadas com
+ * Conta, categoria, pessoa contraparte, quem pagou e regra citadas por um lançamento, travadas com
  * `FOR SHARE` até o fim da transação (ninguém as arquiva no meio da gravação). `undefined` =
  * não existe no workspace.
  */
@@ -264,15 +295,23 @@ export async function findTransactionRefs(
     categoryId: string | null;
     personId: string | null;
     ruleId: string | null;
+    payerId?: string | null;
   },
 ): Promise<{
   account: AccountRefRow | undefined;
   category: CategoryRefRow | undefined;
   person: RefRow | undefined;
+  payer: RefRow | undefined;
   rule: RefRow | undefined;
 }> {
   const one = async <R extends RefRow>(sql: string, id: string | null) =>
     id ? (await tx.query<R>(sql, [workspaceId, id])).rows[0] : undefined;
+  const person = (id: string | null) =>
+    one<RefRow>(
+      `SELECT id, archived_at IS NOT NULL AS archived
+         FROM people WHERE workspace_id = $1 AND id = $2 FOR SHARE`,
+      id,
+    );
   return {
     account: await one<AccountRefRow>(
       `SELECT id, kind::text AS kind, closing_day, due_day, archived_at IS NOT NULL AS archived
@@ -284,11 +323,8 @@ export async function findTransactionRefs(
          FROM categories WHERE workspace_id = $1 AND id = $2 FOR SHARE`,
       ids.categoryId,
     ),
-    person: await one<RefRow>(
-      `SELECT id, archived_at IS NOT NULL AS archived
-         FROM people WHERE workspace_id = $1 AND id = $2 FOR SHARE`,
-      ids.personId,
-    ),
+    person: await person(ids.personId),
+    payer: await person(ids.payerId ?? null),
     rule: await one<RefRow>(
       `SELECT id, archived_at IS NOT NULL AS archived
          FROM split_rules WHERE workspace_id = $1 AND id = $2 FOR SHARE`,
@@ -309,6 +345,7 @@ export interface InsertTransactionFields {
   due_date: IsoDate | null;
   settled_at: Date | null;
   counterparty_person_id: string | null;
+  paid_by_person_id: string | null;
   split_rule_id: string | null;
   notes: string | null;
 }
@@ -325,9 +362,10 @@ export async function insertTransaction(
   const { rows } = await tx.query<{ id: string }>(
     `INSERT INTO transactions (id, workspace_id, cycle_id, type, account_id, category_id,
                                description, amount_cents, occurred_on, due_date, settled_at,
-                               counterparty_person_id, split_rule_id, notes, created_by)
+                               counterparty_person_id, split_rule_id, notes,
+                               paid_by_person_id, created_by)
      VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4::entry_type, $5, $6, $7, $8, $9,
-             $10, $11, $12, $13, $14, current_app_user())
+             $10, $11, $12, $13, $14, $15, current_app_user())
      RETURNING id`,
     [
       f.id ?? null,
@@ -344,6 +382,7 @@ export async function insertTransaction(
       f.counterparty_person_id,
       f.split_rule_id,
       f.notes,
+      f.paid_by_person_id,
     ],
   );
   return rows[0]!.id;
@@ -362,8 +401,10 @@ export interface TransactionForUpdateRow {
   due_date: IsoDate | null;
   settled_at: Date | null;
   counterparty_person_id: string | null;
+  paid_by_person_id: string | null;
   split_rule_id: string | null;
   installment_plan_id: string | null;
+  recurring_template_id: string | null;
   notes: string | null;
 }
 
@@ -376,7 +417,8 @@ export async function findTransactionForUpdate(
   const { rows } = await tx.query<TransactionForUpdateRow>(
     `SELECT id, cycle_id, type::text AS type, account_id, category_id, description,
             amount_cents::int8 AS amount_cents, occurred_on, due_date, settled_at,
-            counterparty_person_id, split_rule_id, installment_plan_id, notes
+            counterparty_person_id, paid_by_person_id, split_rule_id, installment_plan_id,
+            recurring_template_id, notes
        FROM transactions
       WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL
       FOR UPDATE`,
@@ -396,7 +438,8 @@ export async function updateTransaction(
     `UPDATE transactions
         SET cycle_id = $3, type = $4::entry_type, account_id = $5, category_id = $6,
             description = $7, amount_cents = $8, occurred_on = $9, due_date = $10,
-            settled_at = $11, counterparty_person_id = $12, split_rule_id = $13, notes = $14
+            settled_at = $11, counterparty_person_id = $12, split_rule_id = $13, notes = $14,
+            paid_by_person_id = $15
       WHERE workspace_id = $1 AND id = $2`,
     [
       workspaceId,
@@ -413,6 +456,7 @@ export async function updateTransaction(
       f.counterparty_person_id,
       f.split_rule_id,
       f.notes,
+      f.paid_by_person_id,
     ],
   );
 }
@@ -507,4 +551,13 @@ export async function restoreTransaction(
     workspaceId,
     transactionId,
   ]);
+}
+
+/** O id da pessoa "eu" do workspace (BE-111: `paid_by_person_id` = "eu" vira `null`). */
+export async function findSelfId(tx: Tx, workspaceId: string): Promise<string | undefined> {
+  const { rows } = await tx.query<{ id: string }>(
+    'SELECT id FROM people WHERE workspace_id = $1 AND is_self',
+    [workspaceId],
+  );
+  return rows[0]?.id;
 }

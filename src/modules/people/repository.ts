@@ -156,13 +156,20 @@ export interface PersonCycleBalanceRow {
   reference_month: IsoDate;
   status: 'planned' | 'open' | 'closed';
   owed_cents: number;
+  i_owe_cents: number;
   settled_cents: number;
+  carried_in_cents: number;
+  carried_out_cents: number;
   balance_cents: number;
+  agreed_cents: number | null;
+  forecast_in_cents: number;
+  pending_cents: number;
 }
 
 /**
- * Extrato da pessoa (BE-103): `person_cycle_balances` ciclo a ciclo, do mais recente para o mais
- * antigo. Sem `includeZero`, ciclos com saldo 0 ficam de fora.
+ * Extrato da pessoa (BE-103, BE-115): `person_cycle_expected` ciclo a ciclo, do mais recente para
+ * o mais antigo. Sem `includeZero`, ficam de fora os ciclos com saldo 0, menos os que têm
+ * transferência ou previsão, para o caminho do dinheiro continuar visível.
  */
 export async function listPersonCycleBalances(
   tx: Tx,
@@ -172,19 +179,23 @@ export async function listPersonCycleBalances(
 ): Promise<PersonCycleBalanceRow[]> {
   const { rows } = await tx.query<PersonCycleBalanceRow>(
     `SELECT c.id AS cycle_id, c.label, c.reference_month, c.status::text AS status,
-            b.owed_cents::int8 AS owed_cents, b.settled_cents::int8 AS settled_cents,
-            b.balance_cents::int8 AS balance_cents
-       FROM person_cycle_balances b
+            b.owed_cents::int8 AS owed_cents, b.i_owe_cents::int8 AS i_owe_cents,
+            b.settled_cents::int8 AS settled_cents, b.carried_in_cents::int8 AS carried_in_cents,
+            b.carried_out_cents::int8 AS carried_out_cents, b.balance_cents::int8 AS balance_cents,
+            b.agreed_cents, b.forecast_in_cents::int8 AS forecast_in_cents,
+            b.pending_cents::int8 AS pending_cents
+       FROM person_cycle_expected b
        JOIN cycles c ON c.workspace_id = b.workspace_id AND c.id = b.cycle_id
       WHERE b.workspace_id = $1 AND b.person_id = $2
-        AND ($3 OR b.balance_cents <> 0)
+        AND ($3 OR b.balance_cents <> 0 OR b.carried_in_cents <> 0 OR b.carried_out_cents <> 0
+             OR b.forecast_in_cents <> 0)
       ORDER BY c.reference_month DESC`,
     [workspaceId, personId, includeZero],
   );
   return rows;
 }
 
-/** Parte da pessoa num lançamento (não excluído) do ciclo (detalhe do extrato, BE-103). */
+/** Parte da pessoa num lançamento (não excluído) que eu paguei no ciclo (detalhe do extrato, BE-103). */
 export interface PersonShareRow {
   transaction_id: string;
   description: string;
@@ -204,8 +215,67 @@ export async function listPersonCycleShares(
             t.amount_cents::int8 AS amount_cents, sh.amount_cents::int8 AS share_cents
        FROM transaction_shares sh
        JOIN transactions t ON t.id = sh.transaction_id AND t.deleted_at IS NULL
+                          AND t.paid_by_person_id IS NULL
       WHERE sh.workspace_id = $1 AND sh.person_id = $2 AND t.cycle_id = $3
       ORDER BY t.occurred_on, t.created_at, t.id`,
+    [workspaceId, personId, cycleId],
+  );
+  return rows;
+}
+
+/** Lançamento (não excluído) do ciclo que a pessoa pagou, com a minha parte (BE-115). */
+export interface PersonPaidTransactionRow {
+  transaction_id: string;
+  description: string;
+  occurred_on: IsoDate;
+  amount_cents: number;
+  my_amount_cents: number;
+}
+
+export async function listPersonPaidTransactions(
+  tx: Tx,
+  workspaceId: string,
+  personId: string,
+  cycleId: string,
+): Promise<PersonPaidTransactionRow[]> {
+  const { rows } = await tx.query<PersonPaidTransactionRow>(
+    `SELECT t.id AS transaction_id, t.description, t.occurred_on,
+            t.amount_cents::int8 AS amount_cents,
+            (t.amount_cents - COALESCE((SELECT SUM(sh.amount_cents) FROM transaction_shares sh
+                                         WHERE sh.transaction_id = t.id), 0))::int8
+              AS my_amount_cents
+       FROM transactions t
+      WHERE t.workspace_id = $1 AND t.paid_by_person_id = $2 AND t.cycle_id = $3
+        AND t.deleted_at IS NULL
+      ORDER BY t.occurred_on, t.created_at, t.id`,
+    [workspaceId, personId, cycleId],
+  );
+  return rows;
+}
+
+/** Transferência de saldo da pessoa que chegou ao ciclo (`in`) ou saiu dele (`out`) (BE-115). */
+export interface PersonCarryoverRow {
+  direction: 'in' | 'out';
+  cycle: { id: string; label: string };
+  amount_cents: number;
+}
+
+export async function listPersonCarryovers(
+  tx: Tx,
+  workspaceId: string,
+  personId: string,
+  cycleId: string,
+): Promise<PersonCarryoverRow[]> {
+  const { rows } = await tx.query<PersonCarryoverRow>(
+    `SELECT CASE WHEN k.to_cycle_id = $3 THEN 'in' ELSE 'out' END AS direction,
+            json_build_object('id', c.id, 'label', c.label) AS cycle,
+            k.amount_cents::int8 AS amount_cents
+       FROM balance_carryovers k
+       JOIN cycles c ON c.workspace_id = k.workspace_id
+                    AND c.id = CASE WHEN k.to_cycle_id = $3 THEN k.from_cycle_id
+                                    ELSE k.to_cycle_id END
+      WHERE k.workspace_id = $1 AND k.person_id = $2 AND $3 IN (k.to_cycle_id, k.from_cycle_id)
+      ORDER BY direction, c.reference_month`,
     [workspaceId, personId, cycleId],
   );
   return rows;

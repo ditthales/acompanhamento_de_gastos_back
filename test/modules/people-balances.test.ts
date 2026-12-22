@@ -155,6 +155,12 @@ describe('GET {ws}/people/{id}/balances (BE-103)', () => {
         owed_cents: 68210,
         settled_cents: 20000,
         balance_cents: 48210,
+        i_owe_cents: 0,
+        carried_in_cents: 0,
+        carried_out_cents: 0,
+        agreed_cents: null,
+        forecast_in_cents: 0,
+        pending_cents: 48210,
       },
       {
         cycle_id: nov.id,
@@ -164,6 +170,12 @@ describe('GET {ws}/people/{id}/balances (BE-103)', () => {
         owed_cents: 91000,
         settled_cents: 41000,
         balance_cents: 50000,
+        i_owe_cents: 0,
+        carried_in_cents: 0,
+        carried_out_cents: 0,
+        agreed_cents: null,
+        forecast_in_cents: 0,
+        pending_cents: 50000,
       },
     ]);
     expect(body.detail).toBeUndefined();
@@ -230,7 +242,13 @@ describe('GET {ws}/people/{id}/balances (BE-103)', () => {
   it('detail de ciclo sem nada da pessoa: listas vazias', async () => {
     const { ana, ws, oct, parceira } = await setup();
     const body = (await get(ana, ws.id, parceira.id, `?cycle_id=${oct.id}`)).json<Balances>();
-    expect(body.detail).toEqual({ cycle_id: oct.id, shares: [], settlements: [] });
+    expect(body.detail).toEqual({
+      cycle_id: oct.id,
+      shares: [],
+      settlements: [],
+      paid_by_person: [],
+      carryovers: [],
+    });
   });
 
   it('lançamento excluído sai do devido e do detalhe', async () => {

@@ -1,6 +1,14 @@
 // Schemas Zod de entrada e saída: fonte única para validação, tipos e OpenAPI.
 import { z } from 'zod';
-import { boolQuery, date, month, multi, uuid } from '../../lib/schemas.js';
+import {
+  boolQuery,
+  cents as centsInput,
+  date,
+  month,
+  multi,
+  uuid,
+  WsIdParams,
+} from '../../lib/schemas.js';
 
 /** Estado do ciclo (enum `cycle_status` do banco). */
 export const CycleStatus = z
@@ -284,6 +292,10 @@ export const CreatedCycle = z
           .number()
           .int()
           .describe('Parcelas de parcelamentos que caem no mês.'),
+        carryovers: z
+          .number()
+          .int()
+          .describe('Saldos de pessoas e restos de fatura trazidos de ciclos fechados anteriores.'),
       })
       .describe('Contadores do que o ciclo novo ganhou.'),
   })
@@ -303,7 +315,12 @@ export const CreatedCycle = z
           created_at: '2026-12-15T12:00:00Z',
           closed_at: null,
         },
-        generated: { statements: 6, recurring_transactions: 9, installment_transactions: 23 },
+        generated: {
+          statements: 6,
+          recurring_transactions: 9,
+          installment_transactions: 23,
+          carryovers: 2,
+        },
       },
     ],
   });
@@ -399,22 +416,76 @@ export const CloseCycleQuery = z.strictObject({
 
 export type CloseCycleQueryInput = z.output<typeof CloseCycleQuery>;
 
+/** Situação da fatura (BE-116). */
+export const StatementStatus = z
+  .enum(['open', 'partial', 'paid'])
+  .describe(
+    '`open`: sem pagamento registrado. `partial`: há pagamento, mas ainda falta (pagamento parcial ' +
+      'ou compra depois de pagar). `paid`: nada falta.',
+  );
+
+export type StatementStatusValue = z.output<typeof StatementStatus>;
+
+const pendingCents = z
+  .number()
+  .int()
+  .describe('Quanto ainda falta pagar ou receber, em centavos. Quitado: 0.');
+
 /** Item do checklist ainda não quitado (BE-056). */
 export const PendingItem = z
   .object({
     item_kind: z
-      .enum(['statement', 'transaction', 'receivable'])
+      .enum(['statement', 'transaction'])
       .describe(
-        '`statement` (fatura de cartão), `transaction` (conta, empréstimo ou receita fora do ' +
-          'cartão) ou `receivable` (valor a receber de uma pessoa).',
+        '`statement` (fatura de cartão) ou `transaction` (conta, empréstimo ou receita fora do ' +
+          'cartão).',
       ),
-    item_id: uuid.describe('Id da fatura, do lançamento ou da pessoa, conforme `item_kind`.'),
-    label: z.string().describe('Nome do cartão, descrição do lançamento ou nome da pessoa.'),
+    item_id: uuid.describe('Id da fatura ou do lançamento, conforme `item_kind`.'),
+    label: z.string().describe('Nome do cartão ou descrição do lançamento.'),
     type: z.enum(['expense', 'income']).describe('`expense` (a pagar) ou `income` (a receber).'),
     due_date: date.nullable().describe('Vencimento, quando houver.'),
-    amount_cents: z.number().int().describe('Valor em centavos.'),
+    amount_cents: z
+      .number()
+      .int()
+      .describe('O que falta, em centavos, e não o valor cheio de uma fatura paga em parte.'),
+    pending_cents: pendingCents,
   })
   .meta({ id: 'PendingItem', description: 'Item do checklist do ciclo ainda não quitado.' });
+
+const carryoverTarget = z
+  .object({ id: uuid, label: z.string() })
+  .nullable()
+  .describe('Ciclo que recebe; `null` se ainda não existe (passa quando ele for criado).');
+
+/** Saldo que passa de um ciclo que fecha para o seguinte (BE-113). */
+export const CycleCarryover = z
+  .discriminatedUnion('kind', [
+    z.object({
+      kind: z.literal('person').describe('Saldo de uma pessoa.'),
+      person_id: uuid.describe('A pessoa.'),
+      label: z.string().describe('Nome da pessoa.'),
+      amount_cents: z
+        .number()
+        .int()
+        .describe('Valor que passa. Positivo: ela me deve. Negativo: eu devo a ela.'),
+      to_cycle: carryoverTarget,
+    }),
+    z.object({
+      kind: z.literal('statement').describe('Resto de uma fatura paga em parte.'),
+      account_id: uuid.describe('O cartão.'),
+      label: z.string().describe('Nome do cartão.'),
+      amount_cents: z.number().int().describe('O que falta pagar, que entra na fatura seguinte.'),
+      to_cycle: carryoverTarget,
+    }),
+  ])
+  .meta({
+    id: 'CycleCarryover',
+    description:
+      'O que passa de um ciclo que fecha para o próximo não fechado: o saldo de uma pessoa ou o ' +
+      'resto de uma fatura paga em parte.',
+  });
+
+export type CycleCarryoverBody = z.output<typeof CycleCarryover>;
 
 /** Resposta de `POST {ws}/cycles/{id}/close` (BE-056). */
 export const ClosedCycle = z
@@ -423,13 +494,19 @@ export const ClosedCycle = z
     pending_items: z
       .array(PendingItem)
       .describe(
-        'Itens não quitados do ciclo. Não impedem o fechamento; o frontend avisa. Receitas ' +
-          'primeiro, depois por vencimento.',
+        'Faturas e lançamentos não quitados do ciclo. Não impedem o fechamento; o frontend ' +
+          'avisa. Receitas primeiro, depois por vencimento. O saldo das pessoas e a fatura paga ' +
+          'em parte vêm em `carryovers`; a fatura sem pagamento registrado fica aqui.',
       ),
+    carryovers: z
+      .array(CycleCarryover)
+      .describe('O que passa para o ciclo seguinte: pessoas e depois faturas, por nome.'),
   })
   .meta({
     id: 'ClosedCycle',
-    description: 'Ciclo fechado (ou que seria fechado, com `dry_run`) e o que ficou pendente.',
+    description:
+      'Ciclo fechado (ou que seria fechado, com `dry_run`), o que ficou pendente e o que passa ' +
+      'para o seguinte.',
     examples: [
       {
         cycle: {
@@ -451,6 +528,23 @@ export const ClosedCycle = z
             type: 'expense',
             due_date: '2026-12-10',
             amount_cents: 154320,
+            pending_cents: 154320,
+          },
+        ],
+        carryovers: [
+          {
+            kind: 'person',
+            person_id: 'a1000000-0000-4000-8000-000000000002',
+            label: 'Laís',
+            amount_cents: 90000,
+            to_cycle: { id: 'e4000000-0000-4000-8000-000000000001', label: 'dez-26-jan-27' },
+          },
+          {
+            kind: 'statement',
+            account_id: 'c2000000-0000-4000-8000-000000000001',
+            label: 'Inter',
+            amount_cents: 6000,
+            to_cycle: { id: 'e4000000-0000-4000-8000-000000000001', label: 'dez-26-jan-27' },
           },
         ],
       },
@@ -468,7 +562,9 @@ export const CycleSummary = z
     pending_income_cents: cents(
       'Receitas ainda não recebidas (inclui valores a receber de pessoas).',
     ),
-    pending_expense_cents: cents('Despesas ainda não pagas (faturas e contas).'),
+    pending_expense_cents: cents(
+      'Despesas ainda não pagas (faturas, contas e o que eu devo a pessoas).',
+    ),
     projected_balance_cents: cents('`pending_income_cents − pending_expense_cents`.'),
     total_income_cents: cents('Todas as receitas do ciclo, recebidas ou não.'),
     total_expense_cents: cents('Todas as despesas do ciclo, pagas ou não.'),
@@ -507,12 +603,25 @@ export const ChecklistQuery = z.strictObject({
 
 export type ChecklistQueryInput = z.output<typeof ChecklistQuery>;
 
+/** O que veio da fatura anterior e o que passou para a seguinte (BE-117). */
+const statementCarryFields = {
+  carried_in_cents: z
+    .number()
+    .int()
+    .describe('Resto da fatura anterior, já somado em `amount_cents`. Não é lançamento.'),
+  carried_out_cents: z
+    .number()
+    .int()
+    .describe('Resto que passou para a fatura seguinte quando o ciclo fechou.'),
+};
+
 const checklistBase = {
   item_id: uuid,
   label: z.string().describe('Nome do cartão, descrição do lançamento ou nome da pessoa.'),
   type: z.enum(['expense', 'income']).describe('`expense` (a pagar) ou `income` (a receber).'),
   due_date: date.nullable().describe('Vencimento, quando houver.'),
   amount_cents: z.number().int().describe('Valor em centavos.'),
+  pending_cents: pendingCents,
   is_settled: z.boolean().describe('Já marcado como pago (a coluna `pg` da planilha).'),
 };
 
@@ -527,7 +636,9 @@ export const ChecklistStatementItem = z
       .number()
       .int()
       .nullable()
-      .describe('Valor efetivamente pago, quando difere da soma; `null` se não informado.'),
+      .describe('Total já pago; `null` se não há pagamento registrado.'),
+    status: StatementStatus,
+    ...statementCarryFields,
   })
   .meta({
     id: 'ChecklistStatementItem',
@@ -550,26 +661,75 @@ export const ChecklistTransactionItem = z
       '`POST {ws}/transactions/{id}/settle`.',
   });
 
+/** O combinado e o que veio do ciclo anterior, nos itens de pessoa (BE-114). */
+const expectedFields = {
+  agreed_cents: z
+    .number()
+    .int()
+    .nullable()
+    .describe('Quanto a pessoa combinou pagar no ciclo; `null` sem combinado.'),
+  carried_in_cents: z
+    .number()
+    .int()
+    .describe('Saldo que veio de um ciclo fechado; já está em `amount_cents`.'),
+  forecast_in_cents: z
+    .number()
+    .int()
+    .describe(
+      'Previsto do ciclo anterior ainda não fechado: o que passa do combinado lá. Já está em ' +
+        '`amount_cents`.',
+    ),
+};
+
 /** Valor a receber de uma pessoa (BE-059). Quita-se com `POST {ws}/settlements` pelo saldo. */
 export const ChecklistReceivableItem = z
   .object({
     item_kind: z.literal('receivable'),
     ...checklistBase,
     item_id: uuid.describe('Id da pessoa (`people.id`).'),
-    owed_cents: z.number().int().describe('Quanto a pessoa deve no ciclo (soma das partes).'),
+    owed_cents: z
+      .number()
+      .int()
+      .describe('Quanto a pessoa deve no ciclo: soma das partes no que eu paguei.'),
     settled_cents: z.number().int().describe('Quanto ela já acertou no ciclo.'),
+    ...expectedFields,
   })
   .meta({
     id: 'ChecklistReceivableItem',
     description:
-      'Valor a receber de uma pessoa: `amount_cents = owed_cents − settled_cents`. Quitar: ' +
-      '`POST {ws}/settlements` com o saldo. Saldo negativo (eu devo a ela) vem como quitado.',
+      'Valor a receber de uma pessoa: `owed_cents − settled_cents`, menos a minha parte no que ela ' +
+      'pagou, mais `carried_in_cents` e `forecast_in_cents`. Com combinado, `amount_cents` é o ' +
+      'saldo inteiro e `pending_cents` o que ainda conta no ciclo. Quitar: `POST {ws}/settlements` ' +
+      'com `amount_cents` = `pending_cents`. Nada pendente vem como quitado; saldo negativo (eu ' +
+      'devo a ela) vem como `payable`.',
+  });
+
+/** Valor que eu devo a uma pessoa (BE-110). Quita-se com `POST {ws}/settlements` pelo saldo. */
+export const ChecklistPayableItem = z
+  .object({
+    item_kind: z.literal('payable'),
+    ...checklistBase,
+    item_id: uuid.describe('Id da pessoa (`people.id`).'),
+    owed_cents: z
+      .number()
+      .int()
+      .describe('Quanto a pessoa deve no ciclo: soma das partes no que eu paguei.'),
+    settled_cents: z.number().int().describe('Quanto ela já acertou no ciclo.'),
+    ...expectedFields,
+  })
+  .meta({
+    id: 'ChecklistPayableItem',
+    description:
+      'Valor que eu devo a uma pessoa (saldo negativo no ciclo), sempre despesa pendente: ' +
+      '`settled_cents − owed_cents`, mais a minha parte no que ela pagou. Quitar: `POST {ws}/settlements` com ' +
+      '`settle_balance: true` (grava um acerto negativo).',
   });
 
 export const ChecklistItem = z.discriminatedUnion('item_kind', [
   ChecklistStatementItem,
   ChecklistTransactionItem,
   ChecklistReceivableItem,
+  ChecklistPayableItem,
 ]);
 
 export type ChecklistItemBody = z.output<typeof ChecklistItem>;
@@ -599,9 +759,13 @@ export const CycleChecklist = z
             type: 'expense',
             due_date: '2027-01-10',
             amount_cents: 412350,
+            pending_cents: 412350,
             is_settled: false,
             account_id: 'c2000000-0000-4000-8000-000000000001',
             settled_amount_cents: null,
+            status: 'open',
+            carried_in_cents: 0,
+            carried_out_cents: 0,
           },
           {
             item_kind: 'transaction',
@@ -610,9 +774,25 @@ export const CycleChecklist = z
             type: 'expense',
             due_date: '2026-12-10',
             amount_cents: 65000,
+            pending_cents: 0,
             is_settled: true,
             account_id: 'c2000000-0000-4000-8000-000000000003',
             category_id: 'd3000000-0000-4000-8000-000000000002',
+          },
+          {
+            item_kind: 'payable',
+            item_id: 'a1000000-0000-4000-8000-000000000003',
+            label: 'Mãe',
+            type: 'expense',
+            due_date: null,
+            amount_cents: 3000,
+            pending_cents: 3000,
+            is_settled: false,
+            owed_cents: 0,
+            settled_cents: 3000,
+            agreed_cents: null,
+            carried_in_cents: 0,
+            forecast_in_cents: 0,
           },
         ],
         incomes: [
@@ -623,6 +803,7 @@ export const CycleChecklist = z
             type: 'income',
             due_date: '2026-12-05',
             amount_cents: 900000,
+            pending_cents: 0,
             is_settled: true,
             account_id: 'c2000000-0000-4000-8000-000000000003',
             category_id: 'd3000000-0000-4000-8000-000000000013',
@@ -634,9 +815,13 @@ export const CycleChecklist = z
             type: 'income',
             due_date: null,
             amount_cents: 48210,
+            pending_cents: 48210,
             is_settled: false,
             owed_cents: 68210,
             settled_cents: 20000,
+            agreed_cents: null,
+            carried_in_cents: 0,
+            forecast_in_cents: 0,
           },
         ],
       },
@@ -752,17 +937,27 @@ export const Statement = z
     amount_cents: z
       .number()
       .int()
-      .describe('Soma das despesas do cartão no ciclo (estornos reduzem); 0 sem lançamentos.'),
+      .describe(
+        'Soma das despesas do cartão no ciclo (estornos reduzem), mais `carried_in_cents`.',
+      ),
     transactions_count: z.number().int().describe('Quantidade de lançamentos somados.'),
     settled_at: z.iso
       .datetime({ offset: true })
       .nullable()
-      .describe('Quando foi marcada como paga ("pg"); `null` se não foi.'),
+      .describe('Quando o último pagamento foi registrado ("pg"); `null` se não há.'),
     settled_amount_cents: z
       .number()
       .int()
       .nullable()
-      .describe('Valor efetivamente pago, quando informado.'),
+      .describe('Total já pago; `null` se não há pagamento registrado.'),
+    pending_cents: z
+      .number()
+      .int()
+      .describe(
+        'O que falta pagar: valor − pago, nunca menor que 0. Sem pagamento, o valor da fatura.',
+      ),
+    status: StatementStatus,
+    ...statementCarryFields,
   })
   .meta({
     id: 'Statement',
@@ -778,6 +973,25 @@ export const Statement = z
         transactions_count: 38,
         settled_at: null,
         settled_amount_cents: null,
+        pending_cents: 412350,
+        status: 'open',
+        carried_in_cents: 0,
+        carried_out_cents: 0,
+      },
+      {
+        id: '60000000-0000-4000-8000-000000000002',
+        account_id: 'c2000000-0000-4000-8000-000000000002',
+        account_name: 'Nubank',
+        closing_date: '2026-12-03',
+        due_date: '2026-12-10',
+        amount_cents: 15000,
+        transactions_count: 2,
+        settled_at: '2026-12-10T12:00:00Z',
+        settled_amount_cents: 10000,
+        pending_cents: 5000,
+        status: 'partial',
+        carried_in_cents: 0,
+        carried_out_cents: 0,
       },
     ],
   });
@@ -798,7 +1012,9 @@ export const SettleStatementBody = z
       .number()
       .int()
       .optional()
-      .describe('Valor pago, em centavos. Padrão: o valor atual da fatura.'),
+      .describe(
+        'Total pago, em centavos. Substitui o que já estava registrado, não soma. Padrão: o valor atual da fatura.',
+      ),
     settled_at: z.iso
       .datetime({ offset: true })
       .optional()
@@ -813,6 +1029,52 @@ export const SettleStatementBody = z
 
 export type SettleStatementInput = z.output<typeof SettleStatementBody>;
 
+/**
+ * De onde vem o saldo de uma pessoa num ciclo (BE-115), igual em `people-balances` e no extrato.
+ * `owed − i_owe − settled + carried_in − carried_out = balance`.
+ */
+export const personCycleFields = {
+  owed_cents: z.number().int().describe('Soma das partes dela nos lançamentos que eu paguei.'),
+  i_owe_cents: z
+    .number()
+    .int()
+    .describe('Soma da minha parte nos lançamentos que ela pagou: o que eu devo a ela.'),
+  settled_cents: z.number().int().describe('Soma dos acertos dela no ciclo.'),
+  carried_in_cents: z
+    .number()
+    .int()
+    .describe('Saldo que veio de ciclos já fechados. Negativo: dívida minha com ela.'),
+  carried_out_cents: z
+    .number()
+    .int()
+    .describe('Saldo que passou para um ciclo seguinte quando este fechou.'),
+  balance_cents: z
+    .number()
+    .int()
+    .describe(
+      'Saldo do ciclo: `owed − i_owe − settled + carried_in − carried_out`. Positivo: ela me deve.',
+    ),
+  agreed_cents: z
+    .number()
+    .int()
+    .nullable()
+    .describe('Quanto ela combinou pagar no ciclo; `null` sem combinado.'),
+  forecast_in_cents: z
+    .number()
+    .int()
+    .describe(
+      'Previsto do ciclo anterior ainda não fechado: o que passa do combinado lá. Não está em ' +
+        '`balance_cents`, porque ainda pode mudar.',
+    ),
+  pending_cents: z
+    .number()
+    .int()
+    .describe(
+      'O que se espera receber dela no ciclo, com a previsão e o combinado, como no checklist. ' +
+        'Negativo: o que eu devo pagar a ela.',
+    ),
+};
+
 /** Resposta de `GET {ws}/cycles/{id}/people-balances` (BE-104). */
 export const CyclePeopleBalances = z
   .object({
@@ -821,20 +1083,19 @@ export const CyclePeopleBalances = z
         z.object({
           person_id: uuid,
           name: z.string(),
-          owed_cents: z.number().int().describe('Soma das partes dela nos lançamentos do ciclo.'),
-          settled_cents: z.number().int().describe('Soma dos acertos dela no ciclo.'),
-          balance_cents: z
-            .number()
-            .int()
-            .describe('Devido − acertado neste ciclo. Positivo: ela ainda me deve.'),
+          ...personCycleFields,
           previous_balance_cents: z
             .number()
             .int()
-            .describe('Soma dos saldos dela nos ciclos com `reference_month` anterior.'),
+            .describe(
+              'Soma dos saldos dela nos ciclos com `reference_month` anterior. O que já passou ' +
+                'para frente não conta; o que está em `forecast_in_cents` ainda conta, então não ' +
+                'some os dois.',
+            ),
         }),
       )
       .describe(
-        'Pessoas com partes ou acertos no ciclo, ou com saldo anterior (arquivadas também; "eu" ' +
+        'Pessoas com movimento ou previsão no ciclo, ou com saldo anterior (arquivadas também; "eu" ' +
           'nunca), por `balance_cents + previous_balance_cents` decrescente e nome.',
       ),
   })
@@ -848,16 +1109,28 @@ export const CyclePeopleBalances = z
             person_id: 'a1000000-0000-4000-8000-000000000002',
             name: 'Parceira',
             owed_cents: 68210,
+            i_owe_cents: 0,
             settled_cents: 20000,
+            carried_in_cents: 0,
+            carried_out_cents: 0,
             balance_cents: 48210,
+            agreed_cents: null,
+            forecast_in_cents: 0,
+            pending_cents: 48210,
             previous_balance_cents: 50000,
           },
           {
             person_id: 'a1000000-0000-4000-8000-000000000003',
             name: 'Mãe',
             owed_cents: 31540,
+            i_owe_cents: 0,
             settled_cents: 0,
+            carried_in_cents: 0,
+            carried_out_cents: 0,
             balance_cents: 31540,
+            agreed_cents: null,
+            forecast_in_cents: 0,
+            pending_cents: 31540,
             previous_balance_cents: 0,
           },
         ],
@@ -866,3 +1139,65 @@ export const CyclePeopleBalances = z
   });
 
 export type CyclePeopleBalancesBody = z.output<typeof CyclePeopleBalances>;
+
+/** Parâmetros de `{ws}/cycles/{id}/people/{personId}/agreement` (BE-114). */
+export const AgreementParams = WsIdParams.extend({ personId: uuid });
+
+/** Corpo de `PUT {ws}/cycles/{id}/people/{personId}/agreement` (BE-114). */
+export const PutAgreementBody = z
+  .strictObject({
+    amount_cents: centsInput
+      .nonnegative('must be greater than or equal to 0')
+      .describe('Quanto a pessoa vai pagar neste ciclo, no total. 0: este mês ela não paga nada.'),
+  })
+  .meta({
+    id: 'PutAgreement',
+    description: 'Valor combinado com a pessoa no ciclo.',
+    examples: [{ amount_cents: 140000 }],
+  });
+
+export type PutAgreementInput = z.output<typeof PutAgreementBody>;
+
+/** Resposta de `PUT {ws}/cycles/{id}/people/{personId}/agreement` (BE-114). */
+export const Agreement = z
+  .object({
+    person_id: uuid,
+    cycle_id: uuid,
+    agreed_cents: z.number().int().describe('O combinado para o ciclo.'),
+    balance_cents: z.number().int().describe('Saldo real da pessoa no ciclo, sem a previsão.'),
+    forecast_in_cents: z
+      .number()
+      .int()
+      .describe('Previsto do ciclo anterior ainda não fechado, que também conta no pendente.'),
+    pending_cents: z
+      .number()
+      .int()
+      .describe(
+        'O que ainda conta no ciclo: combinado − já recebido, de 0 até o saldo com a previsão. ' +
+          'Negativo: eu devo a ela, e o combinado não tem efeito.',
+      ),
+    deferred_cents: z
+      .number()
+      .int()
+      .describe(
+        'Quanto do saldo deste ciclo passa do combinado e fica previsto no próximo ciclo não ' +
+          'fechado (se houver).',
+      ),
+  })
+  .meta({
+    id: 'Agreement',
+    description: 'O combinado com a pessoa e como fica o ciclo.',
+    examples: [
+      {
+        person_id: 'a1000000-0000-4000-8000-000000000002',
+        cycle_id: 'e4000000-0000-4000-8000-000000000001',
+        agreed_cents: 140000,
+        balance_cents: 230000,
+        forecast_in_cents: 0,
+        pending_cents: 140000,
+        deferred_cents: 90000,
+      },
+    ],
+  });
+
+export type AgreementBody = z.output<typeof Agreement>;

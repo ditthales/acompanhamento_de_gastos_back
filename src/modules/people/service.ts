@@ -11,7 +11,9 @@ import {
   insertPerson,
   listPeople as listPeopleRows,
   listPersonCycleBalances,
+  listPersonCarryovers,
   listPersonCycleShares,
+  listPersonPaidTransactions,
   openBalance,
   updatePerson as updatePersonRow,
   type PersonRow,
@@ -108,7 +110,7 @@ export async function archivePerson(
 /**
  * `GET {ws}/people/{id}/balances` (BE-103): o extrato da pessoa (arquivada também), ciclo a ciclo.
  * `total_balance_cents` soma todos os ciclos, antes do filtro `include_zero` (ciclo com saldo 0 não
- * muda a soma). Com `cycle_id`, `detail` traz as partes e os acertos daquele ciclo. Pessoa ou
+ * muda a soma). Com `cycle_id`, `detail` traz as partes, o que ela pagou, os acertos e as transferências daquele ciclo. Pessoa ou
  * ciclo que não existem: `404`.
  */
 export async function personBalances(
@@ -135,6 +137,8 @@ export async function personBalances(
       settlements: (
         await listPersonCycleSettlements(tx, workspaceId, personId, query.cycle_id)
       ).map(toSettlementBody),
+      paid_by_person: await listPersonPaidTransactions(tx, workspaceId, personId, query.cycle_id),
+      carryovers: await listPersonCarryovers(tx, workspaceId, personId, query.cycle_id),
     };
   }
   return result;

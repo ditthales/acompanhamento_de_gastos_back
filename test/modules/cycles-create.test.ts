@@ -26,6 +26,7 @@ interface Created {
     closed_at: string | null;
   };
   generated: {
+    carryovers: number;
     statements: number;
     recurring_transactions: number;
     installment_transactions: number;
@@ -83,7 +84,12 @@ describe('POST {ws}/cycles (BE-052)', () => {
         created_at: expect.stringMatching(/Z$/) as string,
         closed_at: null,
       },
-      generated: { statements: 0, recurring_transactions: 0, installment_transactions: 0 },
+      generated: {
+        statements: 0,
+        recurring_transactions: 0,
+        installment_transactions: 0,
+        carryovers: 0,
+      },
     });
     expect(res.headers.location).toBe(`/v1/workspaces/${ana.workspaceId}/cycles/${body.cycle.id}`);
   });

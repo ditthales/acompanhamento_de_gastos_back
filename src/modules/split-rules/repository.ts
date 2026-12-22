@@ -228,9 +228,13 @@ export async function transactionsToReapply(
   tx: Tx,
   workspaceId: string,
   ruleId: string,
-): Promise<{ id: string; amount_cents: number }[]> {
-  const { rows } = await tx.query<{ id: string; amount_cents: string }>(
-    `SELECT t.id, t.amount_cents
+): Promise<{ id: string; amount_cents: number; paid_by_person_id: string | null }[]> {
+  const { rows } = await tx.query<{
+    id: string;
+    amount_cents: string;
+    paid_by_person_id: string | null;
+  }>(
+    `SELECT t.id, t.amount_cents, t.paid_by_person_id
        FROM transactions t
        JOIN cycles c ON c.workspace_id = t.workspace_id AND c.id = t.cycle_id
       WHERE t.workspace_id = $1 AND t.split_rule_id = $2 AND t.deleted_at IS NULL
@@ -239,7 +243,7 @@ export async function transactionsToReapply(
         FOR UPDATE OF t`,
     [workspaceId, ruleId],
   );
-  return rows.map((r) => ({ id: r.id, amount_cents: Number(r.amount_cents) }));
+  return rows.map((r) => ({ ...r, amount_cents: Number(r.amount_cents) }));
 }
 
 /**

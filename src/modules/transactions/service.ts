@@ -9,8 +9,15 @@ import { findCycleWithNeighbors, insertStatement } from '../cycles/repository.js
 import { suggestCycle } from '../cycles/service.js';
 import { findInstallmentPlanSummary } from '../installments/repository.js';
 import { loadTransactions } from './load.js';
-import { validateManualShares, validateRefs } from './refs.js';
 import {
+  manualSharePeople,
+  ruleSharePeople,
+  validateManualShares,
+  validatePaidBy,
+  validateRefs,
+} from './refs.js';
+import {
+  findSelfId,
   findTransactionForUpdate,
   findTransactionRefs,
   findStatementId,
@@ -89,6 +96,10 @@ export async function listTransactions(
       count: total.count,
       amount_cents: total.amount_cents,
       my_amount_cents: total.my_amount_cents,
+      expense_cents: total.expense_cents,
+      income_cents: total.income_cents,
+      my_expense_cents: total.my_expense_cents,
+      my_income_cents: total.my_income_cents,
       by_account: byAccount,
     },
   };
@@ -145,6 +156,16 @@ async function resolveCycle(
   return suggestion.cycle.id;
 }
 
+/** Quem pagou, com "eu" normalizado para `null` (BE-111). */
+async function normalizePayer(
+  tx: Tx,
+  workspaceId: string,
+  personId: string | null | undefined,
+): Promise<string | null> {
+  if (!personId) return null;
+  return personId === (await findSelfId(tx, workspaceId)) ? null : personId;
+}
+
 /**
  * `POST {ws}/transactions` (BE-071): lança uma despesa, receita ou estorno, numa transação:
  *
@@ -154,7 +175,7 @@ async function resolveCycle(
  *    `income_cannot_be_split`; partes manuais (`validateManualShares`);
  * 4. pagamento: no cartão, `settled_at` sempre nulo (`settled: true` →
  *    `settle_statement_instead`); fora dele, `settled` informado é respeitado, e sem ele nasce
- *    pago se não tem `due_date`;
+ *    pago se não tem `due_date`; pago por outra pessoa (BE-111, `validatePaidBy`), sempre pago;
  * 5. grava o lançamento e as partes (`replaceShares`, BE-045);
  * 6. cartão sem fatura no ciclo (arquivado e desarquivado, por exemplo) ganha a fatura, para o
  *    lançamento aparecer no checklist.
@@ -167,11 +188,13 @@ export async function createTransaction(
   const cycleId = await resolveCycle(tx, workspaceId, input);
   await assertCycleWritable(tx, workspaceId, cycleId);
 
+  const payerId = await normalizePayer(tx, workspaceId, input.paid_by_person_id);
   const account = await validateRefs(tx, workspaceId, {
     type: input.type,
     account_id: input.account_id ?? null,
     category_id: input.category_id ?? null,
     counterparty_person_id: input.counterparty_person_id ?? null,
+    paid_by_person_id: payerId,
     split_rule_id: input.split_rule_id ?? null,
   });
 
@@ -186,9 +209,22 @@ export async function createTransaction(
   if (input.shares?.length) {
     await validateManualShares(tx, workspaceId, input.amount_cents, input.shares);
   }
+  if (payerId) {
+    validatePaidBy({
+      payerId,
+      type: input.type,
+      account_id: input.account_id ?? null,
+      settled: input.settled,
+      sharePeople: input.split_rule_id
+        ? await ruleSharePeople(tx, workspaceId, input.split_rule_id)
+        : manualSharePeople(input.shares ?? []),
+    });
+  }
 
   let settledAt: Date | null;
-  if (account?.kind === 'credit_card') {
+  if (payerId) {
+    settledAt = new Date();
+  } else if (account?.kind === 'credit_card') {
     if (input.settled === true)
       throw businessRule('settle_statement_instead', { field: 'settled' });
     settledAt = null;
@@ -210,6 +246,7 @@ export async function createTransaction(
     due_date: input.due_date ?? null,
     settled_at: settledAt,
     counterparty_person_id: input.counterparty_person_id ?? null,
+    paid_by_person_id: payerId,
     split_rule_id: input.split_rule_id ?? null,
     notes: input.notes ?? null,
   });
@@ -258,7 +295,8 @@ const INSTALLMENT_EDITABLE = new Set(['notes', 'occurred_on']);
  *    tirar a regra sem mandar `shares` deixa 100% meu. Partes manuais que ficam inválidas com o
  *    novo valor dão `422 shares_exceed_amount` (o cliente reenvia `shares`).
  * 6. Pagamento: no cartão, `settled_at` nulo; `settled` informado vale fora dele; sem ele, mantém
- *    (saindo do cartão, vale a regra de BE-071: sem `due_date`, pago).
+ *    (saindo do cartão, vale a regra de BE-071: sem `due_date`, pago). Pago por outra pessoa
+ *    (BE-111): sempre pago; ao voltar para "eu", com `due_date` fica pendente.
  * 7. Grava, refaz as partes quando valor, tipo, regra ou partes mudaram, e garante a fatura.
  */
 export async function updateTransaction(
@@ -291,6 +329,10 @@ export async function updateTransaction(
     occurred_on: input.occurred_on ?? cur.occurred_on,
     due_date: pick('due_date'),
     counterparty_person_id: pick('counterparty_person_id'),
+    paid_by_person_id:
+      input.paid_by_person_id === undefined
+        ? cur.paid_by_person_id
+        : await normalizePayer(tx, workspaceId, input.paid_by_person_id),
     split_rule_id: pick('split_rule_id'),
     notes: pick('notes'),
   };
@@ -310,6 +352,7 @@ export async function updateTransaction(
       account_id: next.account_id,
       category_id: next.category_id,
       counterparty_person_id: next.counterparty_person_id,
+      paid_by_person_id: next.paid_by_person_id,
       split_rule_id: next.split_rule_id,
     },
     changed,
@@ -334,6 +377,32 @@ export async function updateTransaction(
     await validateManualShares(tx, workspaceId, next.amount_cents, keptManual);
   }
 
+  const recomputesRule =
+    next.split_rule_id !== null &&
+    (changed.has('amount_cents') || changed.has('split_rule_id') || changed.has('type'));
+  if (next.paid_by_person_id) {
+    // As partes que o lançamento vai ter: as da regra, as novas ou as que já estão gravadas.
+    let sharePeople: { field: string; person_id: string }[];
+    if (recomputesRule) {
+      sharePeople = await ruleSharePeople(tx, workspaceId, next.split_rule_id!);
+    } else if (next.split_rule_id) {
+      sharePeople = (await listShareInputs(tx, transactionId)).map((s) => ({
+        field: 'split_rule_id',
+        person_id: s.person_id,
+      }));
+    } else {
+      sharePeople = manualSharePeople(input.shares ?? keptManual);
+    }
+    validatePaidBy({
+      payerId: next.paid_by_person_id,
+      type: next.type,
+      account_id: next.account_id,
+      recurring_template_id: cur.recurring_template_id,
+      settled: input.settled,
+      sharePeople,
+    });
+  }
+
   const curAccount = cur.account_id
     ? await findTransactionRefs(tx, workspaceId, {
         accountId: cur.account_id,
@@ -344,14 +413,17 @@ export async function updateTransaction(
     : undefined;
   const wasCard = curAccount?.account?.kind === 'credit_card';
   let settledAt: Date | null;
-  if (account?.kind === 'credit_card') {
+  if (next.paid_by_person_id) {
+    settledAt = cur.settled_at ?? new Date();
+  } else if (account?.kind === 'credit_card') {
     if (input.settled === true)
       throw businessRule('settle_statement_instead', { field: 'settled' });
     settledAt = null;
   } else if (input.settled !== undefined) {
     settledAt = input.settled ? (cur.settled_at ?? new Date()) : null;
-  } else if (wasCard) {
-    settledAt = next.due_date ? null : new Date();
+  } else if (wasCard || cur.paid_by_person_id) {
+    // O pagamento de antes não dependia de mim: vale a regra de quem nasce agora.
+    settledAt = next.due_date ? null : (cur.settled_at ?? new Date());
   } else {
     settledAt = cur.settled_at;
   }
@@ -362,10 +434,7 @@ export async function updateTransaction(
     settled_at: settledAt,
   });
 
-  if (
-    next.split_rule_id &&
-    (changed.has('amount_cents') || changed.has('split_rule_id') || changed.has('type'))
-  ) {
+  if (recomputesRule) {
     await replaceShares(tx, workspaceId, transactionId, next.amount_cents, next.split_rule_id);
   } else if (!next.split_rule_id && (input.shares !== undefined || ruleRemoved)) {
     await replaceShares(
@@ -424,7 +493,7 @@ export async function settleTransaction(
 /**
  * `DELETE {ws}/transactions/{id}/settle` (BE-076): desfaz o `pg`. Cartão: `422
  * settle_statement_instead` (quem é paga é a fatura). Já pendente: `200` sem mudança. Ciclo
- * fechado: `409 CYCLE_CLOSED`.
+ * fechado: `409 CYCLE_CLOSED`. Pago por outra pessoa: `422 paid_by_always_settled` (BE-111).
  */
 export async function unsettleTransaction(
   tx: Tx,
@@ -435,6 +504,7 @@ export async function unsettleTransaction(
   if (!cur) throw notFound();
   await rejectCreditCard(tx, workspaceId, cur);
   await assertCycleWritable(tx, workspaceId, cur.cycle_id);
+  if (cur.paid_by_person_id) throw businessRule('paid_by_always_settled');
   if (cur.settled_at) await setTransactionSettledAt(tx, workspaceId, transactionId, null);
   return (await loadTransaction(tx, workspaceId, transactionId))!;
 }

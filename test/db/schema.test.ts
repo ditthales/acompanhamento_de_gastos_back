@@ -159,6 +159,7 @@ const expectedColumns: Record<string, string[]> = {
     'created_at',
     'updated_at',
     'deleted_at',
+    'paid_by_person_id',
   ],
   transaction_shares: ['workspace_id', 'transaction_id', 'person_id', 'amount_cents'],
   settlements: [
@@ -172,6 +173,17 @@ const expectedColumns: Record<string, string[]> = {
     'notes',
     'created_at',
   ],
+  balance_carryovers: [
+    'id',
+    'workspace_id',
+    'person_id',
+    'account_id',
+    'from_cycle_id',
+    'to_cycle_id',
+    'amount_cents',
+    'created_at',
+  ],
+  person_cycle_agreements: ['workspace_id', 'person_id', 'cycle_id', 'amount_cents', 'updated_at'],
 };
 
 const expectedViews = [
@@ -179,6 +191,8 @@ const expectedViews = [
   'cycle_checklist',
   'cycle_summary',
   'person_cycle_balances',
+  'person_cycle_expected',
+  'statement_totals',
   'transactions_effective',
 ];
 
@@ -186,6 +200,7 @@ const expectedFunctions = [
   'assert_cycle_open',
   'bootstrap_user',
   'current_app_user',
+  'guard_carryover_target',
   'guard_cycle_closed',
   'installment_status',
   'is_member',

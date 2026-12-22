@@ -7,6 +7,7 @@ import {
   addMember,
   makeAccount,
   makeCycle,
+  makePerson,
   makeRegisteredUser,
   makeUser,
 } from '../helpers/factories.js';
@@ -20,6 +21,14 @@ interface Closed {
     type: string;
     due_date: string | null;
     amount_cents: number;
+    pending_cents: number;
+  }[];
+  carryovers: {
+    kind: string;
+    person_id: string;
+    label: string;
+    amount_cents: number;
+    to_cycle: { id: string; label: string } | null;
   }[];
 }
 
@@ -101,6 +110,7 @@ describe('POST {ws}/cycles/{id}/close (BE-056)', () => {
         type: 'expense',
         due_date: '2026-12-10',
         amount_cents: 65000,
+        pending_cents: 65000,
       },
       {
         item_kind: 'statement',
@@ -109,6 +119,7 @@ describe('POST {ws}/cycles/{id}/close (BE-056)', () => {
         type: 'expense',
         due_date: '2027-01-10',
         amount_cents: 154320,
+        pending_cents: 154320,
       },
     ]);
     expect((await statusOf(dec.id)).status).toBe('closed');
@@ -153,7 +164,7 @@ describe('POST {ws}/cycles/{id}/close (BE-056)', () => {
     expect(new Date(res.json<Closed>().cycle.closed_at!).getTime()).toBe(before.getTime());
   });
 
-  it('valor a receber de pessoa aparece como receivable', async () => {
+  it('valor a receber de pessoa vem em carryovers, não em pending_items (BE-113)', async () => {
     const { ana, ws, dec } = await setup();
     const { rows } = await asOwner<{ id: string }>(
       `INSERT INTO people (workspace_id, name) VALUES ($1, 'Parceira') RETURNING id`,
@@ -171,14 +182,33 @@ describe('POST {ws}/cycles/{id}/close (BE-056)', () => {
 
     const body = (await close(ana, ana.workspaceId, dec.id, '?dry_run=true')).json<Closed>();
 
-    expect(body.pending_items[0]).toEqual({
-      item_kind: 'receivable',
-      item_id: rows[0]!.id,
-      label: 'Parceira',
-      type: 'income',
-      due_date: null,
-      amount_cents: 26000,
-    });
+    expect(body.pending_items.map((i) => i.label)).toEqual(['Condomínio', 'Nubank']);
+    expect(body.carryovers).toEqual([
+      {
+        kind: 'person',
+        person_id: rows[0]!.id,
+        label: 'Parceira',
+        amount_cents: 26000,
+        to_cycle: null,
+      },
+    ]);
+  });
+
+  it('prévia lista o que eu devo a uma pessoa em carryovers, com valor negativo (BE-113)', async () => {
+    const { ana, ws, dec } = await setup();
+    const mae = await makePerson(ws, { name: 'Mãe' });
+    await asOwner(
+      `INSERT INTO settlements (workspace_id, person_id, cycle_id, amount_cents, settled_on)
+       VALUES ($1, $2, $3, 3000, '2026-12-15')`,
+      [ws.id, mae.id, dec.id],
+    );
+
+    const body = (await close(ana, ana.workspaceId, dec.id, '?dry_run=true')).json<Closed>();
+
+    expect(body.pending_items.map((i) => i.label)).toEqual(['Condomínio', 'Nubank']);
+    expect(body.carryovers).toEqual([
+      { kind: 'person', person_id: mae.id, label: 'Mãe', amount_cents: -3000, to_cycle: null },
+    ]);
   });
 
   it('query inválida: 400; outro workspace ou inexistente: 404', async () => {

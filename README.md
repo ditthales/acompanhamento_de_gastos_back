@@ -1,6 +1,7 @@
-# Acompanhamento de gastos · API
+# Tudo Acertado · API
 
-Backend do app de acompanhamento de gastos: Node.js + TypeScript, Fastify, Zod e PostgreSQL 16.
+Backend do Tudo Acertado, app de controle de gastos: Node.js + TypeScript, Fastify, Zod e
+PostgreSQL 16.
 
 A especificação completa (endpoints, regras e modelagem do banco) está no repositório de
 documentação [`acompanhamento_de_gastos`](https://github.com/ditthales/acompanhamento_de_gastos),
@@ -86,9 +87,10 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   o token e, se um token já usado voltar depois de 10 s, revoga a sessão inteira. A sessão termina
   30 dias depois do login, mesmo renovando.
 - **Requisito de implantação**: por causa do `SameSite=Strict`, o app e a API precisam ficar no
-  **mesmo site** (mesmo domínio registrável, por exemplo `app.exemplo.com` e `api.exemplo.com`,
-  com `COOKIE_DOMAIN=exemplo.com`). Em domínios diferentes o navegador não manda o cookie e o
-  refresh sempre dá `401`. Em desenvolvimento, o frontend usa o proxy do Vite para `/v1`.
+  **mesmo site** (mesmo domínio registrável, por exemplo `app.tudoacertado.com.br` e
+  `api.tudoacertado.com.br`, com `COOKIE_DOMAIN=tudoacertado.com.br`). Em domínios
+  diferentes o navegador não manda o cookie e o refresh sempre dá `401`. Em desenvolvimento, o
+  frontend usa o proxy do Vite para `/v1`.
 - **Limite de requisições** (`429 RATE_LIMITED` com `Retry-After`):
   - 300 por minuto por usuário em toda rota (por IP nas rotas públicas). `/health` fica de fora.
   - `POST /v1/auth/login` e `/v1/auth/register`: 10 por minuto por IP (`AUTH_RATE_LIMIT` de
@@ -124,6 +126,41 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   `installment_number_in_closed_cycle`, com `installment_number`. Sem isso, o índice único
   `(plano, número)` impedia recriar a parcela e ela sumia do ciclo aberto. Código:
   `updatePlan` em `src/modules/installments/service.ts`.
+- **D-003 · O que eu devo a uma pessoa conta como despesa (BE-110).** Saldo negativo de uma pessoa
+  no ciclo deixa de sair no checklist como receita já recebida e vira o item `payable`
+  (`type: expense`, `amount_cents` em módulo, não quitado), que entra em `pending_expense_cents` e
+  no saldo projetado. Quita-se com `POST {ws}/settlements` e `settle_balance: true`. Todo item do
+  checklist e de `pending_items` ganha `pending_cents` (quanto ainda falta; quitado: 0), e
+  `cycle_summary` soma essa coluna. Muda BE-056, BE-058 e BE-059. Código:
+  `migrations/008_checklist_payable.sql` e `src/modules/cycles/`.
+- **D-004 · Pago por outra pessoa: casos que a especificação não dizia (BE-111).** Além das regras
+  da issue: lançamento gerado por recorrente não aceita `paid_by_person_id`
+  (`422 paid_by_with_recurring`); desfazer o pagamento dá `422 paid_by_always_settled`; ao voltar
+  para "eu", o lançamento com `due_date` fica pendente e sem ele continua pago; reaplicar uma regra
+  de divisão que poria um terceiro num lançamento pago por outra pessoa não muda nada e dá
+  `422 third_party_share`, com `transaction_ids`. Código: `validatePaidBy` em
+  `src/modules/transactions/refs.ts` e `updateSplitRule` em `src/modules/split-rules/service.ts`.
+- **D-005 · Fechar o ciclo passa o saldo das pessoas para o seguinte (BE-113).** O saldo de cada
+  pessoa, positivo ou negativo, vai para o próximo ciclo não fechado; sem ele, passa quando o
+  próximo for criado (`generated.carryovers`). A resposta do fechamento traz `carryovers`, e as
+  pessoas saem de `pending_items`, mesmo sem próximo ciclo (`to_cycle: null`). Reabrir desfaz a
+  passagem, ou dá `422 carryover_in_closed_cycle` se o destino já fechou. Criar, abrir, fechar e
+  reabrir ciclos do mesmo espaço rodam um de cada vez (`pg_advisory_xact_lock`). Muda BE-052,
+  BE-055, BE-056 e BE-057. Código: `src/modules/cycles/carryover.ts`.
+- **D-006 · O que falta de uma fatura é a fatura menos o que foi pago (BE-116).** Antes, qualquer
+  pagamento quitava a fatura inteira. Agora ela pode estar `open`, `partial` ou `paid`, e uma
+  compra depois do pagamento volta a aparecer como pendente. `settled_amount_cents` é o total pago:
+  informar de novo substitui, e repetir sem valor completa. Com a fatura paga em parte, os
+  lançamentos do cartão contam como não pagos. Pagar a mais não vira crédito, e fatura negativa sem
+  pagamento continua abatendo do que falta pagar, como antes. Muda BE-056, BE-058, BE-059, BE-061,
+  BE-062, BE-070, BE-082 e BE-092. Código: view `statement_totals`.
+- **D-007 · O resto da fatura paga em parte passa para a seguinte (BE-117).** Ao fechar o ciclo, o
+  que faltou entra na próxima fatura do cartão (`carried_in_cents`), que é criada se não existir, e
+  a de origem fica quitada. Ela sai de `pending_items` e vem em `carryovers`
+  (`kind: "statement"`), como as pessoas na D-005. Fatura sem pagamento registrado não passa e
+  continua em `pending_items`. O valor transferido não é lançamento: não entra na lista nem nos
+  totais por categoria. Muda BE-034, BE-052, BE-056, BE-057, BE-059, BE-061 e BE-070. Código:
+  `src/modules/cycles/carryover.ts` e view `statement_totals`.
 
 ## Testes
 

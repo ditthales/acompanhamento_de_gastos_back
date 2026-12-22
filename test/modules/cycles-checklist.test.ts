@@ -20,6 +20,7 @@ interface Item {
   type: string;
   due_date: string | null;
   amount_cents: number;
+  pending_cents: number;
   is_settled: boolean;
   [extra: string]: unknown;
 }
@@ -162,9 +163,13 @@ describe('GET {ws}/cycles/{id}/checklist (BE-059)', () => {
           type: 'expense',
           due_date: '2027-01-10',
           amount_cents: 412350,
+          pending_cents: 412350,
           is_settled: false,
           account_id: s.inter.id,
           settled_amount_cents: null,
+          status: 'open',
+          carried_in_cents: 0,
+          carried_out_cents: 0,
         },
         {
           item_kind: 'transaction',
@@ -173,6 +178,7 @@ describe('GET {ws}/cycles/{id}/checklist (BE-059)', () => {
           type: 'expense',
           due_date: '2026-12-10',
           amount_cents: 65000,
+          pending_cents: 0,
           is_settled: true,
           account_id: s.itau.id,
           category_id: s.moradia.id,
@@ -186,9 +192,13 @@ describe('GET {ws}/cycles/{id}/checklist (BE-059)', () => {
           type: 'income',
           due_date: null,
           amount_cents: 48210,
+          pending_cents: 48210,
           is_settled: false,
           owed_cents: 68210,
           settled_cents: 20000,
+          agreed_cents: null,
+          carried_in_cents: 0,
+          forecast_in_cents: 0,
         },
         {
           item_kind: 'transaction',
@@ -197,6 +207,7 @@ describe('GET {ws}/cycles/{id}/checklist (BE-059)', () => {
           type: 'income',
           due_date: '2026-12-05',
           amount_cents: 900000,
+          pending_cents: 0,
           is_settled: true,
           account_id: s.itau.id,
           category_id: s.salario.id,
@@ -227,7 +238,7 @@ describe('GET {ws}/cycles/{id}/checklist (BE-059)', () => {
       settled: true,
     });
     await asOwner(
-      `UPDATE account_statements SET settled_at = now(), settled_amount_cents = 412000
+      `UPDATE account_statements SET settled_at = now(), settled_amount_cents = 412350
         WHERE id = $1`,
       [s.statementId],
     );
@@ -241,7 +252,8 @@ describe('GET {ws}/cycles/{id}/checklist (BE-059)', () => {
     });
     expect(body.expenses.find((i) => i.item_id === s.statementId)).toMatchObject({
       is_settled: true,
-      settled_amount_cents: 412000,
+      settled_amount_cents: 412350,
+      status: 'paid',
     });
   });
 
@@ -288,6 +300,108 @@ describe('GET {ws}/cycles/{id}/checklist (BE-059)', () => {
 
     expect(pending(body.incomes) - pending(body.expenses)).toBe(summary.projected_balance_cents);
     expect(summary.projected_balance_cents).toBe(48210 - 412350 - 18000);
+  });
+
+  describe('pessoas e pending_cents (BE-110)', () => {
+    const settle = async (user: { id: string }, workspaceId: string, body: object) =>
+      app.inject({
+        method: 'POST',
+        url: `/v1/workspaces/${workspaceId}/settlements`,
+        headers: await login(user),
+        payload: body,
+      });
+
+    it('acerto maior que o devido: a pessoa vira payable em expenses, com o valor em módulo', async () => {
+      const s = await setup();
+      // Saldo 482,10; acerto de 512,10 deixa −30,00.
+      const res = await settle(s.ana, s.ws.id, {
+        person_id: s.parceira.id,
+        cycle_id: s.dec.id,
+        amount_cents: 51210,
+      });
+      expect(res.statusCode).toBe(201);
+
+      const body = (await get(s.ana, s.ws.id, s.dec.id)).json<Checklist>();
+
+      expect(body.expenses.find((i) => i.item_id === s.parceira.id)).toEqual({
+        item_kind: 'payable',
+        item_id: s.parceira.id,
+        label: 'Parceira',
+        type: 'expense',
+        due_date: null,
+        amount_cents: 3000,
+        pending_cents: 3000,
+        is_settled: false,
+        owed_cents: 68210,
+        settled_cents: 71210,
+        agreed_cents: null,
+        carried_in_cents: 0,
+        forecast_in_cents: 0,
+      });
+      expect(body.incomes.map((i) => i.label)).toEqual(['Salário']);
+
+      const pending = (
+        await get(s.ana, s.ws.id, s.dec.id, '?type=expense&pending_only=true')
+      ).json<Checklist>();
+      expect(pending.expenses.map((i) => i.label)).toEqual(['Inter', 'Parceira']);
+    });
+
+    it('saldo positivo e saldo zero continuam receivable; zero vem quitado', async () => {
+      const s = await setup();
+      const person = async () =>
+        (await get(s.ana, s.ws.id, s.dec.id))
+          .json<Checklist>()
+          .incomes.find((i) => i.item_id === s.parceira.id);
+      expect(await person()).toMatchObject({
+        item_kind: 'receivable',
+        type: 'income',
+        amount_cents: 48210,
+        pending_cents: 48210,
+        is_settled: false,
+      });
+
+      await settle(s.ana, s.ws.id, {
+        person_id: s.parceira.id,
+        cycle_id: s.dec.id,
+        settle_balance: true,
+      });
+
+      expect(await person()).toMatchObject({
+        item_kind: 'receivable',
+        type: 'income',
+        amount_cents: 0,
+        pending_cents: 0,
+        is_settled: true,
+      });
+    });
+
+    it('pending_cents de fatura e de lançamento: o valor se não pago, 0 se pago', async () => {
+      const s = await setup();
+      const light = await insertTx(s.ws, s.dec.id, {
+        account_id: s.itau.id,
+        description: 'Luz',
+        amount_cents: 18000,
+      });
+      const item = async (id: string) =>
+        (await get(s.ana, s.ws.id, s.dec.id))
+          .json<Checklist>()
+          .expenses.find((i) => i.item_id === id);
+
+      expect(await item(s.statementId)).toMatchObject({
+        amount_cents: 412350,
+        pending_cents: 412350,
+      });
+      expect(await item(light)).toMatchObject({ amount_cents: 18000, pending_cents: 18000 });
+      expect(await item(s.condo)).toMatchObject({ amount_cents: 65000, pending_cents: 0 });
+
+      await asOwner(`UPDATE account_statements SET settled_at = now() WHERE id = $1`, [
+        s.statementId,
+      ]);
+      await asOwner(`UPDATE transactions SET settled_at = now() WHERE id = $1`, [light]);
+
+      expect(await item(s.statementId)).toMatchObject({ amount_cents: 412350, pending_cents: 0 });
+      expect(await item(light)).toMatchObject({ amount_cents: 18000, pending_cents: 0 });
+    });
   });
 
   it('ciclo vazio: listas vazias; viewer pode ler', async () => {

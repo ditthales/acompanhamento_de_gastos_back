@@ -16,8 +16,15 @@ export async function asOwner<R extends pg.QueryResultRow = pg.QueryResultRow>(
   return ownerPool.query<R>(sql, params);
 }
 
-/** Tabelas com o gatilho de ciclo fechado (BE-064, migração 007). */
-const CYCLE_GUARDED = ['transactions', 'transaction_shares', 'account_statements', 'settlements'];
+/** Tabelas com o gatilho de ciclo fechado (BE-064, migração 007; BE-112, 010; BE-114, 011). */
+const CYCLE_GUARDED = [
+  'transactions',
+  'transaction_shares',
+  'account_statements',
+  'settlements',
+  'balance_carryovers',
+  'person_cycle_agreements',
+];
 
 /**
  * Como `asOwner`, mas com o gatilho de ciclo fechado (BE-064) desligado durante o comando, numa

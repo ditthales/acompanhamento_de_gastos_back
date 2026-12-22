@@ -149,7 +149,8 @@ export const splitRuleRoutes: FastifyPluginCallback = (instance, _opts, done) =>
           '`participants` (`400`). Lançamentos já gravados **não mudam**: as partes são valores. ' +
           'Com `reapply_to_open_cycles: true`, as partes dos lançamentos desta regra em ciclos ' +
           '`open` e `planned` são recalculadas (os de ciclos `closed`, nunca) e a resposta traz ' +
-          '`reapplied_transactions`. Inexistente ou de outro workspace dá `404 NOT_FOUND`. ' +
+          '`reapplied_transactions`; se um deles foi pago por outra pessoa e a regra tem um ' +
+          'terceiro, nada muda e dá `422 third_party_share`, com `transaction_ids`. Inexistente ou de outro workspace dá `404 NOT_FOUND`. ' +
           'Arquivar é pelo `DELETE` (`archived: true` dá `400`).',
         tags: ['split-rules'],
         params: WsIdParams,
