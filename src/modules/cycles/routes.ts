@@ -211,6 +211,7 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
           'aportes e retiradas das reservas, cada um com `is_settled` e `pending_cents` (quanto ainda falta). ' +
           'Cada item diz, por `item_kind`, como marcá-lo como pago: `statement` → ' +
           '`POST {ws}/statements/{id}/settle`; `transaction` → `POST {ws}/transactions/{id}/settle`; ' +
+          '`goal_contribution` → `POST {ws}/goals/{id}/movements` com `fulfill_plan: true`; ' +
           '`receivable` e `payable` → `POST {ws}/settlements` com o que falta. Com valor combinado, só ' +
           'o combinado conta em `pending_cents`, e o resto aparece previsto (`forecast_in_cents`) no ' +
           'próximo ciclo não fechado. Pendentes primeiro, ' +

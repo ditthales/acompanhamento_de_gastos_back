@@ -153,3 +153,125 @@ export const UpdateGoalBody = z
   });
 
 export type UpdateGoalInput = z.output<typeof UpdateGoalBody>;
+
+const movementExample = {
+  id: '92000000-0000-4000-8000-000000000001',
+  goal_id: goalExample.id,
+  cycle_id: 'e4000000-0000-4000-8000-000000000001',
+  amount_cents: -70000,
+  occurred_on: '2026-12-06',
+  notes: 'Conserto do carro',
+  created_at: '2026-12-06T15:00:00Z',
+};
+
+/** Aporte ou retirada de uma reserva (BE-125). */
+export const GoalMovement = z
+  .object({
+    id: uuid,
+    goal_id: uuid,
+    cycle_id: uuid,
+    amount_cents: int.describe('Positivo: aporte. Negativo: retirada.'),
+    occurred_on: date,
+    notes: z.string().nullable(),
+    created_at: z.iso.datetime({ offset: true }),
+  })
+  .meta({
+    id: 'GoalMovement',
+    description: 'Dinheiro que entrou (+) ou saiu (−) da reserva.',
+    examples: [movementExample],
+  });
+
+export type MovementBody = z.output<typeof GoalMovement>;
+
+/** Corpo de `POST {ws}/goals/{id}/movements` (BE-125). */
+export const CreateGoalMovementBody = z
+  .strictObject({
+    id: uuid.optional().describe('Gerado pelo cliente (opcional). Repetido dá `409 DUPLICATE_ID`.'),
+    amount_cents: cents
+      .refine((v) => v !== 0, 'must not be 0')
+      .optional()
+      .describe('Positivo: aporte; negativo: retirada. Mande este ou `fulfill_plan`.'),
+    fulfill_plan: z
+      .literal(true, { error: () => 'must be true' })
+      .optional()
+      .describe(
+        '`true`: aporta o que falta do planejado no ciclo (a caixa do checklist). Nada faltando ' +
+          'dá `422 nothing_to_contribute`.',
+      ),
+    occurred_on: date.optional().describe('Padrão: hoje, no fuso do usuário.'),
+    cycle_id: uuid
+      .optional()
+      .describe('Ciclo em que o movimento conta. Padrão: o que contém `occurred_on`.'),
+    notes: z
+      .string({ error: () => 'must be a string' })
+      .max(500, 'must be at most 500 characters')
+      .nullable()
+      .optional(),
+  })
+  .superRefine((m, ctx) => {
+    if ((m.amount_cents !== undefined) === (m.fulfill_plan !== undefined)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['amount_cents'],
+        message: 'send amount_cents or fulfill_plan',
+      });
+    }
+  })
+  .meta({
+    id: 'CreateGoalMovement',
+    description: 'Registra um aporte ou uma retirada.',
+    examples: [
+      { amount_cents: -70000, notes: 'Conserto do carro' },
+      { fulfill_plan: true, cycle_id: 'e4000000-0000-4000-8000-000000000001' },
+    ],
+  });
+
+export type CreateMovementInput = z.output<typeof CreateGoalMovementBody>;
+
+/** Resposta de `POST {ws}/goals/{id}/movements` (BE-125). */
+export const CreateGoalMovementResult = z.object({ movement: GoalMovement, goal: Goal }).meta({
+  id: 'CreateGoalMovementResult',
+  description: 'O movimento criado e a reserva atualizada.',
+  examples: [
+    {
+      movement: movementExample,
+      goal: {
+        ...goalExample,
+        balance_cents: 30000,
+        remaining_cents: 970000,
+        months_left: 20,
+        expected_date: '2028-08-01',
+      },
+    },
+  ],
+});
+
+export type CreateMovementResultBody = z.output<typeof CreateGoalMovementResult>;
+
+/** Query de `GET {ws}/goals/{id}/movements` (BE-125). */
+export const ListGoalMovementsQuery = z.strictObject({
+  limit: z.coerce
+    .number({ error: () => 'must be an integer between 1 and 500' })
+    .int('must be an integer between 1 and 500')
+    .min(1, 'must be an integer between 1 and 500')
+    .max(500, 'must be an integer between 1 and 500')
+    .default(100)
+    .describe('Itens por página. Padrão 100, máximo 500.'),
+  cursor: z.string().optional().describe('O `next_cursor` da página anterior.'),
+});
+
+export type ListMovementsInput = z.output<typeof ListGoalMovementsQuery>;
+
+/** Resposta de `GET {ws}/goals/{id}/movements` (BE-125). */
+export const GoalMovementList = z
+  .object({
+    items: z.array(GoalMovement).describe('Do mais recente para o mais antigo (`occurred_on`).'),
+    next_cursor: z.string().nullable().describe('Cursor da próxima página; `null` na última.'),
+  })
+  .meta({
+    id: 'GoalMovementList',
+    description: 'Uma página dos aportes e retiradas da reserva.',
+    examples: [{ items: [movementExample], next_cursor: null }],
+  });
+
+export type MovementListBody = z.output<typeof GoalMovementList>;
