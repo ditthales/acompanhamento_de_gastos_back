@@ -2,7 +2,7 @@
   "name": "acompanhamento-de-gastos-back",
   "version": "0.1.0",
   "private": true,
-  "description": "API do Acompanhamento de gastos",
+  "description": "API do Tudo Acertado",
   "type": "module",
   "engines": {
     "node": ">=26"

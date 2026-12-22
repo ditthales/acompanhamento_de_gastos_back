@@ -15,7 +15,7 @@ interface Operation {
 }
 interface Spec {
   openapi: string;
-  info: { version: string };
+  info: { title: string; version: string };
   security?: unknown[];
   tags?: { name: string }[];
   components?: { schemas?: Record<string, unknown> };
@@ -98,11 +98,12 @@ describe('OpenAPI (BE-009)', () => {
     expect(problems).toEqual([]);
   });
 
-  it('cabeçalho: OpenAPI 3.1, versão do package.json, bearer global e tags por módulo', async () => {
+  it('cabeçalho: OpenAPI 3.1, nome do app, versão do package.json, bearer global e tags por módulo', async () => {
     app = await buildTestApp();
     await app.ready();
     const s = spec(app);
     expect(s.openapi).toBe('3.1.0');
+    expect(s.info.title).toBe('Tudo Acertado API');
     expect(s.info.version).toBe(pkg.version);
     expect(s.security).toEqual([{ bearer: [] }]);
     expect(s.tags?.map((t) => t.name)).toEqual(OPENAPI_TAGS.map((t) => t.name));

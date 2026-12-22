@@ -102,9 +102,9 @@ const openapiPlugin: FastifyPluginAsync<{ config: Config }> = async (app, { conf
     openapi: {
       openapi: '3.1.0',
       info: {
-        title: 'Acompanhamento de gastos API',
+        title: 'Tudo Acertado API',
         description:
-          'API do Acompanhamento de gastos. Valores em centavos (inteiros), datas `YYYY-MM-DD` ' +
+          'API do Tudo Acertado. Valores em centavos (inteiros), datas `YYYY-MM-DD` ' +
           'e erros no formato único `{ "error": { … } }`.',
         version: APP_VERSION,
       },

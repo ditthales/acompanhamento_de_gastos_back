@@ -1,6 +1,7 @@
-# Acompanhamento de gastos · API
+# Tudo Acertado · API
 
-Backend do app de acompanhamento de gastos: Node.js + TypeScript, Fastify, Zod e PostgreSQL 16.
+Backend do Tudo Acertado, app de controle de gastos: Node.js + TypeScript, Fastify, Zod e
+PostgreSQL 16.
 
 A especificação completa (endpoints, regras e modelagem do banco) está no repositório de
 documentação [`acompanhamento_de_gastos`](https://github.com/ditthales/acompanhamento_de_gastos),
@@ -86,9 +87,10 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   o token e, se um token já usado voltar depois de 10 s, revoga a sessão inteira. A sessão termina
   30 dias depois do login, mesmo renovando.
 - **Requisito de implantação**: por causa do `SameSite=Strict`, o app e a API precisam ficar no
-  **mesmo site** (mesmo domínio registrável, por exemplo `app.exemplo.com` e `api.exemplo.com`,
-  com `COOKIE_DOMAIN=exemplo.com`). Em domínios diferentes o navegador não manda o cookie e o
-  refresh sempre dá `401`. Em desenvolvimento, o frontend usa o proxy do Vite para `/v1`.
+  **mesmo site** (mesmo domínio registrável, por exemplo `app.tudoacertado.com.br` e
+  `api.tudoacertado.com.br`, com `COOKIE_DOMAIN=tudoacertado.com.br`). Em domínios
+  diferentes o navegador não manda o cookie e o refresh sempre dá `401`. Em desenvolvimento, o
+  frontend usa o proxy do Vite para `/v1`.
 - **Limite de requisições** (`429 RATE_LIMITED` com `Retry-After`):
   - 300 por minuto por usuário em toda rota (por IP nas rotas públicas). `/health` fica de fora.
   - `POST /v1/auth/login` e `/v1/auth/register`: 10 por minuto por IP (`AUTH_RATE_LIMIT` de
