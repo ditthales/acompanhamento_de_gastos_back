@@ -233,7 +233,9 @@ export async function previewSplitRule(
  * 4. grava nome, método e o desarquivamento (`archived: false`);
  * 5. com `reapply_to_open_cycles`, recalcula com `replaceShares` as partes dos lançamentos da
  *    regra em ciclos `open` e `planned` e devolve `reapplied_transactions`. Os de ciclos `closed`
- *    nunca mudam; sem a opção, nenhum lançamento muda.
+ *    nunca mudam; sem a opção, nenhum lançamento muda. Se um deles foi pago por outra pessoa e a
+ *    regra tem um terceiro (nem eu, nem quem pagou), nada muda: `422 third_party_share`, com
+ *    `transaction_ids` (BE-111).
  */
 export async function updateSplitRule(
   tx: Tx,
@@ -273,6 +275,18 @@ export async function updateSplitRule(
   let reapplied: number | undefined;
   if (input.reapply_to_open_cycles) {
     const transactions = await transactionsToReapply(tx, workspaceId, ruleId);
+    const others = (await findRule(tx, workspaceId, ruleId))!.participants.filter(
+      (p) => !p.is_self,
+    );
+    const blocked = transactions.filter(
+      (t) => t.paid_by_person_id && others.some((p) => p.person_id !== t.paid_by_person_id),
+    );
+    if (blocked.length > 0) {
+      throw businessRule('third_party_share', {
+        field: 'participants',
+        transaction_ids: blocked.map((t) => t.id),
+      });
+    }
     for (const t of transactions) {
       await replaceShares(tx, workspaceId, t.id, t.amount_cents, ruleId);
     }

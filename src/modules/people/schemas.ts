@@ -238,9 +238,11 @@ export const PersonBalances = z
           label: z.string(),
           reference_month: month,
           status: CycleStatus,
-          owed_cents: int.describe('Soma das partes dela nos lançamentos do ciclo.'),
+          owed_cents: int.describe('Soma das partes dela nos lançamentos do ciclo que eu paguei.'),
           settled_cents: int.describe('Soma dos acertos dela no ciclo.'),
-          balance_cents: int.describe('Devido − acertado. Positivo: ela ainda me deve.'),
+          balance_cents: int.describe(
+            'Devido − acertado − a minha parte no que ela pagou. Positivo: ela ainda me deve.',
+          ),
         }),
       )
       .describe('Ciclo a ciclo, do mais recente para o mais antigo.'),
@@ -257,7 +259,9 @@ export const PersonBalances = z
               share_cents: int.describe('A parte dela.'),
             }),
           )
-          .describe('As partes dela nos lançamentos (não excluídos) do ciclo, por data.'),
+          .describe(
+            'As partes dela nos lançamentos (não excluídos) do ciclo que eu paguei, por data.',
+          ),
         settlements: z
           .array(Settlement)
           .describe('Os acertos dela no ciclo, do mais recente para o mais antigo.'),

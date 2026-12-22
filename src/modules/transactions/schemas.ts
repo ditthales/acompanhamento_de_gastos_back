@@ -34,6 +34,11 @@ export const Transaction = z
           'preenchido.',
       ),
     counterparty_person_id: uuid.nullable().describe('Fonte da receita ou beneficiário.'),
+    paid_by_person_id: uuid
+      .nullable()
+      .describe(
+        'Quem pagou a despesa; `null` = eu. Se foi outra pessoa, devo a ela `my_amount_cents`.',
+      ),
     split_rule_id: uuid.nullable(),
     shares: z.array(Share).describe('Partes das outras pessoas, por nome.'),
     my_amount_cents: int.describe('A minha parte: `amount_cents` menos as partes dos outros.'),
@@ -63,6 +68,7 @@ export const Transaction = z
         settled_at: null,
         is_settled: false,
         counterparty_person_id: null,
+        paid_by_person_id: null,
         split_rule_id: 'f5000000-0000-4000-8000-000000000001',
         shares: [
           {
@@ -121,6 +127,7 @@ export const TransactionDetail = Transaction.extend({
       settled_at: null,
       is_settled: false,
       counterparty_person_id: null,
+      paid_by_person_id: null,
       split_rule_id: null,
       shares: [],
       my_amount_cents: 28063,
@@ -162,7 +169,7 @@ export const ListTransactionsQuery = z.strictObject({
   type: z
     .enum(['expense', 'income'], { error: () => "must be one of 'expense', 'income'" })
     .optional(),
-  person_id: uuid.optional().describe('Só lançamentos com parte desta pessoa.'),
+  person_id: uuid.optional().describe('Só lançamentos com parte desta pessoa ou pagos por ela.'),
   installments: z
     .enum(['only', 'exclude'], { error: () => "must be one of 'only', 'exclude'" })
     .optional()
@@ -300,6 +307,13 @@ export const CreateTransactionBody = z
       .nullable()
       .optional()
       .describe('Quem paga a receita (ex.: a mesada do pai) ou o beneficiário.'),
+    paid_by_person_id: uuid
+      .nullable()
+      .optional()
+      .describe(
+        'Quem pagou, se não fui eu (`null` ou o id de "eu"). Só em despesa sem conta; as partes ' +
+          'só podem ser de quem pagou, e eu devo a ela `my_amount_cents`. Nasce sempre pago.',
+      ),
     split_rule_id: uuid.nullable().optional().describe('Regra de divisão. Exclusivo com `shares`.'),
     shares: z
       .array(ShareInput)
@@ -362,6 +376,15 @@ export const CreateTransactionBody = z
         account_id: 'c2000000-0000-4000-8000-000000000001',
         category_id: 'd3000000-0000-4000-8000-000000000011',
         shares: [{ person_id: 'a1000000-0000-4000-8000-000000000003', amount_cents: 2350 }],
+      },
+      {
+        type: 'expense',
+        description: 'Jantar',
+        amount_cents: 40000,
+        occurred_on: '2026-12-12',
+        category_id: 'd3000000-0000-4000-8000-000000000007',
+        paid_by_person_id: 'a1000000-0000-4000-8000-000000000002',
+        shares: [{ person_id: 'a1000000-0000-4000-8000-000000000002', amount_cents: 20000 }],
       },
       {
         type: 'income',

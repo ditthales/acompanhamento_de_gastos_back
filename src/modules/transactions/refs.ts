@@ -2,7 +2,7 @@
 // (editar) e BE-091 (recorrentes).
 import type { Tx } from '../../db/tx.js';
 import { ApiError, type ErrorDetail } from '../../lib/errors.js';
-import { findPeople } from '../split-rules/repository.js';
+import { findPeople, findRule } from '../split-rules/repository.js';
 import { findTransactionRefs, type AccountRefRow } from './repository.js';
 import type { ShareInputValue } from './schemas.js';
 
@@ -11,11 +11,13 @@ export interface TransactionRefsInput {
   account_id: string | null;
   category_id: string | null;
   counterparty_person_id: string | null;
+  /** Quem pagou (BE-111), já com "eu" normalizado para `null`. */
+  paid_by_person_id?: string | null;
   split_rule_id: string | null;
 }
 
 /**
- * Confere conta, categoria, pessoa contraparte e regra de divisão. Alguma que não existe no
+ * Confere conta, categoria, pessoa contraparte, quem pagou e regra de divisão. Alguma que não existe no
  * workspace: `422 INVALID_REFERENCE`, um item por campo. Senão, junta os problemas num só
  * `422 BUSINESS_RULE`: `archived_reference` (citada arquivada) e `category_scope_mismatch`
  * (categoria só de receita numa despesa, ou o contrário). Devolve a conta, para as regras de
@@ -35,11 +37,13 @@ export async function validateRefs(
     categoryId: input.category_id,
     personId: input.counterparty_person_id,
     ruleId: input.split_rule_id,
+    payerId: input.paid_by_person_id ?? null,
   });
   const cited = [
     ['account_id', input.account_id, refs.account],
     ['category_id', input.category_id, refs.category],
     ['counterparty_person_id', input.counterparty_person_id, refs.person],
+    ['paid_by_person_id', input.paid_by_person_id, refs.payer],
     ['split_rule_id', input.split_rule_id, refs.rule],
   ] as const;
 
@@ -104,4 +108,50 @@ export async function validateManualShares(
     problems.push({ field: 'shares', issue: 'shares_exceed_amount' });
   }
   if (problems.length > 0) throw new ApiError(422, 'BUSINESS_RULE', undefined, problems);
+}
+
+/**
+ * Regras do lançamento pago por outra pessoa (BE-111), sobre o estado final. Junta num só
+ * `422 BUSINESS_RULE`: `paid_by_requires_expense` (receita), `paid_by_with_account` (o dinheiro não
+ * saiu de uma conta minha), `paid_by_with_recurring` (gerado por um recorrente),
+ * `paid_by_always_settled` (`settled: false`) e `third_party_share` (parte de alguém que não sou eu
+ * nem quem pagou). `sharePeople` são as pessoas das partes, com o campo de onde vieram.
+ */
+export function validatePaidBy(input: {
+  payerId: string;
+  type: 'expense' | 'income';
+  account_id: string | null;
+  recurring_template_id?: string | null;
+  settled: boolean | undefined;
+  sharePeople: readonly { field: string; person_id: string }[];
+}): void {
+  const problems: ErrorDetail[] = [];
+  if (input.type !== 'expense') {
+    problems.push({ field: 'paid_by_person_id', issue: 'paid_by_requires_expense' });
+  }
+  if (input.account_id) problems.push({ field: 'account_id', issue: 'paid_by_with_account' });
+  if (input.recurring_template_id) {
+    problems.push({ field: 'paid_by_person_id', issue: 'paid_by_with_recurring' });
+  }
+  if (input.settled === false) {
+    problems.push({ field: 'settled', issue: 'paid_by_always_settled' });
+  }
+  for (const s of input.sharePeople) {
+    if (s.person_id !== input.payerId) {
+      problems.push({ field: s.field, issue: 'third_party_share', person_id: s.person_id });
+    }
+  }
+  if (problems.length > 0) throw new ApiError(422, 'BUSINESS_RULE', undefined, problems);
+}
+
+/** Partes manuais no formato de `validatePaidBy`. */
+export const manualSharePeople = (shares: readonly ShareInputValue[]) =>
+  shares.map((s, i) => ({ field: `shares.${i}.person_id`, person_id: s.person_id }));
+
+/** Participantes da regra, menos "eu", no formato de `validatePaidBy`. */
+export async function ruleSharePeople(tx: Tx, workspaceId: string, ruleId: string) {
+  const rule = await findRule(tx, workspaceId, ruleId);
+  return (rule?.participants ?? [])
+    .filter((p) => !p.is_self)
+    .map((p) => ({ field: 'split_rule_id', person_id: p.person_id }));
 }
