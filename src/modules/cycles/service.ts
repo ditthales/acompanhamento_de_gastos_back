@@ -14,6 +14,16 @@ import { findAccount } from '../accounts/repository.js';
 import { syncInstallments } from '../installments/sync.js';
 import { applyRecurring } from '../recurring/apply.js';
 import {
+  carryIntoNew,
+  carryOut,
+  carryTarget,
+  countCarriedInto,
+  lockCycleTransitions,
+  pendingCarryovers,
+  recordedCarryovers,
+  undoCarryOut,
+} from './carryover.js';
+import {
   closeCycle,
   findCycleSummary,
   listChecklistItems,
@@ -278,17 +288,28 @@ export async function suggestCycle(
 
 /**
  * Antes de abrir um ciclo (BE-052, BE-055): havendo outro `open`, fecha-o se `closeCurrent`, senão
- * `409 OPEN_CYCLE_EXISTS`. Fecha **antes** de abrir, por causa do índice único de `open`.
+ * `409 OPEN_CYCLE_EXISTS`. Fecha **antes** de abrir, por causa do índice único de `open`. Devolve
+ * o ciclo que fechou; a passagem dos saldos dele (`carryForward`) fica com quem chamou.
  */
-async function closeOpenCycle(tx: Tx, workspaceId: string, closeCurrent: boolean) {
+async function closeOpenCycle(
+  tx: Tx,
+  workspaceId: string,
+  closeCurrent: boolean,
+): Promise<CycleRow | undefined> {
   const current = await findOpenCycleForUpdate(tx, workspaceId);
-  if (!current) return;
+  if (!current) return undefined;
   if (!closeCurrent) {
     throw new ApiError(409, 'OPEN_CYCLE_EXISTS', undefined, [
       { issue: 'open_cycle', cycle_id: current.id },
     ]);
   }
-  await closeCycle(tx, workspaceId, current.id);
+  return closeCycle(tx, workspaceId, current.id);
+}
+
+/** Passa os saldos do ciclo que fechou para o próximo não fechado, se houver (BE-113). */
+async function carryForward(tx: Tx, workspaceId: string, from: CycleRow): Promise<void> {
+  const to = await carryTarget(tx, workspaceId, from.reference_month);
+  if (to) await carryOut(tx, workspaceId, from.id, to.id);
 }
 
 /**
@@ -300,13 +321,19 @@ async function closeOpenCycle(tx: Tx, workspaceId: string, closeCurrent: boolean
  * 2. Datas padrão: começa no dia seguinte ao fim do ciclo anterior (ou no `reference_month`) e
  *    termina um mês depois, menos um dia; nome padrão como as abas.
  * 3. Uma fatura por cartão ativo, os recorrentes do mês (BE-094) e as parcelas do mês (BE-087).
+ * 4. Os saldos das pessoas que estavam presos em ciclos fechados anteriores (BE-113), inclusive os
+ *    do ciclo que `close_current` acabou de fechar.
  */
 export async function createCycle(
   tx: Tx,
   workspaceId: string,
   input: CreateCycleInput,
 ): Promise<CreatedCycleBody> {
-  if (input.status === 'open') await closeOpenCycle(tx, workspaceId, input.close_current);
+  await lockCycleTransitions(tx, workspaceId);
+  const closed =
+    input.status === 'open'
+      ? await closeOpenCycle(tx, workspaceId, input.close_current)
+      : undefined;
 
   const previousEnd = input.start_date
     ? undefined
@@ -342,6 +369,8 @@ export async function createCycle(
   }
   const recurring = await applyRecurring(tx, { wsId: workspaceId, cycleId: row.id });
   const installments = await syncInstallments(tx, { wsId: workspaceId, cycleId: row.id });
+  if (closed) await carryForward(tx, workspaceId, closed);
+  await carryIntoNew(tx, workspaceId, row);
 
   return {
     cycle: toCycle(row),
@@ -349,6 +378,7 @@ export async function createCycle(
       statements,
       recurring_transactions: recurring,
       installment_transactions: installments.created,
+      carryovers: await countCarriedInto(tx, workspaceId, row.id),
     },
   };
 }
@@ -404,7 +434,7 @@ export async function updateCycle(
 /**
  * `POST {ws}/cycles/{id}/open` (BE-055): torna um ciclo `planned` o atual. Já `open`: devolve como
  * está. `closed`: `422 BUSINESS_RULE` (`use_reopen`). Outro aberto: `409 OPEN_CYCLE_EXISTS`, ou
- * fecha-o com `close_current`.
+ * fecha-o com `close_current`, e os saldos dele passam para o próximo não fechado (BE-113).
  */
 export async function openCycle(
   tx: Tx,
@@ -412,11 +442,13 @@ export async function openCycle(
   cycleId: string,
   input: OpenCycleInput,
 ): Promise<CycleBody> {
+  await lockCycleTransitions(tx, workspaceId);
   const cycle = await findCycleForUpdate(tx, workspaceId, cycleId);
   if (!cycle) throw notFound();
   if (cycle.status === 'open') return toCycle(cycle);
   if (cycle.status === 'closed') throw businessRule('use_reopen');
-  await closeOpenCycle(tx, workspaceId, input?.close_current ?? false);
+  const closed = await closeOpenCycle(tx, workspaceId, input?.close_current ?? false);
+  if (closed) await carryForward(tx, workspaceId, closed);
   return toCycle(await openCycleRow(tx, workspaceId, cycleId));
 }
 
@@ -425,6 +457,9 @@ export async function openCycle(
  * no checklist não impedem: vêm em `pending_items` para o frontend avisar. `dryRun` só devolve o
  * mesmo, sem fechar. Já fechado: devolve como está (idempotente). O `FOR UPDATE` serializa com as
  * escritas no ciclo (a guarda de BE-064 usa `FOR SHARE`).
+ *
+ * O saldo de cada pessoa passa para o próximo ciclo não fechado (BE-113) e vem em `carryovers`, não
+ * em `pending_items`. Sem próximo ciclo, `to_cycle` é `null` e o saldo passa quando ele for criado.
  */
 export async function closeCycleById(
   tx: Tx,
@@ -432,27 +467,43 @@ export async function closeCycleById(
   cycleId: string,
   dryRun: boolean,
 ): Promise<ClosedCycleBody> {
+  await lockCycleTransitions(tx, workspaceId);
   const cycle = await findCycleForUpdate(tx, workspaceId, cycleId);
   if (!cycle) throw notFound();
   const pending = await listPendingItems(tx, workspaceId, cycleId);
-  const row =
-    dryRun || cycle.status === 'closed' ? cycle : await closeCycle(tx, workspaceId, cycleId);
-  return { cycle: toCycle(row), pending_items: pending };
+  if (cycle.status === 'closed') {
+    const carryovers = [
+      ...(await recordedCarryovers(tx, workspaceId, cycleId)),
+      ...(await pendingCarryovers(tx, workspaceId, cycleId, null)),
+    ];
+    return { cycle: toCycle(cycle), pending_items: pending, carryovers };
+  }
+
+  const to = await carryTarget(tx, workspaceId, cycle.reference_month);
+  const carryovers = await pendingCarryovers(tx, workspaceId, cycleId, to ?? null);
+  if (dryRun) return { cycle: toCycle(cycle), pending_items: pending, carryovers };
+  if (to) await carryOut(tx, workspaceId, cycleId, to.id);
+  const row = await closeCycle(tx, workspaceId, cycleId);
+  return { cycle: toCycle(row), pending_items: pending, carryovers };
 }
 
 /**
  * `POST {ws}/cycles/{id}/reopen` (BE-057): reabre um ciclo `closed` para correção. Ele volta como
  * `planned` (não `open`, para não disputar com o ciclo atual) e `closed_at = null`. Ciclo que não
- * está fechado: `422 BUSINESS_RULE` (`not_closed`). Fechar de novo usa BE-056.
+ * está fechado: `422 BUSINESS_RULE` (`not_closed`). Fechar de novo usa BE-056. Os saldos que
+ * tinham passado para frente voltam (BE-113); se foram para um ciclo hoje fechado,
+ * `422 carryover_in_closed_cycle` com o `cycle_id`.
  */
 export async function reopenCycle(
   tx: Tx,
   workspaceId: string,
   cycleId: string,
 ): Promise<CycleBody> {
+  await lockCycleTransitions(tx, workspaceId);
   const cycle = await findCycleForUpdate(tx, workspaceId, cycleId);
   if (!cycle) throw notFound();
   if (cycle.status !== 'closed') throw businessRule('not_closed');
+  await undoCarryOut(tx, workspaceId, cycleId);
   return toCycle(await reopenCycleRow(tx, workspaceId, cycleId));
 }
 

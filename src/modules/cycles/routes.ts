@@ -70,7 +70,8 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
           'obrigatório: o ciclo começa no dia seguinte ao fim do anterior (ou no próprio mês, se ' +
           'for o primeiro), termina um mês depois menos um dia e ganha o nome das abas. Na mesma ' +
           'transação, cria uma fatura por cartão ativo, os lançamentos dos recorrentes ativos no ' +
-          'mês e as parcelas que caem nele; `generated` traz os contadores. `status: "open"` com ' +
+          'mês e as parcelas que caem nele, e traz os saldos das pessoas que ficaram em ciclos ' +
+          'fechados anteriores; `generated` traz os contadores. `status: "open"` com ' +
           'outro ciclo aberto dá `409 OPEN_CYCLE_EXISTS`, a menos que `close_current: true`, que ' +
           'fecha o atual. Datas que cruzam outro ciclo dão `409 CYCLE_OVERLAP`; mês repetido, ' +
           '`409 REFERENCE_MONTH_TAKEN`. Devolve `201` com o cabeçalho `Location`.',
@@ -311,7 +312,8 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         description:
           'Torna um ciclo `planned` o atual (`open`): a aba `(s)` vira `(a)`. Havendo outro ' +
           'aberto, dá `409 OPEN_CYCLE_EXISTS`, a menos que `close_current: true`, que o fecha ' +
-          'antes, na mesma transação. Ciclo já aberto devolve `200` sem mudança. Ciclo fechado ' +
+          'antes, na mesma transação, e passa os saldos das pessoas para o próximo ciclo não ' +
+          'fechado. Ciclo já aberto devolve `200` sem mudança. Ciclo fechado ' +
           'dá `422 BUSINESS_RULE` (`issue: "use_reopen"`): use a reabertura. O corpo é opcional.',
         tags: ['cycles'],
         params: WsIdParams,
@@ -335,8 +337,9 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         description:
           'Fecha o ciclo: ele vira somente leitura (`status: "closed"`, `closed_at`). Ciclo ' +
           '`open` ou `planned` pode ser fechado. Itens pendentes no checklist (faturas e contas ' +
-          'não pagas, valores a receber ou a pagar a pessoas) não impedem: a resposta traz `pending_items` para o ' +
-          'frontend avisar. Com `dry_run=true` devolve o mesmo sem fechar, para conferir antes. ' +
+          'não pagas) não impedem: a resposta traz `pending_items` para o frontend avisar. O ' +
+          'saldo de cada pessoa passa para o próximo ciclo não fechado e vem em `carryovers`; sem ' +
+          'próximo ciclo, `to_cycle` é `null` e o saldo passa quando ele for criado. Com `dry_run=true` devolve o mesmo sem fechar, para conferir antes. ' +
           'Fechar um ciclo já fechado devolve `200` com o estado atual.',
         tags: ['cycles'],
         params: WsIdParams,
@@ -364,7 +367,9 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
           'volta como `planned`, não como `open`, para não disputar com o ciclo atual, e ' +
           '`closed_at` vira `null`. O frontend mostra "Reaberto" quando um ciclo `planned` é ' +
           'anterior ao `open`. Ciclo que não está fechado dá `422 BUSINESS_RULE` ' +
-          '(`issue: "not_closed"`). Para fechar de novo, use `POST {ws}/cycles/{id}/close`.',
+          '(`issue: "not_closed"`). Os saldos de pessoas que passaram para frente voltam para ele; ' +
+          'se foram para um ciclo que já fechou, nada muda e dá `422 carryover_in_closed_cycle`, ' +
+          'com o `cycle_id` a reabrir primeiro. Para fechar de novo, use `POST {ws}/cycles/{id}/close`.',
         tags: ['cycles'],
         params: WsIdParams,
         response: {

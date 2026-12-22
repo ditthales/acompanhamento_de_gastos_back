@@ -284,6 +284,10 @@ export const CreatedCycle = z
           .number()
           .int()
           .describe('Parcelas de parcelamentos que caem no mês.'),
+        carryovers: z
+          .number()
+          .int()
+          .describe('Saldos de pessoas trazidos de ciclos fechados anteriores.'),
       })
       .describe('Contadores do que o ciclo novo ganhou.'),
   })
@@ -303,7 +307,12 @@ export const CreatedCycle = z
           created_at: '2026-12-15T12:00:00Z',
           closed_at: null,
         },
-        generated: { statements: 6, recurring_transactions: 9, installment_transactions: 23 },
+        generated: {
+          statements: 6,
+          recurring_transactions: 9,
+          installment_transactions: 23,
+          carryovers: 2,
+        },
       },
     ],
   });
@@ -408,20 +417,41 @@ const pendingCents = z
 export const PendingItem = z
   .object({
     item_kind: z
-      .enum(['statement', 'transaction', 'receivable', 'payable'])
+      .enum(['statement', 'transaction'])
       .describe(
-        '`statement` (fatura de cartão), `transaction` (conta, empréstimo ou receita fora do ' +
-          'cartão), `receivable` (valor a receber de uma pessoa) ou `payable` (valor que eu ' +
-          'devo a uma pessoa).',
+        '`statement` (fatura de cartão) ou `transaction` (conta, empréstimo ou receita fora do ' +
+          'cartão).',
       ),
-    item_id: uuid.describe('Id da fatura, do lançamento ou da pessoa, conforme `item_kind`.'),
-    label: z.string().describe('Nome do cartão, descrição do lançamento ou nome da pessoa.'),
+    item_id: uuid.describe('Id da fatura ou do lançamento, conforme `item_kind`.'),
+    label: z.string().describe('Nome do cartão ou descrição do lançamento.'),
     type: z.enum(['expense', 'income']).describe('`expense` (a pagar) ou `income` (a receber).'),
     due_date: date.nullable().describe('Vencimento, quando houver.'),
     amount_cents: z.number().int().describe('Valor em centavos.'),
     pending_cents: pendingCents,
   })
   .meta({ id: 'PendingItem', description: 'Item do checklist do ciclo ainda não quitado.' });
+
+/** Saldo que passa de um ciclo que fecha para o seguinte (BE-113). */
+export const CycleCarryover = z
+  .object({
+    kind: z.literal('person').describe('`person`: saldo de uma pessoa.'),
+    person_id: uuid.describe('A pessoa.'),
+    label: z.string().describe('Nome da pessoa.'),
+    amount_cents: z
+      .number()
+      .int()
+      .describe('Valor que passa. Positivo: ela me deve. Negativo: eu devo a ela.'),
+    to_cycle: z
+      .object({ id: uuid, label: z.string() })
+      .nullable()
+      .describe('Ciclo que recebe; `null` se ainda não existe (passa quando ele for criado).'),
+  })
+  .meta({
+    id: 'CycleCarryover',
+    description: 'Saldo que passa de um ciclo que fecha para o próximo não fechado.',
+  });
+
+export type CycleCarryoverBody = z.output<typeof CycleCarryover>;
 
 /** Resposta de `POST {ws}/cycles/{id}/close` (BE-056). */
 export const ClosedCycle = z
@@ -430,13 +460,19 @@ export const ClosedCycle = z
     pending_items: z
       .array(PendingItem)
       .describe(
-        'Itens não quitados do ciclo. Não impedem o fechamento; o frontend avisa. Receitas ' +
-          'primeiro, depois por vencimento.',
+        'Faturas e lançamentos não quitados do ciclo. Não impedem o fechamento; o frontend ' +
+          'avisa. Receitas primeiro, depois por vencimento. O saldo das pessoas vem em ' +
+          '`carryovers`.',
       ),
+    carryovers: z
+      .array(CycleCarryover)
+      .describe('Saldos das pessoas que passam para o ciclo seguinte, por nome.'),
   })
   .meta({
     id: 'ClosedCycle',
-    description: 'Ciclo fechado (ou que seria fechado, com `dry_run`) e o que ficou pendente.',
+    description:
+      'Ciclo fechado (ou que seria fechado, com `dry_run`), o que ficou pendente e o que passa ' +
+      'para o seguinte.',
     examples: [
       {
         cycle: {
@@ -459,6 +495,15 @@ export const ClosedCycle = z
             due_date: '2026-12-10',
             amount_cents: 154320,
             pending_cents: 154320,
+          },
+        ],
+        carryovers: [
+          {
+            kind: 'person',
+            person_id: 'a1000000-0000-4000-8000-000000000002',
+            label: 'Laís',
+            amount_cents: 90000,
+            to_cycle: { id: 'e4000000-0000-4000-8000-000000000001', label: 'dez-26-jan-27' },
           },
         ],
       },
