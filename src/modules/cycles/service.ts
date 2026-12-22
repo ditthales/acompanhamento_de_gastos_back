@@ -153,6 +153,15 @@ function toChecklistItem(row: ChecklistItemRow): ChecklistItemBody {
         carried_in_cents: row.carried_in_cents ?? 0,
         forecast_in_cents: row.forecast_in_cents ?? 0,
       };
+    case 'goal_contribution':
+      return {
+        item_kind: 'goal_contribution',
+        ...base,
+        planned_cents: row.planned_cents ?? 0,
+        deposited_cents: row.deposited_cents ?? 0,
+      };
+    case 'goal_withdrawal':
+      return { item_kind: 'goal_withdrawal', ...base };
   }
 }
 

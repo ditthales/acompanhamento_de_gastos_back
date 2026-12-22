@@ -207,8 +207,8 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         summary: 'Checklist do ciclo',
         description:
           'O checklist de despesas e receitas da planilha (a coluna `pg`): faturas de cartão, ' +
-          'lançamentos fora do cartão, valores a receber de pessoas e o que eu devo a elas, cada ' +
-          'um com `is_settled` e `pending_cents` (quanto ainda falta). ' +
+          'lançamentos fora do cartão, valores a receber de pessoas, o que eu devo a elas e os ' +
+          'aportes e retiradas das reservas, cada um com `is_settled` e `pending_cents` (quanto ainda falta). ' +
           'Cada item diz, por `item_kind`, como marcá-lo como pago: `statement` → ' +
           '`POST {ws}/statements/{id}/settle`; `transaction` → `POST {ws}/transactions/{id}/settle`; ' +
           '`receivable` e `payable` → `POST {ws}/settlements` com o que falta. Com valor combinado, só ' +
