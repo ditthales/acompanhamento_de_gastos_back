@@ -79,7 +79,9 @@ export const splitRuleRoutes: FastifyPluginCallback = (instance, _opts, done) =>
           'Mostra como `amount_cents` seria dividido pela regra, com o mesmo cálculo usado ao ' +
           'gravar lançamentos, parcelas e recorrentes. A parte de cada pessoa que não é "eu" é ' +
           '`valor × proporção` arredondado "meio para longe do zero" (vale igual para estornos ' +
-          'negativos); "eu" fica com o resto, então a soma sempre bate ao centavo. Lista todas ' +
+          'negativos); "eu" fica com o resto, então a soma sempre bate ao centavo. Se "eu" tem 0% ' +
+          'ou o resto teria o sinal oposto ao do valor, "eu" fica com 0 e a diferença vai para as ' +
+          'outras pessoas, 1 centavo de cada, da maior parte para a menor. Lista todas ' +
           'as pessoas da regra, inclusive as de parte 0. `amount_cents` ausente, 0 ou não inteiro ' +
           'dá `400`; regra inexistente ou de outro workspace, `404 NOT_FOUND`.',
         tags: ['split-rules'],

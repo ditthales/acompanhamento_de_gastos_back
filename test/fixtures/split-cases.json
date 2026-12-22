@@ -1,0 +1,368 @@
+[
+  {
+    "name": "0/50/50, 1 centavo",
+    "method": "percent",
+    "participants": [
+      {
+        "person_id": "eu",
+        "is_self": true,
+        "percent": 0,
+        "income_cents": null
+      },
+      {
+        "person_id": "ana",
+        "is_self": false,
+        "percent": 50,
+        "income_cents": null
+      },
+      {
+        "person_id": "bia",
+        "is_self": false,
+        "percent": 50,
+        "income_cents": null
+      }
+    ],
+    "amount_cents": 1,
+    "expected": [0, 0, 1],
+    "my_amount_cents": 0
+  },
+  {
+    "name": "0/50/50, estorno de 1 centavo",
+    "method": "percent",
+    "participants": [
+      {
+        "person_id": "eu",
+        "is_self": true,
+        "percent": 0,
+        "income_cents": null
+      },
+      {
+        "person_id": "ana",
+        "is_self": false,
+        "percent": 50,
+        "income_cents": null
+      },
+      {
+        "person_id": "bia",
+        "is_self": false,
+        "percent": 50,
+        "income_cents": null
+      }
+    ],
+    "amount_cents": -1,
+    "expected": [0, 0, -1],
+    "my_amount_cents": 0
+  },
+  {
+    "name": "0/50/50, ímpar",
+    "method": "percent",
+    "participants": [
+      {
+        "person_id": "eu",
+        "is_self": true,
+        "percent": 0,
+        "income_cents": null
+      },
+      {
+        "person_id": "ana",
+        "is_self": false,
+        "percent": 50,
+        "income_cents": null
+      },
+      {
+        "person_id": "bia",
+        "is_self": false,
+        "percent": 50,
+        "income_cents": null
+      }
+    ],
+    "amount_cents": 10001,
+    "expected": [0, 5000, 5001],
+    "my_amount_cents": 0
+  },
+  {
+    "name": "0/50/50, exato",
+    "method": "percent",
+    "participants": [
+      {
+        "person_id": "eu",
+        "is_self": true,
+        "percent": 0,
+        "income_cents": null
+      },
+      {
+        "person_id": "ana",
+        "is_self": false,
+        "percent": 50,
+        "income_cents": null
+      },
+      {
+        "person_id": "bia",
+        "is_self": false,
+        "percent": 50,
+        "income_cents": null
+      }
+    ],
+    "amount_cents": 10000,
+    "expected": [0, 5000, 5000],
+    "my_amount_cents": 0
+  },
+  {
+    "name": "três outros em partes iguais",
+    "method": "percent",
+    "participants": [
+      {
+        "person_id": "ana",
+        "is_self": false,
+        "percent": 33.3333,
+        "income_cents": null
+      },
+      {
+        "person_id": "bia",
+        "is_self": false,
+        "percent": 33.3333,
+        "income_cents": null
+      },
+      {
+        "person_id": "caio",
+        "is_self": false,
+        "percent": 33.3333,
+        "income_cents": null
+      }
+    ],
+    "amount_cents": 10000,
+    "expected": [3334, 3333, 3333],
+    "my_amount_cents": 0
+  },
+  {
+    "name": "três outros em partes iguais, estorno",
+    "method": "percent",
+    "participants": [
+      {
+        "person_id": "ana",
+        "is_self": false,
+        "percent": 33.3333,
+        "income_cents": null
+      },
+      {
+        "person_id": "bia",
+        "is_self": false,
+        "percent": 33.3333,
+        "income_cents": null
+      },
+      {
+        "person_id": "caio",
+        "is_self": false,
+        "percent": 33.3333,
+        "income_cents": null
+      }
+    ],
+    "amount_cents": -10000,
+    "expected": [-3334, -3333, -3333],
+    "my_amount_cents": 0
+  },
+  {
+    "name": "três outros somando 100%, 1 centavo",
+    "method": "percent",
+    "participants": [
+      {
+        "person_id": "ana",
+        "is_self": false,
+        "percent": 33.3333,
+        "income_cents": null
+      },
+      {
+        "person_id": "bia",
+        "is_self": false,
+        "percent": 33.3333,
+        "income_cents": null
+      },
+      {
+        "person_id": "caio",
+        "is_self": false,
+        "percent": 33.3334,
+        "income_cents": null
+      }
+    ],
+    "amount_cents": 1,
+    "expected": [1, 0, 0],
+    "my_amount_cents": 0
+  },
+  {
+    "name": "três outros, 2 centavos",
+    "method": "percent",
+    "participants": [
+      {
+        "person_id": "ana",
+        "is_self": false,
+        "percent": 33.3333,
+        "income_cents": null
+      },
+      {
+        "person_id": "bia",
+        "is_self": false,
+        "percent": 33.3333,
+        "income_cents": null
+      },
+      {
+        "person_id": "caio",
+        "is_self": false,
+        "percent": 33.3333,
+        "income_cents": null
+      }
+    ],
+    "amount_cents": 2,
+    "expected": [0, 1, 1],
+    "my_amount_cents": 0
+  },
+  {
+    "name": "a diferença sai da maior parte",
+    "method": "percent",
+    "participants": [
+      {
+        "person_id": "ana",
+        "is_self": false,
+        "percent": 25,
+        "income_cents": null
+      },
+      {
+        "person_id": "bia",
+        "is_self": false,
+        "percent": 50,
+        "income_cents": null
+      },
+      {
+        "person_id": "caio",
+        "is_self": false,
+        "percent": 25,
+        "income_cents": null
+      }
+    ],
+    "amount_cents": 6,
+    "expected": [2, 2, 2],
+    "my_amount_cents": 0
+  },
+  {
+    "name": "100% de outra pessoa",
+    "method": "percent",
+    "participants": [
+      {
+        "person_id": "ana",
+        "is_self": false,
+        "percent": 100,
+        "income_cents": null
+      }
+    ],
+    "amount_cents": 7990,
+    "expected": [7990],
+    "my_amount_cents": 0
+  },
+  {
+    "name": "eu com 1% e o resto passa do valor",
+    "method": "percent",
+    "participants": [
+      {
+        "person_id": "eu",
+        "is_self": true,
+        "percent": 1,
+        "income_cents": null
+      },
+      {
+        "person_id": "ana",
+        "is_self": false,
+        "percent": 33,
+        "income_cents": null
+      },
+      {
+        "person_id": "bia",
+        "is_self": false,
+        "percent": 33,
+        "income_cents": null
+      },
+      {
+        "person_id": "caio",
+        "is_self": false,
+        "percent": 33,
+        "income_cents": null
+      }
+    ],
+    "amount_cents": 2,
+    "expected": [0, 0, 1, 1],
+    "my_amount_cents": 0
+  },
+  {
+    "name": "casal por renda: o resto fica comigo",
+    "method": "income_proportional",
+    "participants": [
+      {
+        "person_id": "eu",
+        "is_self": true,
+        "percent": null,
+        "income_cents": 900000
+      },
+      {
+        "person_id": "ana",
+        "is_self": false,
+        "percent": null,
+        "income_cents": 600000
+      }
+    ],
+    "amount_cents": 10001,
+    "expected": [6001, 4000],
+    "my_amount_cents": 6001
+  },
+  {
+    "name": "três iguais comigo: o resto fica comigo",
+    "method": "equal",
+    "participants": [
+      {
+        "person_id": "eu",
+        "is_self": true,
+        "percent": null,
+        "income_cents": null
+      },
+      {
+        "person_id": "ana",
+        "is_self": false,
+        "percent": null,
+        "income_cents": null
+      },
+      {
+        "person_id": "bia",
+        "is_self": false,
+        "percent": null,
+        "income_cents": null
+      }
+    ],
+    "amount_cents": 100,
+    "expected": [34, 33, 33],
+    "my_amount_cents": 34
+  },
+  {
+    "name": "três iguais comigo, estorno",
+    "method": "equal",
+    "participants": [
+      {
+        "person_id": "eu",
+        "is_self": true,
+        "percent": null,
+        "income_cents": null
+      },
+      {
+        "person_id": "ana",
+        "is_self": false,
+        "percent": null,
+        "income_cents": null
+      },
+      {
+        "person_id": "bia",
+        "is_self": false,
+        "percent": null,
+        "income_cents": null
+      }
+    ],
+    "amount_cents": -100,
+    "expected": [-34, -33, -33],
+    "my_amount_cents": -34
+  }
+]

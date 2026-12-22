@@ -84,6 +84,52 @@ describe('serviço de partes (BE-045)', () => {
     });
   });
 
+  it('sem mim na regra: a diferença fica com os outros, e a prévia é igual à gravação (BE-131)', async () => {
+    const { ana, ws, selfId, parceira, mae } = await setup();
+    const rule = await makeSplitRule(ws, {
+      name: 'Só elas',
+      method: 'percent',
+      participants: [
+        { person_id: selfId, percent: 0 },
+        { person_id: parceira.id, percent: 50 },
+        { person_id: mae.id, percent: 50 },
+      ],
+    });
+    const cycle = await makeCycle(ws, { start_date: '2026-12-05', end_date: '2027-01-04' });
+    const app = await buildTestApp();
+    try {
+      for (const amount of [1, 10001, -1, -10001]) {
+        const t = await makeTransaction(ws, { cycle, amount_cents: amount });
+        await asAppUser(ana.id, async (tx) => {
+          await replaceShares(tx, ana.workspaceId, t.id, amount, rule.id);
+          await tx.query('COMMIT');
+        });
+        const res = await app.inject({
+          method: 'GET',
+          url: `/v1/workspaces/${ana.workspaceId}/split-rules/${rule.id}/preview?amount_cents=${amount}`,
+          headers: await login(ana),
+        });
+        const preview = res.json<{
+          my_amount_cents: number;
+          shares: { person_id: string; is_self: boolean; amount_cents: number }[];
+        }>();
+        expect(preview.my_amount_cents).toBe(0);
+        expect(Object.fromEntries(await shares(t.id))).toEqual(
+          Object.fromEntries(
+            preview.shares
+              .filter((s) => !s.is_self && s.amount_cents !== 0)
+              .map((s) => [s.person_id, s.amount_cents]),
+          ),
+        );
+        // Mãe vem antes de Parceira na ordem da regra: no empate, a diferença sai da parte dela.
+        const parts = preview.shares.map((s) => s.amount_cents);
+        expect(parts.map(Math.abs)).toEqual(Math.abs(amount) === 1 ? [0, 0, 1] : [0, 5000, 5001]);
+      }
+    } finally {
+      await app.close();
+    }
+  });
+
   it('computeShares: regra inexistente → 422 INVALID_REFERENCE', async () => {
     const { ana } = await setup();
 
