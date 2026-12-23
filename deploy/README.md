@@ -200,6 +200,9 @@ dias escondida antes de ser apagada.
 
 4. Refaça as seções 3 e 4 para a VPS nova.
 
+Medido em 23/12/2026, no servidor de produção: a restauração levou 7 s, com o banco quase vazio (cópia
+de cerca de 150 KB).
+
 O `restore.sh` recusa um banco que já tem usuários e só troca o banco se a cópia entrar inteira. Para
 voltar uma cópia por cima de dados, primeiro guarde o que existe e depois apague o banco à mão.
 
