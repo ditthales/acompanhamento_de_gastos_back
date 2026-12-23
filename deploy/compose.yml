@@ -1,0 +1,116 @@
+# Produção (BE-141): proxy com HTTPS, API e banco. No servidor fica em /srv/gastos/compose, com os
+# segredos no .env ao lado (deploy/init-secrets.sh). Passo a passo em deploy/README.md.
+#
+# Só o proxy pode ter `ports:`: o Docker publica portas por fora do firewall do servidor.
+name: gastos
+
+x-hardening: &hardening
+  cap_drop: [ALL]
+  security_opt: ['no-new-privileges:true']
+
+services:
+  proxy:
+    <<: *hardening
+    image: public.ecr.aws/docker/library/caddy:2.11.9
+    user: '${PROXY_UID:?}:${PROXY_GID:?}'
+    # O binário do Caddy pede esta permissão para abrir as portas 80 e 443 sem ser root.
+    cap_add: [NET_BIND_SERVICE]
+    read_only: true
+    restart: unless-stopped
+    mem_limit: 256m
+    ports:
+      - '80:80'
+      - '443:443'
+    environment:
+      # Vazia em produção. O teste usa `local_certs`, para não pedir certificado de verdade.
+      CADDY_GLOBAL_OPTIONS: ${CADDY_GLOBAL_OPTIONS:-}
+    volumes:
+      - ./caddy:/etc/caddy:ro,z
+      - ./caddy-data:/data:z
+      - ./caddy-config:/config:z
+      # A pasta inteira, e não `current`: assim trocar o link simbólico publica o front novo.
+      - ../app:/srv/app:ro,z
+    networks: [web]
+    depends_on:
+      api:
+        condition: service_healthy
+
+  api:
+    <<: *hardening
+    image: ghcr.io/ditthales/acompanhamento_de_gastos_back:${API_TAG:?}
+    read_only: true
+    tmpfs: [/tmp]
+    init: true
+    restart: unless-stopped
+    mem_limit: 768m
+    environment:
+      NODE_ENV: production
+      # Só app_user. A senha de app_owner vai apenas para o `migrate`.
+      DATABASE_URL: postgres://app_user:${APP_USER_PASSWORD:?}@db:5432/gastos
+      JWT_SECRET: ${JWT_SECRET:?}
+      ACCESS_TOKEN_TTL: 15m
+      REFRESH_TOKEN_TTL: 30d
+      CORS_ORIGINS: https://app.tudoacertado.com.br
+      COOKIE_DOMAIN: tudoacertado.com.br
+      TRUST_PROXY: 'true'
+      DOCS_ENABLED: 'false'
+      LOG_LEVEL: info
+      PORT: '3000'
+    networks: [web, data]
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  migrate:
+    <<: *hardening
+    image: ghcr.io/ditthales/acompanhamento_de_gastos_back:${API_TAG:?}
+    command:
+      - node_modules/.bin/node-pg-migrate
+      - up
+      - --migrations-dir=migrations
+      - --migration-file-language=sql
+      - --database-url-var=MIGRATION_DATABASE_URL
+    read_only: true
+    restart: 'no'
+    mem_limit: 256m
+    healthcheck:
+      disable: true
+    environment:
+      MIGRATION_DATABASE_URL: postgres://app_owner:${APP_OWNER_PASSWORD:?}@db:5432/gastos
+    networks: [data]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    <<: *hardening
+    image: public.ecr.aws/docker/library/postgres:16.16
+    user: postgres
+    restart: unless-stopped
+    mem_limit: 1g
+    shm_size: 128m
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      APP_OWNER_PASSWORD: ${APP_OWNER_PASSWORD:?}
+      APP_USER_PASSWORD: ${APP_USER_PASSWORD:?}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro,z
+    networks: [data]
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U postgres -d gastos']
+      interval: 5s
+      timeout: 5s
+      start_period: 30s
+      retries: 10
+
+networks:
+  web:
+  # Sem saída para a internet.
+  data:
+    internal: true
+
+volumes:
+  db-data:

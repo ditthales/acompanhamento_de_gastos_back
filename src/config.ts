@@ -36,7 +36,8 @@ const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     DATABASE_URL: postgresUrl,
-    MIGRATION_DATABASE_URL: postgresUrl,
+    // Só as migrações usam. Em produção a API nem recebe a senha do dono das tabelas (BE-141).
+    MIGRATION_DATABASE_URL: postgresUrl.optional(),
     DB_POOL_SIZE: z.coerce.number().int().min(1).max(100).default(10),
     JWT_SECRET: z.string().min(32, 'deve ter pelo menos 32 caracteres'),
     ACCESS_TOKEN_TTL: duration,
