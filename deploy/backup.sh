@@ -62,6 +62,8 @@ backup_remote() {
 
   local name recipient args=() size previous=0 folder folders=(daily) message
   for recipient in $BACKUP_RECIPIENTS; do args+=(-r "$recipient"); done
+  # A limpeza do dia (cleanup.sh) só roda depois de um backup que terminou bem.
+  rm -f ../backup/last-ok
   TMP=$(mktemp -d ../backup/.tmp.XXXXXX)
   name=gastos-$(date +%Y-%m-%dT%H%M%S).dump.age
 
@@ -81,6 +83,7 @@ backup_remote() {
     ping /fail "$message. Bem menor que o anterior ($previous bytes): confira se faltam dados"
     echo "AVISO: bem menor que o anterior ($previous bytes)"
   else
+    touch ../backup/last-ok
     ping '' "$message"
   fi
   echo "$message"

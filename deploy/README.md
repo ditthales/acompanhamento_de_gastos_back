@@ -214,6 +214,7 @@ voltar uma cópia por cima de dados, primeiro guarde o que existe e depois apagu
 | Disco acima de 80%                          | Healthchecks: o servidor confere de hora em hora     |
 | Certificado com menos de 14 dias ou ausente | Healthchecks, na mesma conferência                   |
 | O servidor parou de conferir                | Healthchecks, quando a conferência não chega na hora |
+| Limpeza diária falhou                       | Healthchecks, na conferência de hora em hora         |
 | Backup falhou ou não rodou                  | Healthchecks (seção 4)                               |
 
 ### Achar um erro
@@ -320,3 +321,34 @@ ssh -i ~/.ssh/tudoacertado admin@IP 'sudo -u deploy /srv/gastos/compose/restore-
 ```
 
 A conta e os espaços voltam como estavam, e a pessoa entra com a senha de antes.
+
+## 9. Limpeza diária (BE-151)
+
+Todo dia às 4h30, se o backup do dia terminou bem, o servidor apaga de vez:
+
+| O quê                                                     | Depois de |
+| --------------------------------------------------------- | --------- |
+| Sessões e links de e-mail vencidos                        | 30 dias   |
+| E-mails enviados ou que desistiram                        | 30 dias   |
+| Contas excluídas, com os espaços que eram só delas        | 30 dias   |
+| Convites vencidos ou usados                               | 90 dias   |
+| Lançamentos excluídos, menos os gerados por um recorrente | 90 dias   |
+
+As cópias do backup ainda guardam esses dados até elas mesmas vencerem (seção 4).
+
+### Ligar (uma vez)
+
+Com a versão nova já publicada no servidor e o backup ligado:
+
+```sh
+ssh -i ~/.ssh/tudoacertado admin@IP 'sudo bash ~/gastos/deploy/setup-cleanup.sh'
+```
+
+### Conferir
+
+```sh
+ssh -i ~/.ssh/tudoacertado admin@IP 'sudo -u deploy /srv/gastos/compose/cleanup.sh --dry-run'
+ssh -i ~/.ssh/tudoacertado admin@IP 'sudo journalctl -u gastos-cleanup -n 20 --no-pager -o cat'
+```
+
+O primeiro mostra o que seria apagado agora; o segundo, o que as últimas limpezas apagaram.

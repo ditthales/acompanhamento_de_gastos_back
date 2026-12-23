@@ -24,6 +24,9 @@ for host in "${HOSTS[@]}"; do
   fi
 done
 
+# Continua assim até a próxima limpeza que terminar bem (BE-151).
+if systemctl is-failed --quiet gastos-cleanup.service 2>/dev/null; then problems+=('a limpeza diária falhou'); fi
+
 path='' message="disco em $used%, certificados em dia"
 if ((${#problems[@]})); then
   path=/fail

@@ -11,16 +11,13 @@ import { asOwner, asOwnerUnguarded, resetDb } from '../helpers/db.js';
 import {
   addMember,
   makeAccount,
-  makeCategory,
   makeCycle,
-  makeInstallmentPlan,
   makePerson,
-  makeRecurringTemplate,
   makeRegisteredUser,
-  makeSplitRule,
   makeTransaction,
   makeUser,
 } from '../helpers/factories.js';
+import { fillWorkspace } from '../helpers/fill-workspace.js';
 
 type Rows = Record<string, unknown>[];
 type Export = { schema_version: number; exported_at: string; workspace: Rows[number] } & Record<
@@ -56,88 +53,6 @@ describe('GET {ws}/export (BE-149)', () => {
       .map((line) => line.split(';'));
   const toCents = (money: string) => Number(money.replace(',', ''));
 
-  /** Uma linha (ou mais) em cada tabela do espaço. */
-  async function fillWorkspace() {
-    const bia = await makePerson(ws, { name: 'Bia' });
-    const card = await makeAccount(ws, { name: 'Cartão', kind: 'credit_card' });
-    const checking = await makeAccount(ws, { name: 'Conta', kind: 'checking' });
-    const food = await makeCategory(ws, { name: 'Alimentação' });
-    const jan = await makeCycle(ws, { start_date: '2027-01-01', end_date: '2027-01-31' });
-    const feb = await makeCycle(ws, { start_date: '2027-02-01', end_date: '2027-02-28' });
-    const rule = await makeSplitRule(ws, {
-      method: 'percent',
-      participants: [{ person_id: bia.id, percent: 100 }],
-    });
-    const plan = await makeInstallmentPlan(ws, {
-      account_id: card.id,
-      first_reference_month: '2027-01-01',
-    });
-    await makeRecurringTemplate(ws, { account_id: checking.id, starts_on_month: '2027-01-01' });
-    const market = await makeTransaction(ws, {
-      cycle: jan,
-      account_id: checking.id,
-      category_id: food.id,
-      description: 'Feira',
-      amount_cents: 10_001,
-      split_rule_id: rule.id,
-    });
-    const deleted = await makeTransaction(ws, {
-      cycle: jan,
-      description: 'Apagado',
-      deleted: true,
-    });
-    await makeTransaction(ws, { cycle: feb, type: 'income', amount_cents: 500_000 });
-    const w = [ws.id];
-    await asOwnerUnguarded(
-      `INSERT INTO transaction_shares (workspace_id, transaction_id, person_id, amount_cents)
-       VALUES ($1, $2, $3, 4000)`,
-      [ws.id, market.id, bia.id],
-    );
-    await asOwnerUnguarded(
-      `UPDATE transactions SET installment_plan_id = $2, installment_number = 3 WHERE id = $1`,
-      [market.id, plan.id],
-    );
-    await asOwnerUnguarded(
-      `INSERT INTO settlements (workspace_id, person_id, cycle_id, amount_cents, settled_on)
-       VALUES ($1, $2, $3, 100, '2027-01-10')`,
-      [...w, bia.id, jan.id],
-    );
-    await asOwnerUnguarded(
-      `INSERT INTO balance_carryovers (workspace_id, person_id, from_cycle_id, to_cycle_id, amount_cents)
-       VALUES ($1, $2, $3, $4, 100)`,
-      [...w, bia.id, jan.id, feb.id],
-    );
-    await asOwnerUnguarded(
-      `INSERT INTO person_cycle_agreements (workspace_id, person_id, cycle_id, amount_cents)
-       VALUES ($1, $2, $3, 100)`,
-      [...w, bia.id, jan.id],
-    );
-    await asOwnerUnguarded(
-      `INSERT INTO budgets (workspace_id, category_id, amount_cents) VALUES ($1, $2, 100)`,
-      [...w, food.id],
-    );
-    const goal = await asOwner<{ id: string }>(
-      `INSERT INTO goals (workspace_id, name, target_cents) VALUES ($1, 'Viagem', 1000) RETURNING id`,
-      w,
-    );
-    await asOwnerUnguarded(
-      `INSERT INTO goal_cycle_plans (workspace_id, goal_id, cycle_id, planned_cents)
-       VALUES ($1, $2, $3, 100)`,
-      [...w, goal.rows[0]!.id, jan.id],
-    );
-    await asOwnerUnguarded(
-      `INSERT INTO goal_movements (workspace_id, goal_id, cycle_id, amount_cents, occurred_on)
-       VALUES ($1, $2, $3, 100, '2027-01-10')`,
-      [...w, goal.rows[0]!.id, jan.id],
-    );
-    await asOwnerUnguarded(
-      `INSERT INTO account_statements (workspace_id, account_id, cycle_id, closing_date, due_date)
-       VALUES ($1, $2, $3, '2027-01-20', '2027-01-28') ON CONFLICT DO NOTHING`,
-      [...w, card.id, jan.id],
-    );
-    return { jan, feb, market, deleted };
-  }
-
   it('a lista de tabelas tem todas as que têm workspace_id no banco', async () => {
     const { rows } = await asOwner<{ name: string }>(
       `SELECT c.table_name AS name FROM information_schema.columns c
@@ -152,7 +67,7 @@ describe('GET {ws}/export (BE-149)', () => {
   });
 
   it('JSON: dados de todas as tabelas, com arquivados e excluídos', async () => {
-    const { market, deleted } = await fillWorkspace();
+    const { market, deleted } = await fillWorkspace(ws);
     await makePerson(ws, { name: 'Arquivada', archived: true });
 
     const res = await get();
@@ -204,7 +119,7 @@ describe('GET {ws}/export (BE-149)', () => {
   });
 
   it('CSV: cabeçalho, nomes no lugar de ids, datas e valores em português', async () => {
-    await fillWorkspace();
+    await fillWorkspace(ws);
     const res = await get('csv');
     expect(res.statusCode).toBe(200);
     expect(res.headers['content-type']).toBe('text/csv; charset=utf-8');
