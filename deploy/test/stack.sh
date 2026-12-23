@@ -193,9 +193,13 @@ done
 if remote "deploy $(sha_of e)" >/dev/null 2>&1; then fail 'publicou uma imagem que não existe'; fi
 
 echo '-- versão nova, com migração'
-release "$good" "$(migration 'CREATE TABLE teste_deploy (id int);' 900_teste)"
+release "$good" "$(migration 'CREATE TABLE teste_deploy (id int);' 900_teste)
+USER root
+RUN echo exit >deploy/novo.sh && sed -i 's/^FILES=(/&novo.sh /' deploy/deploy.sh
+USER node"
 remote "deploy $good" || fail 'versão boa'
 [[ $(version) == "${good:0:12}" ]] || fail 'a versão nova não está no ar'
+sudo test -x "$COMPOSE_DIR/novo.sh" || fail 'o arquivo novo da versão não chegou ao servidor (BE-153)'
 
 echo '-- migração que falha: a API nem reinicia'
 id_before=$(api_id)
