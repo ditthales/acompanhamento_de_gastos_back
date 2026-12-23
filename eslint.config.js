@@ -32,10 +32,11 @@ export default tseslint.config(
     },
   },
   {
-    // BE-004: o pool e withAnonTx() só podem ser usados dentro de src/db/** e src/modules/auth/**.
+    // BE-004: o pool e withAnonTx() só podem ser usados dentro de src/db/**, src/modules/auth/** e
+    // src/modules/email/** (a fila de e-mails não tem usuário, BE-146).
     // Todo o resto passa por withUserTx() (src/db/tx.ts).
     files: ['src/**/*.ts'],
-    ignores: ['src/db/**', 'src/modules/auth/**'],
+    ignores: ['src/db/**', 'src/modules/auth/**', 'src/modules/email/**'],
     rules: {
       'no-restricted-imports': [
         'error',

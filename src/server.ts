@@ -45,6 +45,7 @@ for (const event of ['uncaughtException', 'unhandledRejection'] as const) {
 
 try {
   await app.listen({ host: '0.0.0.0', port: config.port });
+  app.outbox.start();
 } catch (error) {
   app.log.error(error);
   process.exit(1);

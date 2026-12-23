@@ -99,6 +99,11 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   `invite` (padrão em produção) ou `closed`. O convite vale 7 dias e um uso, pode ser preso a um
   e-mail, e o banco só guarda o hash dele. `npm run invite -- --email pessoa@exemplo.com` cria um e
   mostra o link uma vez; em produção, [`invite.sh`](deploy/README.md#6-convidar-alguém-be-145).
+- **E-mail** (BE-146): quem precisa mandar um chama `enqueueEmail(tx, …)`, que o grava em
+  `email_outbox` na mesma transação da ação. A API envia a cada 10 s, com até 5 tentativas em cerca de
+  7 h, e apaga o conteúdo depois. Os modelos ficam em `src/modules/email/templates.ts`. Sem `SMTP_URL`,
+  o e-mail sai no log; em produção ela é obrigatória. Na dúvida se um e-mail saiu, ele vai de novo com
+  o mesmo id, e o provedor descarta o repetido.
 - **Requisito de implantação**: por causa do `SameSite=Strict`, o app e a API precisam ficar no
   **mesmo site** (mesmo domínio registrável, por exemplo `app.tudoacertado.com.br` e
   `api.tudoacertado.com.br`, com `COOKIE_DOMAIN=tudoacertado.com.br`). Em domínios
@@ -221,6 +226,10 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   2 falhas, então o aviso pode vir na primeira. O aviso de certificado perto de vencer é pago lá, por
   isso o próprio servidor confere o certificado e o disco de hora em hora, e avisa pelo Healthchecks.
   Código: `deploy/check-server.sh` e `deploy/setup-monitoring.sh`.
+- **D-015 · E-mails pelo Resend (BE-146).** Plano gratuito de 3.000 por mês e 100 por dia, por SMTP,
+  então trocar de provedor é trocar o `SMTP_URL`. Ele aceita um id que evita entregar o mesmo e-mail
+  duas vezes. O remetente é do próprio domínio (`nao-responda@tudoacertado.com.br`), com DKIM e DMARC.
+  Código: `src/lib/mailer/` e `src/modules/email/`.
 
 ## Produção
 
