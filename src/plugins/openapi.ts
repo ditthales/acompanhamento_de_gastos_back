@@ -12,6 +12,7 @@ export const DOCS_PREFIX = '/docs';
 /** Tags do OpenAPI, uma por módulo, na ordem em que aparecem na UI. */
 export const OPENAPI_TAGS = [
   { name: 'health', description: 'Saúde da API' },
+  { name: 'client-errors', description: 'Erros do navegador' },
   { name: 'auth', description: 'Cadastro, login e sessão' },
   { name: 'me', description: 'Usuário logado' },
   { name: 'workspaces', description: 'Espaços de trabalho' },

@@ -13,6 +13,7 @@ import { accountRoutes } from './modules/accounts/routes.js';
 import { authRoutes } from './modules/auth/routes.js';
 import { budgetRoutes } from './modules/budgets/routes.js';
 import { categoryRoutes } from './modules/categories/routes.js';
+import { clientErrorRoutes } from './modules/client-errors/routes.js';
 import { cycleRoutes } from './modules/cycles/routes.js';
 import { goalRoutes } from './modules/goals/routes.js';
 import { healthRoutes } from './modules/health/routes.js';
@@ -91,6 +92,9 @@ export async function buildApp(config: Config, options: BuildAppOptions = {}) {
 
   // BE-008: GET /health (público, fora de /v1).
   await app.register(healthRoutes);
+
+  // BE-144: POST /v1/client-errors (pública).
+  await app.register(clientErrorRoutes);
 
   // BE-011 a BE-014: /v1/auth (públicas).
   await app.register(authRoutes);

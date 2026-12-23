@@ -14,7 +14,7 @@ REGISTRY_USER=ditthales
 KEEP_IMAGES=5
 WAIT_SECONDS=60
 # Vêm de dentro da imagem (/app/deploy), então cada versão traz a própria configuração.
-FILES=(compose.yml init.sql caddy/Caddyfile init-secrets.sh deploy.sh backup.sh restore.sh)
+FILES=(compose.yml init.sql caddy/Caddyfile init-secrets.sh deploy.sh backup.sh restore.sh logs.sh check-server.sh)
 
 TMP=
 trap '[[ -z $TMP ]] || rm -rf "$TMP"' EXIT

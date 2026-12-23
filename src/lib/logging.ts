@@ -4,7 +4,7 @@ import {
   type FastifyRequest,
   type FastifyServerOptions,
 } from 'fastify';
-import type { DestinationStream } from 'pino';
+import { stdSerializers, type DestinationStream } from 'pino';
 import type { Config } from '../config.js';
 
 /**
@@ -22,13 +22,42 @@ export const REDACT_PATHS = [
   '*.new_password',
   '*.refresh_token',
   '*.access_token',
+  '*.email',
 ];
 
-const AUTH_PREFIX = '/v1/auth/';
-
-/** URL para o log: sem query string em `/v1/auth/*` (lá nada da URL interessa ao log). */
+/** URL para o log, sem query string: a busca de lançamentos (`?q=`) traz a descrição (BE-144). */
 export function logUrl(url: string): string {
-  return url.startsWith(AUTH_PREFIX) ? url.split('?')[0]! : url;
+  return url.split('?')[0]!;
+}
+
+/** O que sai de um erro no log. O resto pode ter dados: o `detail` do PostgreSQL traz a linha. */
+const ERROR_FIELDS = [
+  'type',
+  'message',
+  'stack',
+  'code',
+  'statusCode',
+  'schema',
+  'table',
+  'column',
+  'constraint',
+  'routine',
+] as const;
+
+/** Erro no log (BE-144): mensagem, pilha e os campos que dizem onde foi, nunca os valores. */
+export function logError(err: Error) {
+  const all = stdSerializers.err(err) as unknown as Record<string, unknown>;
+  const safe = Object.fromEntries(
+    ERROR_FIELDS.filter((key) => all[key] !== undefined).map((key) => [key, all[key]]),
+  );
+  // Classe 22 do PostgreSQL (dado inválido): a mensagem cita o valor entre aspas.
+  if (typeof safe.code === 'string' && /^22[0-9A-Z]{3}$/.test(safe.code)) {
+    const message = String(safe.message);
+    const masked = message.replace(/"[^"]*"/g, '"…"');
+    safe.message = masked;
+    safe.stack = String(safe.stack).replaceAll(message, masked);
+  }
+  return safe as { type: string; message: string; stack: string; [key: string]: unknown };
 }
 
 /**
@@ -36,6 +65,7 @@ export function logUrl(url: string): string {
  *
  * - `req` sai só com `id`, `method` e `url`; `res`, só com `statusCode`. Nunca cabeçalhos
  *   (`Authorization`, cookies) nem corpo: nada de senha nem de valor financeiro no log.
+ * - `err` sai com a pilha, mas sem os valores que o PostgreSQL põe no erro (`logError`).
  * - `stream` substitui o stdout (testes de log); `pretty` usa o `pino-pretty` (só em
  *   desenvolvimento, decidido em `src/server.ts`).
  */
@@ -48,6 +78,7 @@ export function loggerOptions(
     redact: { paths: REDACT_PATHS, remove: true },
     serializers: {
       req: (req: FastifyRequest) => ({ id: req.id, method: req.method, url: logUrl(req.url) }),
+      err: logError,
       res: (reply: { statusCode: number }) => ({ statusCode: reply.statusCode }),
     },
     ...(options.stream ? { stream: options.stream } : {}),

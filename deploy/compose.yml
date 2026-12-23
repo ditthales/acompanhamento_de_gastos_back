@@ -19,8 +19,9 @@ services:
     restart: unless-stopped
     mem_limit: 256m
     ports:
-      - '80:80'
-      - '443:443'
+      # PROXY_BIND fica vazia em produção: todos os endereços do servidor.
+      - '${PROXY_BIND:-}80:80'
+      - '${PROXY_BIND:-}443:443'
     environment:
       # Vazia em produção. O teste usa `local_certs`, para não pedir certificado de verdade.
       CADDY_GLOBAL_OPTIONS: ${CADDY_GLOBAL_OPTIONS:-}
@@ -56,6 +57,11 @@ services:
       DOCS_ENABLED: 'false'
       LOG_LEVEL: info
       PORT: '3000'
+    # No journal, o log sobrevive à troca do contêiner a cada deploy, e o logs.sh o acha (BE-144).
+    logging:
+      driver: ${LOG_DRIVER:-journald}
+      options:
+        tag: gastos-api
     networks: [web, data]
     depends_on:
       db:
@@ -89,6 +95,8 @@ services:
     <<: *hardening
     image: public.ecr.aws/docker/library/postgres:16.16
     user: postgres
+    # Sem o DETAIL dos erros no log: ele traz os valores da linha (BE-144).
+    command: [postgres, -c, log_error_verbosity=terse]
     restart: unless-stopped
     mem_limit: 1g
     shm_size: 128m

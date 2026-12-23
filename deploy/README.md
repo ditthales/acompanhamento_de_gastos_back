@@ -200,5 +200,55 @@ dias escondida antes de ser apagada.
 
 4. Refaça as seções 3 e 4 para a VPS nova.
 
+Medido em 23/12/2026, no servidor de produção: a restauração levou 7 s, com o banco quase vazio (cópia
+de cerca de 150 KB).
+
 O `restore.sh` recusa um banco que já tem usuários e só troca o banco se a cópia entrar inteira. Para
 voltar uma cópia por cima de dados, primeiro guarde o que existe e depois apague o banco à mão.
+
+## 5. Monitoramento e logs (BE-144)
+
+| O que pode acontecer                        | Quem avisa, por e-mail                               |
+| ------------------------------------------- | ---------------------------------------------------- |
+| API ou app fora do ar                       | UptimeRobot, que confere de fora a cada 5 minutos    |
+| Disco acima de 80%                          | Healthchecks: o servidor confere de hora em hora     |
+| Certificado com menos de 14 dias ou ausente | Healthchecks, na mesma conferência                   |
+| O servidor parou de conferir                | Healthchecks, quando a conferência não chega na hora |
+| Backup falhou ou não rodou                  | Healthchecks (seção 4)                               |
+
+### Achar um erro
+
+Toda resposta da API traz o cabeçalho `X-Request-Id`, e todo corpo de erro traz o mesmo valor em
+`request_id`. No seu computador:
+
+```sh
+ssh -i ~/.ssh/tudoacertado admin@IP 'sudo /srv/gastos/compose/logs.sh REQUEST_ID'
+```
+
+Mostra a requisição, o erro com a pilha e, se o app avisou, o erro que apareceu no navegador. Os logs
+ficam 14 dias e não têm valores, descrições, e-mails nem senhas.
+
+Para ver só os erros da última hora, do mais antigo para o mais novo:
+
+```sh
+ssh -i ~/.ssh/tudoacertado admin@IP "sudo journalctl -t gastos-api --since '1 hour ago' -o cat | grep -E '\"level\":(40|50|60)'"
+```
+
+### Ligar (uma vez)
+
+1. No Healthchecks, criar um _check_ com período de 1 hora e tolerância de 1 hora, e copiar a Ping URL.
+2. Com a versão nova já publicada no servidor:
+
+   ```sh
+   ssh -i ~/.ssh/tudoacertado admin@IP 'sudo bash ~/gastos/deploy/setup-monitoring.sh' <<< 'PING_URL'
+   ```
+
+3. Criar conta no UptimeRobot e um monitor HTTP(s), a cada 5 minutos, com aviso por e-mail, para
+   `https://api.tudoacertado.com.br/health`. Quando o front estiver no ar, outro para
+   `https://app.tudoacertado.com.br`.
+4. Conferir: parar a API, esperar o e-mail e ligar de novo.
+
+   ```sh
+   ssh -i ~/.ssh/tudoacertado admin@IP 'sudo docker stop gastos-api-1'
+   ssh -i ~/.ssh/tudoacertado admin@IP 'sudo docker start gastos-api-1'
+   ```

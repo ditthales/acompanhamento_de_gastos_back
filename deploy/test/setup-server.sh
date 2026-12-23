@@ -45,6 +45,11 @@ ssh_as root true || fail 'o root perdeu o acesso antes da hora'
 
 echo '== --lock-ssh como admin, duas vezes'
 ssh_as admin 'sudo bash -s -- --lock-ssh' <setup-server.sh
+# O reload fecha a porta por um instante, e uma conexão nessa hora cai.
+for _ in $(seq 10); do
+  ssh_as admin true 2>/dev/null && break
+  sleep 1
+done
 second=$(ssh_as admin 'sudo bash -s -- --lock-ssh' <setup-server.sh)
 grep -q 'nada mudou' <<<"$second" || fail 'o segundo --lock-ssh mudou alguma coisa'
 

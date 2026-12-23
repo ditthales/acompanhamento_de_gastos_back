@@ -90,3 +90,5 @@ jobs:
       - run: deploy/test/stack.sh
       # BE-143: usa a pilha que o passo anterior deixou no ar.
       - run: deploy/test/backup.sh
+      # BE-144: idem.
+      - run: deploy/test/monitoring.sh
