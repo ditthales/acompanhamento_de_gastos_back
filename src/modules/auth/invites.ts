@@ -20,7 +20,7 @@ export async function createInvite(email: string | undefined): Promise<string> {
 }
 
 /** Usa o convite na transação do cadastro. `undefined` se ele não existe ou não vale para o e-mail. */
-export const consumeInvite = (tx: Tx, code: string, email: string): Promise<string | undefined> =>
+export const consumeInvite = (tx: Tx, code: string, email: string) =>
   useSignupInvite(tx, hashInviteCode(code), email);
 
 /** Link de cadastro. O código vai no fragmento, que o navegador não envia ao servidor. */

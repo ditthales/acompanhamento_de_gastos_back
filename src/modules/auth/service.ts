@@ -7,6 +7,7 @@ import {
   needsRehash,
   verifyPassword,
 } from '../../lib/password.js';
+import { sendVerificationEmail } from './email-verification.js';
 import { consumeInvite } from './invites.js';
 import type { LoginLockout } from './lockout.js';
 import {
@@ -20,16 +21,34 @@ import {
   markRefreshTokenUsed,
   revokeRefreshFamily,
   revokeUserRefreshTokens,
+  setEmailVerified,
   setSignupInviteUser,
   updatePasswordHash,
+  type UserRow,
 } from './repository.js';
-import type { AuthSessionBody, LoginInput, RefreshSessionBody, RegisterInput } from './schemas.js';
+import type {
+  AuthSessionBody,
+  LoginInput,
+  RefreshSessionBody,
+  RegisterInput,
+  UserBody,
+} from './schemas.js';
 import type { Config } from '../../config.js';
 import { createSession, hashRefreshToken, type Session, type SessionDeps } from './session.js';
 
 export interface AuthServiceDeps extends SessionDeps {
   config: SessionDeps['config'] & { accessTokenTtlSeconds: number };
 }
+
+/** Perfil no formato da API, sem o que mais a linha tiver (o hash da senha, no login). */
+export const toUserBody = (row: UserRow): UserBody => ({
+  id: row.id,
+  email: row.email,
+  display_name: row.display_name,
+  locale: row.locale,
+  timezone: row.timezone,
+  email_verified_at: row.email_verified_at ? row.email_verified_at.toISOString() : null,
+});
 
 /**
  * Cadastro (BE-011). O hash da senha é feito antes da transação (é lento e não precisa de
@@ -38,13 +57,16 @@ export interface AuthServiceDeps extends SessionDeps {
  *
  * No modo `invite` (BE-145), o convite é usado nessa mesma transação, antes de criar o usuário: se o
  * cadastro falhar, ele continua valendo. A resposta não diz por que um convite foi recusado.
+ *
+ * O link de confirmação do e-mail (BE-148) vai para a fila na mesma transação. Convite preso ao e-mail já
+ * confirma, sem link.
  */
 export async function register(
-  deps: AuthServiceDeps & { config: Pick<Config, 'registrationMode'> },
+  deps: AuthServiceDeps & { config: Pick<Config, 'registrationMode' | 'appUrl'> },
   input: RegisterInput,
   userAgent: string | undefined,
 ): Promise<{ body: AuthSessionBody; session: Session }> {
-  const { registrationMode } = deps.config;
+  const { registrationMode, appUrl } = deps.config;
   const notAllowed = () => new ApiError(403, 'REGISTRATION_NOT_ALLOWED');
   if (registrationMode === 'closed') throw notAllowed();
   const inviteCode = registrationMode === 'invite' ? input.invite_code : undefined;
@@ -53,8 +75,8 @@ export async function register(
   const passwordHash = await hashPassword(input.password);
 
   return withAnonTx(async (tx) => {
-    const inviteId = inviteCode && (await consumeInvite(tx, inviteCode, input.email));
-    if (inviteCode && !inviteId) throw notAllowed();
+    const invite = inviteCode ? await consumeInvite(tx, inviteCode, input.email) : undefined;
+    if (inviteCode && !invite) throw notAllowed();
 
     const { user_id, workspace_id } = await bootstrapUser(
       tx,
@@ -62,7 +84,9 @@ export async function register(
       input.display_name,
       passwordHash,
     );
-    if (inviteId) await setSignupInviteUser(tx, inviteId, user_id);
+    if (invite) await setSignupInviteUser(tx, invite.id, user_id);
+    if (invite?.email_bound) await setEmailVerified(tx, user_id);
+    else await sendVerificationEmail(tx, appUrl, { id: user_id, email: input.email });
     const session = await createSession(tx, deps, user_id, { userAgent });
     const user = await findUserById(tx, user_id);
     if (!user) throw new Error(`Usuário ${user_id} sumiu durante o cadastro.`);
@@ -73,7 +97,7 @@ export async function register(
         access_token: session.accessToken,
         token_type: 'Bearer' as const,
         expires_in: deps.config.accessTokenTtlSeconds,
-        user,
+        user: toUserBody(user),
         default_workspace_id: workspace_id,
       },
     };
@@ -127,7 +151,6 @@ export async function login(
     if (newHash) await updatePasswordHash(tx, row.id, row.password_hash, newHash);
 
     const session = await createSession(tx, deps, row.id, { userAgent });
-    const { id, email, display_name, locale, timezone } = row;
 
     return {
       session,
@@ -135,7 +158,7 @@ export async function login(
         access_token: session.accessToken,
         token_type: 'Bearer' as const,
         expires_in: deps.config.accessTokenTtlSeconds,
-        user: { id, email, display_name, locale, timezone },
+        user: toUserBody(row),
         default_workspace_id: await getDefaultWorkspaceId(tx, row.id),
       },
     };

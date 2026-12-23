@@ -36,6 +36,7 @@ const expectedColumns: Record<string, string[]> = {
     'created_at',
     'updated_at',
     'deleted_at',
+    'email_verified_at',
   ],
   workspaces: ['id', 'name', 'currency', 'created_by', 'created_at', 'updated_at', 'archived_at'],
   workspace_members: ['workspace_id', 'user_id', 'role', 'created_at'],

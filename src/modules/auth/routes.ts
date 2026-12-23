@@ -16,7 +16,9 @@ import {
   RegisterBody,
   Registration,
   ResetPasswordBody,
+  VerifyEmailBody,
 } from './schemas.js';
+import { verifyEmail } from './email-verification.js';
 import { requestPasswordReset, resetPassword } from './password-reset.js';
 import * as service from './service.js';
 import { clearRefreshCookie, REFRESH_COOKIE, setRefreshCookie } from './session.js';
@@ -65,7 +67,9 @@ export const authRoutes: FastifyPluginAsync = async (instance) => {
           'abre a sessão: devolve o access token e grava o refresh token no cookie ' +
           '`refresh_token`. Limite de 10 cadastros por minuto por IP. No modo `invite`, exige ' +
           '`invite_code`: ausente, usado, vencido ou de outro e-mail dá `403 ' +
-          'REGISTRATION_NOT_ALLOWED`, sem dizer o motivo. No modo `closed`, sempre `403`.',
+          'REGISTRATION_NOT_ALLOWED`, sem dizer o motivo. No modo `closed`, sempre `403`. Manda ' +
+          'um link para confirmar o e-mail, a não ser que o convite seja preso a ele: aí já sai ' +
+          'confirmado.',
         tags: ['auth'],
         body: RegisterBody,
         response: {
@@ -212,8 +216,8 @@ export const authRoutes: FastifyPluginAsync = async (instance) => {
       schema: {
         summary: 'Trocar a senha pelo link',
         description:
-          'Grava a senha nova, encerra **todas** as sessões, zera o bloqueio por falhas de login e ' +
-          'avisa por e-mail. Não abre sessão: a pessoa entra com a senha nova. Link desconhecido, ' +
+          'Grava a senha nova, encerra **todas** as sessões, zera o bloqueio por falhas de login, ' +
+          'confirma o e-mail e avisa por ele. Não abre sessão: a pessoa entra com a senha nova. Link desconhecido, ' +
           'usado, vencido ou trocado por um mais novo dá `400 INVALID_TOKEN`, sem dizer o motivo. ' +
           'Access tokens já emitidos continuam válidos até vencer (até 15 minutos). Limite de 10 ' +
           'tentativas por minuto por IP.',
@@ -227,6 +231,30 @@ export const authRoutes: FastifyPluginAsync = async (instance) => {
     },
     async (req, reply) => {
       await resetPassword(app.loginLockout, req.body);
+      return reply.code(204).send(null);
+    },
+  );
+
+  app.post(
+    '/v1/auth/email/verify',
+    {
+      config: { public: true, rateLimit: AUTH_RATE_LIMIT },
+      schema: {
+        summary: 'Confirmar o e-mail',
+        description:
+          'Confirma o e-mail pelo link que chegou nele, sem precisar entrar. Repetir o link depois de ' +
+          'confirmado também dá `204`. Link desconhecido, vencido (3 dias) ou trocado por um mais ' +
+          'novo dá `400 INVALID_TOKEN`. Limite de 10 tentativas por minuto por IP.',
+        tags: ['auth'],
+        body: VerifyEmailBody,
+        response: {
+          204: z.null().describe('E-mail confirmado.'),
+          ...errorResponses(400, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      await verifyEmail(req.body.token);
       return reply.code(204).send(null);
     },
   );

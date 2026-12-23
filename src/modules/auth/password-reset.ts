@@ -1,28 +1,25 @@
-import { createHash, randomBytes } from 'node:crypto';
 import { withAnonTx } from '../../db/tx.js';
 import { ApiError } from '../../lib/errors.js';
 import { hashPassword } from '../../lib/password.js';
 import { enqueueEmail } from '../email/outbox.js';
 import type { LoginLockout } from './lockout.js';
 import {
-  cancelUserTokens,
   countRecentUserTokens,
   findUserIdByEmail,
   findValidUserToken,
-  insertUserToken,
   lockActiveUserCredential,
   markUserTokenUsed,
   replacePasswordHash,
   revokeUserRefreshTokens,
+  setEmailVerified,
 } from './repository.js';
 import type { ResetPasswordInput } from './schemas.js';
+import { hashUserToken, issueUserToken } from './user-tokens.js';
 
 /** Validade do link de recuperação. O texto do e-mail cita este prazo. */
 export const RESET_TTL_MINUTES = 60;
 /** Pedidos por hora de cada conta. Os outros são ignorados, com a mesma resposta. */
 export const RESET_MAX_PER_HOUR = 3;
-
-const hashToken = (token: string): Buffer => createHash('sha256').update(token).digest();
 
 /** Link de recuperação. O token vai no fragmento, que o navegador não envia ao servidor. */
 const resetLink = (appUrl: string, token: string): string =>
@@ -40,13 +37,10 @@ export async function requestPasswordReset(appUrl: string, email: string): Promi
     if (!userId || !(await lockActiveUserCredential(tx, userId))) return;
     if ((await countRecentUserTokens(tx, userId, 'password_reset')) >= RESET_MAX_PER_HOUR) return;
 
-    const token = randomBytes(32).toString('base64url');
-    await cancelUserTokens(tx, userId, 'password_reset');
-    await insertUserToken(tx, {
+    const token = await issueUserToken(tx, {
       userId,
       purpose: 'password_reset',
       email,
-      tokenHash: hashToken(token),
       ttlMinutes: RESET_TTL_MINUTES,
     });
     await enqueueEmail(tx, email, 'recuperar_senha', { link: resetLink(appUrl, token) });
@@ -65,7 +59,7 @@ export async function resetPassword(
   lockout: Pick<LoginLockout, 'registerSuccess'>,
   input: ResetPasswordInput,
 ): Promise<void> {
-  const tokenHash = hashToken(input.token);
+  const tokenHash = hashUserToken(input.token);
   const invalid = () => new ApiError(400, 'INVALID_TOKEN');
 
   const found = await withAnonTx((tx) => findValidUserToken(tx, tokenHash, 'password_reset'));
@@ -77,6 +71,7 @@ export async function resetPassword(
     if (!(await markUserTokenUsed(tx, found.id))) throw invalid();
     await replacePasswordHash(tx, found.user_id, passwordHash);
     await revokeUserRefreshTokens(tx, found.user_id);
+    await setEmailVerified(tx, found.user_id); // o link chegou ao e-mail dela (BE-148)
     await enqueueEmail(tx, found.email, 'senha_alterada', {});
   });
   lockout.registerSuccess(found.email);

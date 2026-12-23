@@ -7,7 +7,8 @@ import {
   revokeOtherRefreshTokens,
   updatePasswordHash,
 } from '../auth/repository.js';
-import type { UserRow } from '../auth/repository.js';
+import type { UserBody } from '../auth/schemas.js';
+import { toUserBody } from '../auth/service.js';
 import {
   findCurrentUser,
   listCurrentUserWorkspaces,
@@ -26,7 +27,7 @@ export async function getMe(tx: Tx): Promise<MeBody> {
   if (!user) throw new Error('Usuário da transação não encontrado.');
   const workspaces = await listCurrentUserWorkspaces(tx);
   const owned = workspaces.find((w) => w.role === 'owner');
-  return { ...user, workspaces, default_workspace_id: owned?.id ?? null };
+  return { ...toUserBody(user), workspaces, default_workspace_id: owned?.id ?? null };
 }
 
 /**
@@ -42,7 +43,7 @@ export async function getMe(tx: Tx): Promise<MeBody> {
 export async function updateMe(
   user: { id: string; sessionId?: string },
   input: UpdateMeInput,
-): Promise<UserRow> {
+): Promise<UserBody> {
   const { current_password, new_password, ...profile } = input;
   let password: { verified: string; next: string } | undefined;
   if (current_password !== undefined && new_password !== undefined) {
@@ -65,6 +66,6 @@ export async function updateMe(
     const updated = await updateCurrentUser(tx, profile);
     // withUserTx já recusou usuário inexistente ou excluído com 401.
     if (!updated) throw new Error('Usuário da transação não encontrado.');
-    return updated;
+    return toUserBody(updated);
   });
 }
