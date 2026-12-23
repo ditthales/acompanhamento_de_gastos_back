@@ -272,11 +272,13 @@ setup_users() {
   done
 }
 
-lock_ssh() {
-  log 'SSH só com chave, sem root'
+check_admin() {
   [[ ${SUDO_USER:-} == "$ADMIN_USER" ]] ||
     die "entre como $ADMIN_USER e use sudo: é a prova de que a chave dele funciona antes de fechar o root"
+}
 
+lock_ssh() {
+  log 'SSH só com chave, sem root'
   if write_file "$SSHD_CONF" 600 <<CONF; then
 PermitRootLogin no
 PasswordAuthentication no
@@ -336,6 +338,7 @@ main() {
       setup_users
       ;;
     --lock-ssh)
+      check_admin
       enforce_selinux
       lock_ssh
       ;;
