@@ -58,6 +58,7 @@ const envSchema = z
       .default('info'),
     DOCS_ENABLED: booleanString.optional(),
     TRUST_PROXY: booleanString.default(false),
+    REGISTRATION_MODE: z.enum(['open', 'invite', 'closed']).optional(),
   })
   .transform((env) => ({
     nodeEnv: env.NODE_ENV,
@@ -75,6 +76,10 @@ const envSchema = z
     docsEnabled: env.DOCS_ENABLED ?? env.NODE_ENV !== 'production',
     // BE-010: atrás de proxy/load balancer, o IP do cliente vem do X-Forwarded-For.
     trustProxy: env.TRUST_PROXY,
+    // BE-145: em produção, cadastro só por convite.
+    registrationMode:
+      env.REGISTRATION_MODE ??
+      (env.NODE_ENV === 'production' ? ('invite' as const) : ('open' as const)),
   }));
 
 export type Config = z.output<typeof envSchema>;

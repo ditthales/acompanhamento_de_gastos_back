@@ -51,10 +51,35 @@ export const TimeZone = str()
   .meta({ example: 'America/Sao_Paulo' });
 
 export const RegisterBody = z
-  .strictObject({ email: Email, password: NewPassword, display_name: DisplayName })
+  .strictObject({
+    email: Email,
+    password: NewPassword,
+    display_name: DisplayName,
+    invite_code: str()
+      .trim()
+      .max(200, 'must be at most 200 characters')
+      .optional()
+      .describe('Código do convite. Obrigatório no modo `invite`; no `open`, é ignorado.'),
+  })
   .meta({
-    examples: [{ email: 'ana@exemplo.com', password: 'uma-senha-longa', display_name: 'Ana' }],
+    examples: [
+      {
+        email: 'ana@exemplo.com',
+        password: 'uma-senha-longa',
+        display_name: 'Ana',
+        invite_code: 'nT3v0m1Q2k8bW5yR7cXzL9pHs4fJ6gDaE0uVtYiOqMw',
+      },
+    ],
   });
+
+/** Quem pode criar conta (BE-145). */
+export const Registration = z
+  .object({
+    mode: z
+      .enum(['open', 'invite', 'closed'])
+      .describe('`open`: qualquer pessoa. `invite`: só com convite. `closed`: ninguém.'),
+  })
+  .meta({ id: 'Registration', examples: [{ mode: 'invite' }] });
 
 export type RegisterInput = z.output<typeof RegisterBody>;
 

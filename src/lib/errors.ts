@@ -12,6 +12,7 @@ export const MESSAGES = {
   INVALID_CREDENTIALS: 'E-mail ou senha incorretos.',
   INVALID_REFRESH_TOKEN: 'Sessão inválida. Entre novamente.',
   FORBIDDEN: 'Você não tem permissão para fazer isso.',
+  REGISTRATION_NOT_ALLOWED: 'O cadastro é só por convite, e este não vale.',
   WORKSPACE_NOT_FOUND: 'Espaço não encontrado.',
   NOT_FOUND: 'Não encontrado.',
   DUPLICATE_ID: 'Este registro já existe.',

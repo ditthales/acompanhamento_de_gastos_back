@@ -252,3 +252,21 @@ ssh -i ~/.ssh/tudoacertado admin@IP "sudo journalctl -t gastos-api --since '1 ho
    ssh -i ~/.ssh/tudoacertado admin@IP 'sudo docker stop gastos-api-1'
    ssh -i ~/.ssh/tudoacertado admin@IP 'sudo docker start gastos-api-1'
    ```
+
+## 6. Convidar alguém (BE-145)
+
+Em produção, criar conta exige convite. Para criar um, no seu computador:
+
+```sh
+ssh -i ~/.ssh/tudoacertado admin@IP 'sudo -u deploy /srv/gastos/compose/invite.sh pessoa@exemplo.com'
+```
+
+Mostra o link uma única vez. Ele vale 7 dias, serve para uma conta e só para aquele e-mail. Sem
+e-mail no comando, serve para qualquer pessoa que tiver o link. Se perder, crie outro.
+
+Para fechar o cadastro de vez, acrescente `REGISTRATION_MODE=closed` ao
+`/srv/gastos/compose/.env` e recrie a API:
+
+```sh
+sudo -u deploy docker compose --project-directory /srv/gastos/compose up -d --no-deps api
+```

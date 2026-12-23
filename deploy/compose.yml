@@ -54,6 +54,8 @@ services:
       CORS_ORIGINS: https://app.tudoacertado.com.br
       COOKIE_DOMAIN: tudoacertado.com.br
       TRUST_PROXY: 'true'
+      # invite: conta nova só com convite (invite.sh). Para fechar de vez, REGISTRATION_MODE=closed no .env.
+      REGISTRATION_MODE: ${REGISTRATION_MODE:-invite}
       DOCS_ENABLED: 'false'
       LOG_LEVEL: info
       PORT: '3000'

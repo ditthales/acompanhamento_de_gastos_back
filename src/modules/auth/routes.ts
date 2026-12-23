@@ -13,6 +13,7 @@ import {
   LogoutBody,
   RefreshSession,
   RegisterBody,
+  Registration,
 } from './schemas.js';
 import * as service from './service.js';
 import { clearRefreshCookie, REFRESH_COOKIE, setRefreshCookie } from './session.js';
@@ -29,6 +30,21 @@ export const authRoutes: FastifyPluginAsync = async (instance) => {
   // fica mais lenta que as outras (BE-012).
   await dummyPasswordHash();
 
+  app.get(
+    '/v1/auth/registration',
+    {
+      config: { public: true },
+      schema: {
+        summary: 'Quem pode criar conta',
+        description:
+          'Para o front decidir o que mostrar na tela de cadastro (`REGISTRATION_MODE`).',
+        tags: ['auth'],
+        response: { 200: Registration, ...errorResponses(429) },
+      },
+    },
+    () => ({ mode: app.config.registrationMode }),
+  );
+
   app.post(
     '/v1/auth/register',
     {
@@ -38,12 +54,14 @@ export const authRoutes: FastifyPluginAsync = async (instance) => {
         description:
           'Cria o usuário com workspace pessoal, a pessoa "eu" e as 14 categorias padrão, e já ' +
           'abre a sessão: devolve o access token e grava o refresh token no cookie ' +
-          '`refresh_token`. Limite de 10 cadastros por minuto por IP.',
+          '`refresh_token`. Limite de 10 cadastros por minuto por IP. No modo `invite`, exige ' +
+          '`invite_code`: ausente, usado, vencido ou de outro e-mail dá `403 ' +
+          'REGISTRATION_NOT_ALLOWED`, sem dizer o motivo. No modo `closed`, sempre `403`.',
         tags: ['auth'],
         body: RegisterBody,
         response: {
           201: AuthSession,
-          ...errorResponses(400, 409, 429),
+          ...errorResponses(400, 403, 409, 429),
         },
       },
     },
