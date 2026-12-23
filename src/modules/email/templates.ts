@@ -15,6 +15,26 @@ export const TEMPLATES = {
     subject: 'Teste de envio do Tudo Acertado',
     paragraphs: ['O envio de e-mails do Tudo Acertado está funcionando.'],
   }),
+
+  /** Link para trocar a senha (BE-147). */
+  recuperar_senha: ({ link }: { link: string }): Content => ({
+    subject: 'Troque a senha do Tudo Acertado',
+    paragraphs: [
+      'Recebemos um pedido para trocar a senha da sua conta.',
+      'O link vale por 1 hora e só funciona uma vez. Se você pediu mais de um, use o mais recente.',
+      'Se não foi você, ignore este e-mail: a senha continua a mesma.',
+    ],
+    action: { label: 'Criar senha nova', url: link },
+  }),
+
+  /** Aviso depois da troca pelo link (BE-147). */
+  senha_alterada: (): Content => ({
+    subject: 'A senha do Tudo Acertado foi trocada',
+    paragraphs: [
+      'A senha da sua conta foi trocada, e todos os aparelhos saíram. Entre com a senha nova.',
+      'Se não foi você, peça outra troca em "Esqueci a senha" e troque também a senha deste e-mail.',
+    ],
+  }),
 } satisfies Record<string, (payload: never) => Content>;
 
 export type TemplateName = keyof typeof TEMPLATES;

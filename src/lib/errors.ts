@@ -11,6 +11,7 @@ export const MESSAGES = {
   TOKEN_EXPIRED: 'Sua sessão expirou. Entre novamente.',
   INVALID_CREDENTIALS: 'E-mail ou senha incorretos.',
   INVALID_REFRESH_TOKEN: 'Sessão inválida. Entre novamente.',
+  INVALID_TOKEN: 'Este link não vale mais. Peça outro.',
   FORBIDDEN: 'Você não tem permissão para fazer isso.',
   REGISTRATION_NOT_ALLOWED: 'O cadastro é só por convite, e este não vale.',
   WORKSPACE_NOT_FOUND: 'Espaço não encontrado.',

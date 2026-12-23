@@ -232,13 +232,12 @@ export async function findRefreshTokenOwner(
   return rows[0];
 }
 
-/** Revoga todos os refresh tokens ainda não revogados do usuário (sair de todos os dispositivos). */
-export async function revokeUserRefreshTokens(tx: Tx, userId: string): Promise<void> {
-  await tx.query(
-    'UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL',
-    [userId],
-  );
-}
+/**
+ * Revoga todos os refresh tokens ainda não revogados do usuário (sair de todos os dispositivos,
+ * recuperar a senha).
+ */
+export const revokeUserRefreshTokens = (tx: Tx, userId: string): Promise<void> =>
+  revokeOtherRefreshTokens(tx, userId, undefined);
 
 /** Hash da senha do usuário (troca de senha, BE-016). */
 export async function findPasswordHash(tx: Tx, userId: string): Promise<string | undefined> {
@@ -253,15 +252,124 @@ export async function findPasswordHash(tx: Tx, userId: string): Promise<string |
  * Revoga os refresh tokens ainda não revogados do usuário, menos os da família `keepFamilyId`
  * (troca de senha, BE-016: derruba as outras sessões e mantém a atual). Sem `keepFamilyId`,
  * revoga todos.
+ *
+ * Repete até não achar mais nenhum: um refresh em andamento segura a linha do token e grava o próximo,
+ * que o primeiro UPDATE, ao esperar por ele, ainda não enxerga (BE-147).
  */
 export async function revokeOtherRefreshTokens(
   tx: Tx,
   userId: string,
   keepFamilyId: string | undefined,
 ): Promise<void> {
-  await tx.query(
-    `UPDATE refresh_tokens SET revoked_at = now()
-      WHERE user_id = $1 AND revoked_at IS NULL AND family_id IS DISTINCT FROM $2::uuid`,
-    [userId, keepFamilyId ?? null],
+  let revoked: number | null;
+  do {
+    ({ rowCount: revoked } = await tx.query(
+      `UPDATE refresh_tokens SET revoked_at = now()
+        WHERE user_id = $1 AND revoked_at IS NULL AND family_id IS DISTINCT FROM $2::uuid`,
+      [userId, keepFamilyId ?? null],
+    ));
+  } while (revoked);
+}
+
+/** Usuário ativo (não excluído) com o e-mail (já normalizado). */
+export async function findUserIdByEmail(tx: Tx, email: string): Promise<string | undefined> {
+  const { rows } = await tx.query<{ id: string }>(
+    'SELECT id FROM users WHERE email = $1 AND deleted_at IS NULL',
+    [email],
   );
+  return rows[0]?.id;
+}
+
+/** Trava a credencial até o fim da transação. `false` se o usuário não existe ou foi excluído. */
+export async function lockActiveUserCredential(tx: Tx, userId: string): Promise<boolean> {
+  const { rows } = await tx.query(
+    `SELECT 1 FROM auth_credentials a JOIN users u ON u.id = a.user_id
+      WHERE a.user_id = $1 AND u.deleted_at IS NULL
+        FOR UPDATE OF a`,
+    [userId],
+  );
+  return rows.length > 0;
+}
+
+/** Troca o hash sem conferir o anterior (recuperar a senha, BE-147). */
+export async function replacePasswordHash(
+  tx: Tx,
+  userId: string,
+  passwordHash: string,
+): Promise<void> {
+  await tx.query(
+    'UPDATE auth_credentials SET password_hash = $2, updated_at = now() WHERE user_id = $1',
+    [userId, passwordHash],
+  );
+}
+
+/** Para que serve o link: um token de uma finalidade não vale na outra. */
+export type TokenPurpose = 'password_reset' | 'email_verification';
+
+/** Quantos links o usuário pediu na última hora, contando os usados e os cancelados. */
+export async function countRecentUserTokens(
+  tx: Tx,
+  userId: string,
+  purpose: TokenPurpose,
+): Promise<number> {
+  const { rows } = await tx.query<{ total: number }>(
+    `SELECT count(*)::int AS total FROM user_tokens
+      WHERE user_id = $1 AND purpose = $2 AND created_at > now() - interval '1 hour'`,
+    [userId, purpose],
+  );
+  return rows[0]!.total;
+}
+
+/** Cancela os links ainda não usados do usuário. */
+export async function cancelUserTokens(
+  tx: Tx,
+  userId: string,
+  purpose: TokenPurpose,
+): Promise<void> {
+  await tx.query(
+    `UPDATE user_tokens SET used_at = now()
+      WHERE user_id = $1 AND purpose = $2 AND used_at IS NULL`,
+    [userId, purpose],
+  );
+}
+
+/** Grava um link (só o sha256 do token). O vencimento usa o relógio do banco. */
+export async function insertUserToken(
+  tx: Tx,
+  token: {
+    userId: string;
+    purpose: TokenPurpose;
+    email: string;
+    tokenHash: Buffer;
+    ttlMinutes: number;
+  },
+): Promise<void> {
+  await tx.query(
+    `INSERT INTO user_tokens (user_id, purpose, email, token_hash, expires_at)
+     VALUES ($1, $2, $3, $4, now() + make_interval(mins => $5))`,
+    [token.userId, token.purpose, token.email, token.tokenHash, token.ttlMinutes],
+  );
+}
+
+/** O link, se ainda vale. */
+export async function findValidUserToken(
+  tx: Tx,
+  tokenHash: Buffer,
+  purpose: TokenPurpose,
+): Promise<{ id: string; user_id: string; email: string } | undefined> {
+  const { rows } = await tx.query<{ id: string; user_id: string; email: string }>(
+    `SELECT id, user_id, email::text AS email FROM user_tokens
+      WHERE token_hash = $1 AND purpose = $2 AND used_at IS NULL AND expires_at > now()`,
+    [tokenHash, purpose],
+  );
+  return rows[0];
+}
+
+/** Marca o link como usado. `false` se ele deixou de valer desde a consulta. */
+export async function markUserTokenUsed(tx: Tx, id: string): Promise<boolean> {
+  const { rowCount } = await tx.query(
+    'UPDATE user_tokens SET used_at = now() WHERE id = $1 AND used_at IS NULL AND expires_at > now()',
+    [id],
+  );
+  return rowCount === 1;
 }

@@ -103,6 +103,32 @@ export const LoginBody = z
 
 export type LoginInput = z.output<typeof LoginBody>;
 
+/** Pedido de recuperação de senha (BE-147). E-mail malformado simplesmente não existe, como no login. */
+export const ForgotPasswordBody = z
+  .strictObject({ email: LoginBody.shape.email })
+  .meta({ examples: [{ email: 'ana@exemplo.com' }] });
+
+/** Troca da senha pelo link (BE-147). */
+export const ResetPasswordBody = z
+  .strictObject({
+    token: str()
+      .trim()
+      .min(1, 'must be at least 1 character')
+      .max(200, 'must be at most 200 characters')
+      .describe('O que vem depois de `#token=` no link do e-mail.'),
+    new_password: NewPassword,
+  })
+  .meta({
+    examples: [
+      {
+        token: 'nT3v0m1Q2k8bW5yR7cXzL9pHs4fJ6gDaE0uVtYiOqMw',
+        new_password: 'uma-senha-longa-nova',
+      },
+    ],
+  });
+
+export type ResetPasswordInput = z.output<typeof ResetPasswordBody>;
+
 const USER_EXAMPLE = {
   id: '9b2f6c1e-3a4d-4e5f-8a6b-7c8d9e0f1a2b',
   email: 'ana@exemplo.com',

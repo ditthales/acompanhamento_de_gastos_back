@@ -99,6 +99,10 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   `invite` (padrão em produção) ou `closed`. O convite vale 7 dias e um uso, pode ser preso a um
   e-mail, e o banco só guarda o hash dele. `npm run invite -- --email pessoa@exemplo.com` cria um e
   mostra o link uma vez; em produção, [`invite.sh`](deploy/README.md#6-convidar-alguém-be-145).
+- **Recuperar a senha** (BE-147): `POST /v1/auth/password/forgot` manda o link
+  `/redefinir-senha#token=…`, que vale 1 hora e um uso (`user_tokens`, só o hash), e responde antes de
+  consultar o banco, para o tempo não revelar quem tem conta. `POST /v1/auth/password/reset` grava a
+  senha, encerra todas as sessões e avisa por e-mail. Um access token já emitido ainda vale até 15 min.
 - **E-mail** (BE-146): quem precisa mandar um chama `enqueueEmail(tx, …)`, que o grava em
   `email_outbox` na mesma transação da ação. A API envia a cada 10 s, com até 5 tentativas em cerca de
   7 h, e apaga o conteúdo depois. Os modelos ficam em `src/modules/email/templates.ts`. Sem `SMTP_URL`,
@@ -112,7 +116,9 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
 - **Limite de requisições** (`429 RATE_LIMITED` com `Retry-After`):
   - 300 por minuto por usuário em toda rota (por IP nas rotas públicas). `/health` fica de fora.
   - `POST /v1/auth/login` e `/v1/auth/register`: 10 por minuto por IP (`AUTH_RATE_LIMIT` de
-    `src/plugins/rate-limit.ts` no `config.rateLimit` da rota).
+    `src/plugins/rate-limit.ts` no `config.rateLimit` da rota). Igual em `/v1/auth/password/reset`.
+  - `POST /v1/auth/password/forgot`: 10 por hora por IP e 3 por hora por conta. Este último conta no
+    banco e não aparece na resposta.
   - 5 falhas seguidas de login do mesmo e-mail bloqueiam o e-mail por 15 min
     (`app.loginLockout`, `src/modules/auth/lockout.ts`).
 - **Senhas** (Argon2id): conferidas e geradas sem conexão do banco, com no máximo 4 cálculos ao
