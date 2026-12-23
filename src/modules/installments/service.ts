@@ -19,6 +19,7 @@ import {
   updatePlan as updatePlanRow,
   type PlanRow,
 } from './repository.js';
+import { amountOf, resolveAmounts, sumOf, type ResolvedAmounts } from './amounts.js';
 import type {
   ByAccountBody,
   ByAccountInput,
@@ -49,6 +50,7 @@ export function toPlanBody(row: PlanRow, referenceMonth: IsoDate): InstallmentPl
     category_id: row.category_id,
     split_rule_id: row.split_rule_id,
     installment_amount_cents: row.installment_amount_cents,
+    first_installment_amount_cents: row.first_installment_amount_cents,
     installments_count: row.installments_count,
     first_reference_month: row.first_reference_month,
     last_reference_month: addMonths(row.first_reference_month, row.installments_count - 1),
@@ -83,14 +85,12 @@ export async function createPlan(
   workspaceId: string,
   input: CreateInstallmentPlanInput,
 ): Promise<CreateInstallmentPlanResultBody> {
-  const amount =
-    input.installment_amount_cents ??
-    (input.total_amount_cents !== undefined
-      ? Math.round(input.total_amount_cents / input.installments_count)
-      : undefined);
-  if (amount === undefined) {
-    throw businessRule('amount_required', { field: 'installment_amount_cents' });
-  }
+  const amounts = resolveAmounts({
+    count: input.installments_count,
+    total: input.total_amount_cents,
+    installment: input.installment_amount_cents,
+    first: input.first_installment_amount_cents,
+  });
   const firstMonth = resolveFirstMonth(input);
 
   // A conta arquivada tem um `issue` próprio; as demais referências seguem BE-071.
@@ -115,10 +115,9 @@ export async function createPlan(
     account_id: input.account_id,
     category_id: refs.category_id,
     split_rule_id: refs.split_rule_id,
-    installment_amount_cents: amount,
+    ...amounts,
     installments_count: input.installments_count,
     first_reference_month: firstMonth,
-    total_amount_cents: input.total_amount_cents ?? null,
     purchase_date: input.purchase_date ?? null,
   });
   const { created } = await syncInstallments(tx, { wsId: workspaceId, planId: id });
@@ -154,8 +153,10 @@ export async function listPlans(
       others: { monthly_cents: 0, outstanding_cents: 0 },
     },
   };
-  for (const { installment_amount_cents: amount, status } of plans) {
+  for (const plan of plans) {
+    const { status } = plan;
     if (status.state !== 'active') continue;
+    const amount = amountOf(plan, status.current_number);
     totals.monthly_cents += amount;
     totals.my_monthly_cents += status.my_installment_cents;
     totals.outstanding_cents += status.outstanding_cents;
@@ -231,6 +232,51 @@ export async function getPlan(
 }
 
 /**
+ * Valores do plano depois do `PATCH` (BE-130), com as mesmas regras do `POST`. Vazio se nada muda.
+ *
+ * - Total enviado: divide de novo, com a parcela e a primeira que vieram junto.
+ * - Só a primeira: as outras dividem o resto do total; sem total, a parcela fica.
+ * - Parcela sem total: vale a parcela, e o total guardado passa a ser a soma.
+ * - Só a quantidade: as parcelas mantêm o valor, e o total guardado passa a ser a soma.
+ */
+function resolvePatchAmounts(
+  current: PlanRow,
+  input: UpdateInstallmentPlanInput,
+  count: number,
+): Partial<ResolvedAmounts> {
+  const installment = input.installment_amount_cents;
+  const first = input.first_installment_amount_cents;
+  if (input.total_amount_cents != null) {
+    return resolveAmounts({ count, total: input.total_amount_cents, installment, first });
+  }
+
+  const clearTotal = input.total_amount_cents === null;
+  const total = clearTotal ? null : current.total_amount_cents;
+  if (first !== undefined && installment === undefined && total !== null) {
+    return resolveAmounts({ count, total, first });
+  }
+
+  let amounts;
+  if (installment !== undefined || first !== undefined) {
+    amounts = resolveAmounts({
+      count,
+      installment: installment ?? current.installment_amount_cents,
+      first,
+    });
+  } else if (input.installments_count !== undefined && count !== current.installments_count) {
+    amounts = current;
+  } else {
+    return clearTotal ? { total_amount_cents: null } : {};
+  }
+  return {
+    installment_amount_cents: amounts.installment_amount_cents,
+    first_installment_amount_cents: amounts.first_installment_amount_cents,
+    total_amount_cents:
+      clearTotal || (total === null && first === undefined) ? null : sumOf(amounts, count),
+  };
+}
+
+/**
  * Corrige o plano (BE-083) e sincroniza as parcelas dos ciclos abertos e planejados (BE-087, modo
  * `sync`): as que continuam no intervalo mudam, as que saíram são excluídas (suave) e as que
  * entraram são criadas. Ciclo fechado fica como está. Plano cancelado não se edita.
@@ -245,11 +291,8 @@ export async function updatePlan(
   if (!current) throw notFound();
   if (current.cancelled_at) throw businessRule('plan_cancelled');
 
-  // Só o total, sem o valor da parcela: recalcula a parcela como no `POST` (BE-081).
   const count = input.installments_count ?? current.installments_count;
-  const amount =
-    input.installment_amount_cents ??
-    (input.total_amount_cents != null ? Math.round(input.total_amount_cents / count) : undefined);
+  const amounts = resolvePatchAmounts(current, input, count);
 
   const sent = new Set(Object.keys(input));
   const accountId = input.account_id ?? current.account_id;
@@ -288,10 +331,9 @@ export async function updatePlan(
     account_id: input.account_id,
     category_id: input.category_id,
     split_rule_id: input.split_rule_id,
-    installment_amount_cents: amount,
+    ...amounts,
     installments_count: input.installments_count,
     first_reference_month: input.first_reference_month,
-    total_amount_cents: input.total_amount_cents,
     purchase_date: input.purchase_date,
   });
 

@@ -16,6 +16,8 @@ export interface PlanToSyncRow {
   split_rule_id: string | null;
   description: string;
   installment_amount_cents: number;
+  /** Nulo = igual às outras (BE-130). */
+  first_installment_amount_cents: number | null;
   installments_count: number;
   first_reference_month: IsoDate;
   purchase_date: IsoDate | null;
@@ -30,7 +32,7 @@ export async function listPlansToSync(
   const { rows } = await tx.query<PlanToSyncRow>(
     `SELECT p.id, p.account_id, a.kind::text AS account_kind, a.due_day AS account_due_day,
             p.category_id, p.split_rule_id, p.description, p.installment_amount_cents,
-            p.installments_count, p.first_reference_month, p.purchase_date
+            p.first_installment_amount_cents, p.installments_count, p.first_reference_month, p.purchase_date
        FROM installment_plans p
        JOIN accounts a ON a.workspace_id = p.workspace_id AND a.id = p.account_id
       WHERE p.workspace_id = $1 AND p.cancelled_at IS NULL
@@ -224,6 +226,8 @@ export interface PlanRow {
   category_id: string | null;
   split_rule_id: string | null;
   installment_amount_cents: number;
+  /** Nulo = igual às outras (BE-130). */
+  first_installment_amount_cents: number | null;
   installments_count: number;
   first_reference_month: IsoDate;
   total_amount_cents: number | null;
@@ -235,6 +239,7 @@ export interface PlanRow {
 
 const PLAN_COLUMNS = `p.id, p.description, p.account_id, a.name AS account_name, p.category_id,
        p.split_rule_id, p.installment_amount_cents::int8 AS installment_amount_cents,
+       p.first_installment_amount_cents::int8 AS first_installment_amount_cents,
        p.installments_count::int AS installments_count, p.first_reference_month,
        p.total_amount_cents::int8 AS total_amount_cents, p.purchase_date, p.cancelled_at,
        self_ratio(p.split_rule_id)::text AS my_ratio`;
@@ -287,6 +292,8 @@ export interface InsertPlanFields {
   category_id: string | null;
   split_rule_id: string | null;
   installment_amount_cents: number;
+  /** Nulo = igual às outras (BE-130). */
+  first_installment_amount_cents: number | null;
   installments_count: number;
   first_reference_month: IsoDate;
   total_amount_cents: number | null;
@@ -305,8 +312,9 @@ export async function insertPlan(
   const { rows } = await tx.query<{ id: string }>(
     `INSERT INTO installment_plans (id, workspace_id, account_id, category_id, split_rule_id,
                                     description, installment_amount_cents, installments_count,
-                                    first_reference_month, total_amount_cents, purchase_date)
-     VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                                    first_reference_month, total_amount_cents, purchase_date,
+                                    first_installment_amount_cents)
+     VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
      RETURNING id`,
     [
       f.id ?? null,
@@ -320,6 +328,7 @@ export async function insertPlan(
       f.first_reference_month,
       f.total_amount_cents,
       f.purchase_date,
+      f.first_installment_amount_cents,
     ],
   );
   return rows[0]!.id;
@@ -380,6 +389,7 @@ export interface PlanPatchFields {
   category_id?: string | null | undefined;
   split_rule_id?: string | null | undefined;
   installment_amount_cents?: number | undefined;
+  first_installment_amount_cents?: number | null | undefined;
   installments_count?: number | undefined;
   first_reference_month?: IsoDate | undefined;
   total_amount_cents?: number | null | undefined;
@@ -474,25 +484,28 @@ export async function projection(
        SELECT generate_series($2::date, $2::date + ($3::int - 1) * interval '1 month',
                               interval '1 month')::date AS m
      ), plans AS (
-       SELECT p.installment_amount_cents AS amt, p.first_reference_month AS first_m,
+       SELECT p.installment_amount_cents AS amt,
+              COALESCE(p.first_installment_amount_cents, p.installment_amount_cents) AS first_amt,
+              p.first_reference_month AS first_m,
               (p.first_reference_month + (p.installments_count - 1) * interval '1 month')::date
                 AS last_m,
               self_ratio(p.split_rule_id) AS my_ratio
          FROM installment_plans p
         WHERE p.workspace_id = $1 AND p.cancelled_at IS NULL
+     ), due AS (
+       SELECT m.m, p.last_m, p.my_ratio, CASE WHEN m.m = p.first_m THEN p.first_amt ELSE p.amt END AS amt
+         FROM months m LEFT JOIN plans p ON m.m BETWEEN p.first_m AND p.last_m
      )
-     SELECT m.m AS month,
-            COALESCE(SUM(amt) FILTER (WHERE m.m BETWEEN first_m AND last_m), 0)::int8
-              AS total_cents,
-            COALESCE(round(SUM(amt * my_ratio) FILTER (WHERE m.m BETWEEN first_m AND last_m)), 0)::int8
-              AS my_cents,
-            COALESCE(SUM(amt) FILTER (WHERE last_m = m.m), 0)::int8 AS ending_cents,
-            COALESCE(round(SUM(amt * my_ratio) FILTER (WHERE last_m = m.m)), 0)::int8
+     SELECT m AS month,
+            COALESCE(SUM(amt), 0)::int8 AS total_cents,
+            COALESCE(round(SUM(amt * my_ratio)), 0)::int8 AS my_cents,
+            COALESCE(SUM(amt) FILTER (WHERE last_m = m), 0)::int8 AS ending_cents,
+            COALESCE(round(SUM(amt * my_ratio) FILTER (WHERE last_m = m)), 0)::int8
               AS my_ending_cents,
-            (count(*) FILTER (WHERE last_m = m.m))::int AS ending_count
-       FROM months m LEFT JOIN plans ON true
-      GROUP BY m.m
-      ORDER BY m.m`,
+            (count(*) FILTER (WHERE last_m = m))::int AS ending_count
+       FROM due
+      GROUP BY m
+      ORDER BY m`,
     [workspaceId, from, months],
   );
   return rows;
@@ -523,7 +536,9 @@ export async function outstandingByAccount(
     `SELECT a.id AS account_id, a.name AS account_name, a.kind::text AS kind,
             count(*)::int AS plans_count,
             SUM(s.outstanding_cents)::int8 AS outstanding_cents,
-            SUM(p.installment_amount_cents)::int8 AS monthly_cents,
+            SUM(CASE WHEN s.current_number = 1
+                     THEN COALESCE(p.first_installment_amount_cents, p.installment_amount_cents)
+                     ELSE p.installment_amount_cents END)::int8 AS monthly_cents,
             round(SUM(s.outstanding_cents * s.my_ratio))::int8 AS my_outstanding_cents
        FROM installment_status($1, $2::date) s
        JOIN installment_plans p ON p.id = s.plan_id

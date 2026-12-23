@@ -44,7 +44,10 @@ export type CycleBudgetRow = Omit<
   'remaining_cents' | 'percent' | 'status'
 >;
 
-/** Limites que valem no ciclo e quanto já foi gasto em cada um, na ordem das categorias. */
+/**
+ * Limites que valem no ciclo e quanto já foi gasto em cada um, na ordem das categorias. Em ciclo
+ * fechado, só os guardados nele: a view não junta os limites padrão (D-008).
+ */
 export async function listCycleBudgets(
   tx: Tx,
   workspaceId: string,

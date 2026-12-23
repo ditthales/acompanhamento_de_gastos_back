@@ -309,6 +309,8 @@ export async function makeInstallmentPlan(
     first_reference_month: string;
     installments_count?: number;
     installment_amount_cents?: number;
+    first_installment_amount_cents?: number | null;
+    total_amount_cents?: number | null;
     description?: string;
     category_id?: string | null;
     split_rule_id?: string | null;
@@ -319,8 +321,9 @@ export async function makeInstallmentPlan(
   const { rows } = await asOwner<TestInstallmentPlan>(
     `INSERT INTO installment_plans (workspace_id, account_id, category_id, split_rule_id,
                                     description, installment_amount_cents, installments_count,
-                                    first_reference_month, purchase_date, cancelled_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CASE WHEN $10 THEN now() END)
+                                    first_reference_month, purchase_date, cancelled_at,
+                                    first_installment_amount_cents, total_amount_cents)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CASE WHEN $10 THEN now() END, $11, $12)
      RETURNING id`,
     [
       ws.id,
@@ -333,6 +336,8 @@ export async function makeInstallmentPlan(
       plan.first_reference_month,
       plan.purchase_date ?? null,
       plan.cancelled ?? false,
+      plan.first_installment_amount_cents ?? null,
+      plan.total_amount_cents ?? null,
     ],
   );
   return rows[0]!;

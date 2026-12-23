@@ -160,8 +160,6 @@ export async function listTransactionRows(
 export interface TotalsRow {
   account_id: string | null;
   count: number;
-  amount_cents: number;
-  my_amount_cents: number;
   expense_cents: number;
   income_cents: number;
   my_expense_cents: number;
@@ -171,8 +169,6 @@ export interface TotalsRow {
 const EMPTY_TOTALS: TotalsRow = {
   account_id: null,
   count: 0,
-  amount_cents: 0,
-  my_amount_cents: 0,
   expense_cents: 0,
   income_cents: 0,
   my_expense_cents: 0,
@@ -193,8 +189,6 @@ export async function transactionTotals(
   const { rows } = await tx.query<TotalsRow & { is_total: boolean }>(
     `SELECT t.account_id, GROUPING(t.account_id) = 1 AS is_total,
             count(*)::int AS count,
-            COALESCE(SUM(t.amount_cents), 0)::int8 AS amount_cents,
-            COALESCE(SUM(t.my_amount_cents), 0)::int8 AS my_amount_cents,
             COALESCE(SUM(t.amount_cents) FILTER (WHERE t.type = 'expense'), 0)::int8
               AS expense_cents,
             COALESCE(SUM(t.amount_cents) FILTER (WHERE t.type = 'income'), 0)::int8
@@ -212,8 +206,6 @@ export async function transactionTotals(
   const strip = (r: TotalsRow & { is_total: boolean }): TotalsRow => ({
     account_id: r.account_id,
     count: r.count,
-    amount_cents: r.amount_cents,
-    my_amount_cents: r.my_amount_cents,
     expense_cents: r.expense_cents,
     income_cents: r.income_cents,
     my_expense_cents: r.my_expense_cents,

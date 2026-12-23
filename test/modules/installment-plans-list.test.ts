@@ -114,6 +114,7 @@ describe('GET {ws}/installment-plans (BE-080)', () => {
         category_id: null,
         split_rule_id: null,
         installment_amount_cents: 28063,
+        first_installment_amount_cents: null,
         installments_count: 10,
         first_reference_month: '2026-07-01',
         last_reference_month: '2027-04-01',

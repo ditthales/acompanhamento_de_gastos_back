@@ -33,23 +33,19 @@ interface Tx {
 
 interface Totals {
   count: number;
-  amount_cents: number;
-  my_amount_cents: number;
   expense_cents: number;
   income_cents: number;
   my_expense_cents: number;
   my_income_cents: number;
 }
 
-/** Totais esperados; os campos antigos (`amount_cents`) são a soma dos dois lados. */
+/** Totais esperados: só estes cinco campos (BE-135). */
 const totals = (count: number, expense: number, income = 0, myExpense = expense): Totals => ({
   count,
   expense_cents: expense,
   income_cents: income,
   my_expense_cents: myExpense,
   my_income_cents: income,
-  amount_cents: expense + income,
-  my_amount_cents: myExpense + income,
 });
 
 interface List {
@@ -427,7 +423,7 @@ describe('GET {ws}/transactions (BE-070)', () => {
     const body = (await get(s.ana, s.ana.workspaceId, `?account_id=${s.inter.id}`)).json<List>();
 
     expect(body.items.map((t) => t.id)).not.toContain(s.ids.excluido);
-    expect(body.totals).toMatchObject({ count: 1, amount_cents: 24000, my_amount_cents: 14400 });
+    expect(body.totals).toMatchObject(totals(1, 24000, 0, 14400));
   });
 
   it('totais do Nubank no ciclo batem com a fatura (BE-061)', async () => {
@@ -446,7 +442,7 @@ describe('GET {ws}/transactions (BE-070)', () => {
       .items;
     const nubank = statements.find((st) => st.account_id === s.nubank.id)!;
 
-    expect(list.totals.amount_cents).toBe(nubank.amount_cents);
+    expect(list.totals.expense_cents).toBe(nubank.amount_cents);
     expect(list.totals.count).toBe(nubank.transactions_count);
     expect(nubank.amount_cents).toBe(20000 + 3000 + 28063);
   });

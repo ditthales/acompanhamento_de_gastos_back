@@ -332,4 +332,50 @@ describe('{ws}/budgets (BE-121)', () => {
     );
     expect(await limits(s, s.nov)).toEqual({ 'Comer fora': 60000 });
   });
+
+  describe('limite padrão criado com o ciclo já fechado (BE-136)', () => {
+    /** Orçamentos do ciclo pela API, com os limites por nome da categoria. */
+    const ofCycle = async (s: Setup, cycle: { id: string }) => {
+      const res = await call(s, 'GET', `/cycles/${cycle.id}/budgets`);
+      expect(res.statusCode, res.body).toBe(200);
+      const { items, totals } = res.json<{
+        items: { name: string; limit_cents: number }[];
+        totals: { limit_cents: number; spent_cents: number; remaining_cents: number };
+      }>();
+      return { limits: Object.fromEntries(items.map((i) => [i.name, i.limit_cents])), totals };
+    };
+
+    it('ciclo fechado sem limite continua vazio, e o seguinte mostra o limite', async () => {
+      const s = await setup();
+      await closeCycle(s, s.nov);
+      await setLimit(s, s.comer, 50000);
+
+      expect(await ofCycle(s, s.nov)).toEqual({
+        limits: {},
+        totals: { limit_cents: 0, spent_cents: 0, remaining_cents: 0 },
+      });
+      expect((await ofCycle(s, s.dec)).limits).toEqual({ 'Comer fora': 50000 });
+    });
+
+    it('só o limite guardado aparece; reabrir junta o padrão, e fechar de novo o guarda', async () => {
+      const s = await setup();
+      await setLimit(s, s.comer, 60000);
+      await closeCycle(s, s.nov);
+      await setLimit(s, s.transporte, 50000);
+      expect(await ofCycle(s, s.nov)).toMatchObject({
+        limits: { 'Comer fora': 60000 },
+        totals: { limit_cents: 60000 },
+      });
+
+      const both = { 'Comer fora': 60000, Transporte: 50000 };
+      expect((await call(s, 'POST', `/cycles/${s.nov.id}/reopen`)).statusCode).toBe(200);
+      expect((await ofCycle(s, s.nov)).limits).toEqual(both);
+      expect(await limits(s, s.nov)).toEqual({ 'Comer fora': 60000 });
+
+      await closeCycle(s, s.nov);
+      await setLimit(s, s.transporte, 90000);
+      expect((await ofCycle(s, s.nov)).limits).toEqual(both);
+      expect(await limits(s, s.nov)).toEqual(both);
+    });
+  });
 });

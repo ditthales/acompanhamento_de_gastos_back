@@ -120,6 +120,7 @@ const expectedColumns: Record<string, string[]> = {
     'purchase_date',
     'created_at',
     'cancelled_at',
+    'first_installment_amount_cents',
   ],
   recurring_templates: [
     'id',

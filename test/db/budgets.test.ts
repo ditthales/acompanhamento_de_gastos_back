@@ -215,7 +215,11 @@ describe('budgets e cycle_budgets (BE-120)', () => {
     await expect(asOwner(`DELETE FROM budgets ${ofCycle}`)).rejects.toMatchObject(closed);
 
     await asOwner('UPDATE budgets SET amount_cents = 70000 WHERE cycle_id IS NULL');
+    await asOwner(INSERT, [s.ws.id, s.uber.id, null, 5000]);
     expect(await budgets(s.november)).toEqual({ 'Comer fora': [80000, true, 0] });
-    expect(await budgets(s.december)).toEqual({ 'Comer fora': [70000, false, 0] });
+    expect(await budgets(s.december)).toEqual({
+      'Comer fora': [70000, false, 0],
+      Uber: [5000, false, 0],
+    });
   });
 });

@@ -15,6 +15,7 @@ import {
   findRefreshTokenForUpdate,
   findRefreshTokenOwner,
   getDefaultWorkspaceId,
+  lockVerifiedCredential,
   markRefreshTokenUsed,
   revokeRefreshFamily,
   revokeUserRefreshTokens,
@@ -73,7 +74,12 @@ export interface LoginDeps extends AuthServiceDeps {
  * - E-mail bloqueado por falhas seguidas (BE-010) → `429` antes de tocar no banco.
  * - E-mail inexistente (ou usuário excluído) verifica a senha contra um hash falso: mesmo tempo
  *   e mesma resposta (`401 INVALID_CREDENTIALS`) de uma senha errada. As duas contam como falha.
- * - Hash com parâmetros antigos é refeito com os atuais.
+ * - Três passos (BE-132): lê o usuário numa transação curta, confere a senha **sem conexão** (o
+ *   Argon2 é lento e prenderia o pool) e abre a sessão em outra transação, que confere se o usuário
+ *   e o hash continuam os mesmos. Se mudaram no meio → `401 INVALID_CREDENTIALS`.
+ * - O bloqueio é conferido de novo depois da senha: tentativas simultâneas passam juntas pela
+ *   primeira checagem, antes de qualquer falha ser contada.
+ * - Hash com parâmetros antigos é refeito com os atuais, também fora da transação.
  * - Cada login abre uma família nova de refresh token: entrar em outro navegador não derruba
  *   a sessão deste.
  */
@@ -84,21 +90,25 @@ export async function login(
 ): Promise<{ body: AuthSessionBody; session: Session }> {
   deps.lockout.assertNotLocked(input.email);
 
+  const row = await withAnonTx((tx) => findLoginByEmail(tx, input.email));
+
+  const ok = await verifyPassword(
+    row?.password_hash ?? (await dummyPasswordHash()),
+    input.password,
+  );
+  deps.lockout.assertNotLocked(input.email);
+  if (!row || !ok) {
+    deps.lockout.registerFailure(input.email);
+    throw new ApiError(401, 'INVALID_CREDENTIALS');
+  }
+  deps.lockout.registerSuccess(input.email);
+  const newHash = needsRehash(row.password_hash) ? await hashPassword(input.password) : undefined;
+
   return withAnonTx(async (tx) => {
-    const row = await findLoginByEmail(tx, input.email);
-    const ok = await verifyPassword(
-      row?.password_hash ?? (await dummyPasswordHash()),
-      input.password,
-    );
-    if (!row || !ok) {
-      deps.lockout.registerFailure(input.email);
+    if (!(await lockVerifiedCredential(tx, row.id, row.password_hash))) {
       throw new ApiError(401, 'INVALID_CREDENTIALS');
     }
-    deps.lockout.registerSuccess(input.email);
-
-    if (needsRehash(row.password_hash)) {
-      await updatePasswordHash(tx, row.id, await hashPassword(input.password));
-    }
+    if (newHash) await updatePasswordHash(tx, row.id, row.password_hash, newHash);
 
     const session = await createSession(tx, deps, row.id, { userAgent });
     const { id, email, display_name, locale, timezone } = row;

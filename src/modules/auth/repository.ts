@@ -51,16 +51,41 @@ export async function findLoginByEmail(
   return rows[0];
 }
 
-/** Troca o hash da senha (rehash no login, troca de senha no BE-016). */
+/**
+ * `true` se o usuário continua ativo e com o hash que foi conferido fora da transação (BE-132).
+ * Trava a credencial até o fim da transação: uma troca de senha simultânea espera o login gravar a
+ * sessão e só então a revoga.
+ */
+export async function lockVerifiedCredential(
+  tx: Tx,
+  userId: string,
+  verifiedHash: string,
+): Promise<boolean> {
+  const { rows } = await tx.query(
+    `SELECT 1 FROM auth_credentials a JOIN users u ON u.id = a.user_id
+      WHERE a.user_id = $1 AND a.password_hash = $2 AND u.deleted_at IS NULL
+        FOR UPDATE OF a`,
+    [userId, verifiedHash],
+  );
+  return rows.length > 0;
+}
+
+/**
+ * Troca o hash da senha (rehash no login, troca de senha no BE-016), se ele ainda é o que foi
+ * conferido fora da transação (`verifiedHash`, BE-132). `false` se mudou no meio: nada é gravado.
+ */
 export async function updatePasswordHash(
   tx: Tx,
   userId: string,
+  verifiedHash: string,
   passwordHash: string,
-): Promise<void> {
-  await tx.query(
-    'UPDATE auth_credentials SET password_hash = $1, updated_at = now() WHERE user_id = $2',
-    [passwordHash, userId],
+): Promise<boolean> {
+  const { rowCount } = await tx.query(
+    `UPDATE auth_credentials SET password_hash = $1, updated_at = now()
+      WHERE user_id = $2 AND password_hash = $3`,
+    [passwordHash, userId, verifiedHash],
   );
+  return rowCount === 1;
 }
 
 /**

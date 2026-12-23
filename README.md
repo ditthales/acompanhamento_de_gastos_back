@@ -97,6 +97,8 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
     `src/plugins/rate-limit.ts` no `config.rateLimit` da rota).
   - 5 falhas seguidas de login do mesmo e-mail bloqueiam o e-mail por 15 min
     (`app.loginLockout`, `src/modules/auth/lockout.ts`).
+- **Senhas** (Argon2id): conferidas e geradas sem conexão do banco, com no máximo 4 cálculos ao
+  mesmo tempo por processo; os outros esperam a vez (BE-132, `src/lib/password.ts`).
 - **`TRUST_PROXY=true`** quando a API roda atrás de proxy ou load balancer: o IP do cliente passa
   a vir do `X-Forwarded-For`. Sem isso, todos os clientes dividem o limite do IP do proxy. Não
   ligue com a API exposta direto, senão o cliente escolhe o próprio IP.
@@ -164,20 +166,42 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
 - **D-008 · Fechar o ciclo guarda os orçamentos, e arquivar a categoria apaga o padrão (BE-121).**
   O limite padrão vale para todos os ciclos, então mudá-lo mudaria também o que os já fechados
   mostram. Ao fechar, cada limite padrão vira o limite próprio daquele ciclo, se ele ainda não tem
-  um. Reabrir mantém esses limites: para voltar a seguir o padrão, remova o do ciclo. Arquivar uma
-  categoria apaga o limite padrão dela e das subcategorias, e desarquivar não o traz de volta. Muda
-  BE-038, BE-052, BE-055, BE-056 e BE-057. Código: `src/modules/budgets/repository.ts`.
+  um. Ciclo fechado só mostra os limites guardados nele: um padrão criado depois não aparece
+  (BE-136). Reabrir mantém esses limites: para voltar a seguir o padrão, remova o do ciclo. Arquivar
+  uma categoria apaga o limite padrão dela e das subcategorias, e desarquivar não o traz de volta.
+  Muda BE-038, BE-052, BE-055, BE-056 e BE-057. Código: `src/modules/budgets/repository.ts`.
 - **D-009 · O aporte nas reservas conta como conta a pagar do ciclo (BE-126).** Todo ciclo novo nasce
   com o aporte de cada reserva ativa (`generated.goal_contributions`), sem passar do que falta para o
   alvo, descontado o que os outros ciclos não fechados ainda vão aportar. Ele reduz o saldo
   projetado até ser feito. Ao fechar, o aporte não feito vem em `pending_items` e não passa para o
   ciclo seguinte: o mês seguinte já tem o seu. Arquivar a reserva tira o planejado dos ciclos não
   fechados. Muda BE-052, BE-056, BE-058 e BE-059. Código: `src/modules/goals/plan.ts`.
+- **D-010 · As parcelas somam o total, e a primeira leva a diferença (BE-130).** Com o total, cada
+  parcela é o total ÷ quantidade para baixo, e a primeira leva o resto, ou o valor de
+  `first_installment_amount_cents`. Total e parcela juntos precisam bater. No `PATCH`, mudar só a
+  parcela ou só a quantidade mantém o valor das parcelas e ajusta o total do plano para a soma; para
+  redividir o mesmo total em outra quantidade, envie os dois. Planos antigos e parcelas de ciclo
+  fechado não mudam. Muda BE-080 a BE-083, BE-085, BE-086 e BE-087. Código:
+  `src/modules/installments/amounts.ts`.
+- **D-011 · Ninguém fica com parte de sinal oposto ao do valor (BE-131).** "Eu" continua com o resto
+  do arredondamento, menos quando ele tem o sinal oposto ao do valor ou quando "eu" tem 0% (ou não
+  está na regra). Nesses casos "eu" fica com 0 e a diferença vai para as outras pessoas, 1 centavo de
+  cada, da maior parte para a menor; empate segue a ordem da regra. Partes já gravadas não mudam.
+  Muda BE-045. A tabela de casos em `test/fixtures/split-cases.json` é a mesma do front. Código:
+  `splitAmount` em `src/lib/money.ts`.
 
 ## Testes
 
-`npm test` sobe **um** container `postgres:16` por execução, cria os papéis, roda as migrações e
-executa os testes contra ele. Só precisa do Docker rodando. Helpers em `test/helpers/`:
+`npm test` sobe **um** container do PostgreSQL 16 por execução, cria os papéis, roda as migrações e
+executa os testes contra ele. Só precisa do Docker rodando.
+
+As imagens (PostgreSQL e Node) vêm de `public.ecr.aws/docker/library`, o espelho das imagens oficiais
+no Amazon ECR Public, que não tem o limite de downloads do Docker Hub (BE-133). Para usar outra nos
+testes: `POSTGRES_IMAGE=postgres:16 npm test`. A única exceção é o Ryuk, que o Testcontainers usa
+para limpar containers e só existe no Docker Hub: roda na sua máquina, e no CI fica desligado
+(`TESTCONTAINERS_RYUK_DISABLED`), porque o runner é descartado no fim.
+
+Helpers em `test/helpers/`:
 
 - `db.ts`: `resetDb()` (esvazia todas as tabelas; use em `beforeEach`) e `asOwner(sql)`
   (consultas de preparação, ignoram RLS).
