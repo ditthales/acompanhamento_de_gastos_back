@@ -32,6 +32,8 @@ const booleanString = z
   .enum(['true', 'false', '1', '0'])
   .transform((value) => value === 'true' || value === '1');
 
+const smtpUrl = z.string().regex(/^smtps?:\/\/[^\s/]+/, 'deve ser uma URL smtp:// ou smtps://');
+
 const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -59,6 +61,22 @@ const envSchema = z
     DOCS_ENABLED: booleanString.optional(),
     TRUST_PROXY: booleanString.default(false),
     REGISTRATION_MODE: z.enum(['open', 'invite', 'closed']).optional(),
+    SMTP_URL: smtpUrl.optional(),
+    MAIL_FROM: z.string().regex(/@/, 'deve ter um endereço de e-mail').optional(),
+    APP_URL: z.url().optional(),
+  })
+  .superRefine((env, ctx) => {
+    // BE-146: sem envio, ninguém recupera a senha, e só se descobriria quando alguém precisasse.
+    if (env.NODE_ENV === 'production' && !env.SMTP_URL) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['SMTP_URL'],
+        message: 'obrigatória em produção',
+      });
+    }
+    if (env.SMTP_URL && !env.MAIL_FROM) {
+      ctx.addIssue({ code: 'custom', path: ['MAIL_FROM'], message: 'obrigatória com SMTP_URL' });
+    }
   })
   .transform((env) => ({
     nodeEnv: env.NODE_ENV,
@@ -80,6 +98,10 @@ const envSchema = z
     registrationMode:
       env.REGISTRATION_MODE ??
       (env.NODE_ENV === 'production' ? ('invite' as const) : ('open' as const)),
+    // BE-146: sem SMTP (fora de produção), o e-mail vai para o log ou para a memória.
+    smtp: env.SMTP_URL && env.MAIL_FROM ? { url: env.SMTP_URL, from: env.MAIL_FROM } : undefined,
+    // Endereço do app nos links. Sem ele, a primeira origem do CORS.
+    appUrl: (env.APP_URL ?? env.CORS_ORIGINS[0]!).replace(/\/$/, ''),
   }));
 
 export type Config = z.output<typeof envSchema>;

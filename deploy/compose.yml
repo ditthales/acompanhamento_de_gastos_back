@@ -56,6 +56,10 @@ services:
       TRUST_PROXY: 'true'
       # invite: conta nova só com convite (invite.sh). Para fechar de vez, REGISTRATION_MODE=closed no .env.
       REGISTRATION_MODE: ${REGISTRATION_MODE:-invite}
+      # Criada pelo setup-email.sh.
+      SMTP_URL: ${SMTP_URL:?rode o setup-email.sh}
+      MAIL_FROM: Tudo Acertado <nao-responda@tudoacertado.com.br>
+      APP_URL: https://app.tudoacertado.com.br
       DOCS_ENABLED: 'false'
       LOG_LEVEL: info
       PORT: '3000'

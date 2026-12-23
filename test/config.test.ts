@@ -47,6 +47,25 @@ describe('parseConfig', () => {
     expect(problemsOf(testEnv({ REGISTRATION_MODE: 'aberto' }))).toHaveLength(1);
   });
 
+  it('SMTP_URL é obrigatória em produção, e pede MAIL_FROM (BE-146)', () => {
+    const production = (env: object) => testEnv({ NODE_ENV: 'production', ...env });
+    expect(problemsOf(production({ SMTP_URL: undefined }))).toEqual([
+      'SMTP_URL: obrigatória em produção',
+    ]);
+    expect(problemsOf(production({ MAIL_FROM: undefined }))).toEqual([
+      'MAIL_FROM: obrigatória com SMTP_URL',
+    ]);
+    expect(problemsOf(testEnv({ SMTP_URL: 'http://x', MAIL_FROM: 'a@b.c' }))).toHaveLength(1);
+    expect(parseConfig(testEnv()).smtp).toBeUndefined();
+  });
+
+  it('APP_URL: sem ela, a primeira origem do CORS (BE-146)', () => {
+    expect(parseConfig(testEnv()).appUrl).toBe('http://localhost:5173');
+    expect(parseConfig(testEnv({ APP_URL: 'https://app.exemplo.com/' })).appUrl).toBe(
+      'https://app.exemplo.com',
+    );
+  });
+
   it('falha sem DATABASE_URL', () => {
     expect(problemsOf(testEnv({ DATABASE_URL: undefined }))).toEqual([
       'DATABASE_URL: obrigatória e não definida',

@@ -30,8 +30,7 @@ initPool(config);
 try {
   const code = await createInvite(email);
   console.log(`Convite para ${email ?? 'qualquer e-mail'}, vale ${INVITE_TTL_DAYS} dias e um uso:`);
-  // A primeira origem do CORS é o endereço do app.
-  console.log(inviteLink(config.corsOrigins[0]!, code));
+  console.log(inviteLink(config.appUrl, code));
   if (config.registrationMode === 'closed') {
     console.warn('Atenção: REGISTRATION_MODE=closed. O convite só vai valer no modo invite.');
   }

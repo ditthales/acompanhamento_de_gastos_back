@@ -35,6 +35,11 @@ sudo install -d -m 750 -o deploy -g deploy "$COMPOSE_DIR"
 echo 'CADDY_GLOBAL_OPTIONS=local_certs' | sudo -u deploy tee "$COMPOSE_DIR/.env" >/dev/null
 # Alguns runners do GitHub já usam a 443 em outro endereço local.
 echo 'PROXY_BIND=127.0.0.1:' | sudo -u deploy tee -a "$COMPOSE_DIR/.env" >/dev/null
+# O provedor de e-mail de mentira, no endereço por onde os contêineres veem esta máquina.
+gateway=$(sudo docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')
+node deploy/test/smtp-mock.mjs 2525 >"$tmp/mail" &
+trap 'kill %1' EXIT
+echo "SMTP_URL=smtp://resend:teste@$gateway:2525?tls=off" | sudo -u deploy tee -a "$COMPOSE_DIR/.env" >/dev/null
 # Sem systemd não há journal: só fora do CI.
 if [[ ! -d /run/systemd/system ]]; then
   echo 'LOG_DRIVER=json-file' | sudo -u deploy tee -a "$COMPOSE_DIR/.env" >/dev/null
@@ -84,6 +89,23 @@ grep -qi "^access-control-allow-origin: $app" "$tmp/headers" || fail 'CORS'
 web -f "${json[@]}" -H 'X-Requested-With: fetch' -b "$tmp/jar" -X POST -o /dev/null \
   -d '{}' "$api/v1/auth/refresh" || fail 'renovação da sessão'
 
+echo '== envio de e-mail'
+sudo -u deploy "$COMPOSE_DIR/send-test-email.sh" "$email" || fail 'send-test-email.sh'
+for _ in $(seq 20); do
+  if grep -q "para <$email>" "$tmp/mail"; then break; fi
+  sleep 1
+done
+grep -q "^de resend:teste para <$email>" "$tmp/mail" || fail 'o e-mail não chegou ao provedor'
+grep -q '^From: Tudo Acertado <nao-responda@tudoacertado.com.br>' "$tmp/mail" || fail 'remetente'
+env_before=$(sudo cat "$COMPOSE_DIR/.env")
+if sudo bash deploy/setup-email.sh <<<'senha errada' >/dev/null 2>&1; then fail 'aceitou uma chave inválida'; fi
+[[ $(sudo cat "$COMPOSE_DIR/.env") == "$env_before" ]] || fail 'chave inválida mudou o .env'
+# shellcheck disable=SC2024 # quem grava a saída é este usuário mesmo
+sudo bash deploy/setup-email.sh <<<'re_teste_123' >"$tmp/out" 2>&1 || fail 'setup-email.sh'
+if grep -q re_teste "$tmp/out"; then fail 'mostrou a chave'; fi
+[[ $(secret SMTP_URL) == smtp://resend:re_teste_123@smtp.resend.com:587 ]] || fail 'SMTP_URL'
+[[ $(sudo stat -c '%a %U' "$COMPOSE_DIR/.env") == '600 deploy' ]] || fail 'modo do .env depois da chave'
+
 echo '== X-Forwarded-For forjado não escapa do limite por IP'
 last=
 for i in $(seq 12); do
@@ -107,7 +129,7 @@ for name in APP_OWNER_PASSWORD POSTGRES_PASSWORD; do
   if grep -qF "$value" <<<"$api_env"; then fail "a API recebe $name"; fi
 done
 image=$(sudo docker image inspect "ghcr.io/ditthales/acompanhamento_de_gastos_back:$SHA")
-for name in APP_USER_PASSWORD APP_OWNER_PASSWORD POSTGRES_PASSWORD JWT_SECRET; do
+for name in APP_USER_PASSWORD APP_OWNER_PASSWORD POSTGRES_PASSWORD JWT_SECRET SMTP_URL; do
   if grep -qF "$(secret "$name")" <<<"$image"; then fail "$name na imagem"; fi
 done
 for role in app_owner app_user; do
@@ -122,9 +144,9 @@ if dc run --rm --no-deps -T -e MIGRATION_DATABASE_URL= migrate >/dev/null 2>&1; 
 fi
 
 echo '== instalar de novo mantém segredos e dados'
-before=$(sudo sha256sum "$COMPOSE_DIR/.env")
+before=$(sudo sort "$COMPOSE_DIR/.env")
 sudo bash deploy/install.sh "$SHA" >/dev/null
-[[ $(sudo sha256sum "$COMPOSE_DIR/.env") == "$before" ]] || fail 'o .env mudou'
+[[ $(sudo sort "$COMPOSE_DIR/.env") == "$before" ]] || fail 'o .env mudou'
 users=$(dc exec -T db psql -U postgres -d gastos -Atc 'SELECT count(*) FROM users')
 [[ $users == 1 ]] || fail "usuários depois de reinstalar: $users"
 

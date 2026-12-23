@@ -270,3 +270,42 @@ Para fechar o cadastro de vez, acrescente `REGISTRATION_MODE=closed` ao
 ```sh
 sudo -u deploy docker compose --project-directory /srv/gastos/compose up -d --no-deps api
 ```
+
+## 7. E-mail (BE-146)
+
+A API envia pelo [Resend](https://resend.com), no plano gratuito: 3.000 e-mails por mês e 100 por dia.
+
+### Ligar (uma vez, antes de publicar a versão com e-mail)
+
+1. No Resend, em Domains, adicionar `tudoacertado.com.br`, sem rastreamento de cliques e aberturas.
+2. No Registro.br, criar os registros que ele mostrar (`send`, tipos MX e TXT, e `resend._domainkey`,
+   tipo TXT) e mais este:
+
+   | Tipo | Nome     | Valor                     |
+   | ---- | -------- | ------------------------- |
+   | TXT  | `_dmarc` | `v=DMARC1; p=quarantine;` |
+
+3. Em API Keys, criar uma chave só de envio e guardá-la no servidor, que pede sem mostrar:
+
+   ```sh
+   ssh -t -i ~/.ssh/tudoacertado admin@IP 'sudo bash ~/gastos/deploy/setup-email.sh'
+   ```
+
+4. Publicar a versão e mandar um e-mail de teste:
+
+   ```sh
+   ssh -i ~/.ssh/tudoacertado admin@IP 'sudo -u deploy /srv/gastos/compose/send-test-email.sh voce@exemplo.com'
+   ```
+
+   No Gmail, "Mostrar original" precisa dizer `PASS` em SPF, DKIM e DMARC.
+
+Para trocar a chave, repita o passo 3 e recrie a API, como na seção 6.
+
+### Um e-mail não chegou
+
+```sh
+ssh -i ~/.ssh/tudoacertado admin@IP "sudo journalctl -t gastos-api --since today -o cat | grep e-mail"
+```
+
+`vai tentar de novo` e `desistindo` mostram o código de erro do provedor. Se diz `e-mail enviado`,
+procure no painel do Resend, em Emails.
