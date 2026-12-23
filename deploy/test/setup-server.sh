@@ -85,6 +85,8 @@ ports=$(in_server firewall-cmd --zone=public --list-ports | tr ' ' '\n' | sort |
 services=$(in_server firewall-cmd --zone=public --list-services)
 [[ $services == dhcpv6-client || -z $services ]] || fail "serviços abertos: $services"
 [[ $(in_server docker info -f '{{.LoggingDriver}}') == json-file ]] || fail 'log do Docker'
+# O setup-backup.sh instala os dois (BE-143).
+in_server dnf -y -q install age rclone >/dev/null || fail 'age e rclone não estão no EPEL'
 in_server docker compose version >/dev/null || fail 'sem Docker Compose'
 in_server su - deploy -c 'docker ps' >/dev/null || fail 'deploy não usa o Docker'
 if in_server su - deploy -c 'sudo -n true' 2>/dev/null; then fail 'deploy tem sudo'; fi

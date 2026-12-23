@@ -86,4 +86,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq age rclone
       - run: deploy/test/stack.sh
+      # BE-143: usa a pilha que o passo anterior deixou no ar.
+      - run: deploy/test/backup.sh

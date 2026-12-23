@@ -1,0 +1,23 @@
+# BE-143: todo dia 2, restaura a cópia mais recente do banco num PostgreSQL temporário. Se falhar, o
+# GitHub manda e-mail. Usa uma credencial que só lê e uma chave do age separada da do Thales, que dá
+# para trocar sem mexer na principal.
+name: Teste de restauração
+
+on:
+  schedule:
+    - cron: '0 12 2 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq age rclone
+      - run: deploy/test-restore.sh
+        env:
+          BACKUP_TEST_CONFIG: ${{ secrets.BACKUP_TEST_CONFIG }}
