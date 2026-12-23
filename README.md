@@ -189,6 +189,16 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   cada, da maior parte para a menor; empate segue a ordem da regra. Partes já gravadas não mudam.
   Muda BE-045. A tabela de casos em `test/fixtures/split-cases.json` é a mesma do front. Código:
   `splitAmount` em `src/lib/money.ts`.
+- **D-012 · Servidor na Hostinger, com um usuário `admin` (BE-140).** A VPS é da Hostinger (1 vCPU,
+  4 GB, AlmaLinux 9), porque o pagamento na HostGator não passou. A especificação desligava o login de
+  root e deixava só o `deploy`, sem `sudo`: ninguém conseguiria administrar o servidor. Por isso
+  existe o `admin`, que entra só por chave e tem `sudo` sem senha. O root por SSH fica recusado de
+  fora, menos para o console do painel da Hostinger, que entra por um endereço local da máquina e é o
+  acesso de emergência. Código: `deploy/setup-server.sh`.
+
+## Produção
+
+O passo a passo do servidor está em [`deploy/README.md`](deploy/README.md) (M10).
 
 ## Testes
 
