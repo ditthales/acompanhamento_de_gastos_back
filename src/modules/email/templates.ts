@@ -45,6 +45,16 @@ export const TEMPLATES = {
       'Se não foi você, peça outra troca em "Esqueci a senha" e troque também a senha deste e-mail.',
     ],
   }),
+
+  /** Aviso depois de excluir a conta (BE-150). `until` já vem como dia/mês/ano. */
+  conta_excluida: ({ until }: { until: string }): Content => ({
+    subject: 'Sua conta do Tudo Acertado foi excluída',
+    paragraphs: [
+      `A conta foi excluída, e todos os aparelhos saíram. Os dados serão apagados de vez depois de ${until}.`,
+      'Se mudou de ideia, ou se não foi você, peça a restauração até essa data a quem administra o ' +
+        'Tudo Acertado.',
+    ],
+  }),
 } satisfies Record<string, (payload: never) => Content>;
 
 export type TemplateName = keyof typeof TEMPLATES;

@@ -421,3 +421,34 @@ export async function verificationWaitSeconds(tx: Tx, userId: string): Promise<n
   );
   return rows[0]!.seconds;
 }
+
+/** Prazo para desfazer a exclusão da conta (BE-150). Depois dele, a limpeza (BE-151) apaga de vez. */
+export const DELETION_GRACE_DAYS = 30;
+
+/**
+ * Desfaz a exclusão da conta e desarquiva os espaços que ela arquivou: os que têm o `archived_at` igual
+ * ao `deleted_at` do usuário, porque nasceram na mesma transação. `false` se não há conta excluída com o
+ * e-mail, ou se o prazo passou.
+ */
+export async function restoreDeletedUser(tx: Tx, email: string): Promise<boolean> {
+  const { rows } = await tx.query<{ id: string }>(
+    `SELECT id FROM users
+      WHERE email = $1 AND deleted_at > now() - make_interval(days => $2)
+        FOR NO KEY UPDATE`,
+    [email, DELETION_GRACE_DAYS],
+  );
+  const userId = rows[0]?.id;
+  if (!userId) return false;
+
+  // O RLS só deixa o dono mexer no espaço.
+  await tx.query(`SELECT set_config('app.user_id', $1::text, true)`, [userId]);
+  await tx.query(
+    `UPDATE workspaces w SET archived_at = NULL
+       FROM users u, workspace_members m
+      WHERE u.id = $1 AND w.archived_at = u.deleted_at
+        AND m.workspace_id = w.id AND m.user_id = u.id AND m.role = 'owner'`,
+    [userId],
+  );
+  await tx.query('UPDATE users SET deleted_at = NULL WHERE id = $1', [userId]);
+  return true;
+}
