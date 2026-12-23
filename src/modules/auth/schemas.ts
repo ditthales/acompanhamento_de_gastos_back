@@ -108,14 +108,21 @@ export const ForgotPasswordBody = z
   .strictObject({ email: LoginBody.shape.email })
   .meta({ examples: [{ email: 'ana@exemplo.com' }] });
 
+const LinkToken = str()
+  .trim()
+  .min(1, 'must be at least 1 character')
+  .max(200, 'must be at most 200 characters')
+  .describe('O que vem depois de `#token=` no link do e-mail.');
+
+/** Confirmação do e-mail pelo link (BE-148). */
+export const VerifyEmailBody = z
+  .strictObject({ token: LinkToken })
+  .meta({ examples: [{ token: 'nT3v0m1Q2k8bW5yR7cXzL9pHs4fJ6gDaE0uVtYiOqMw' }] });
+
 /** Troca da senha pelo link (BE-147). */
 export const ResetPasswordBody = z
   .strictObject({
-    token: str()
-      .trim()
-      .min(1, 'must be at least 1 character')
-      .max(200, 'must be at most 200 characters')
-      .describe('O que vem depois de `#token=` no link do e-mail.'),
+    token: LinkToken,
     new_password: NewPassword,
   })
   .meta({
@@ -135,6 +142,7 @@ const USER_EXAMPLE = {
   display_name: 'Ana',
   locale: 'pt-BR',
   timezone: 'America/Sao_Paulo',
+  email_verified_at: '2026-12-23T15:04:05.000Z',
 };
 
 /** Perfil do usuário logado (também o corpo de `GET /v1/me`, BE-015). */
@@ -145,8 +153,14 @@ export const User = z
     display_name: z.string(),
     locale: z.string(),
     timezone: z.string(),
+    email_verified_at: z.iso
+      .datetime({ offset: true })
+      .nullable()
+      .describe('Quando o e-mail foi confirmado. `null` se ainda não foi.'),
   })
   .meta({ id: 'User', description: 'Usuário logado.', examples: [USER_EXAMPLE] });
+
+export type UserBody = z.output<typeof User>;
 
 /** Resposta de cadastro e login (BE-011, BE-012). O refresh token vai só no cookie. */
 export const AuthSession = z

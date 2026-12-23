@@ -7,6 +7,7 @@ export interface UserRow {
   display_name: string;
   locale: string;
   timezone: string;
+  email_verified_at: Date | null;
 }
 
 /**
@@ -42,22 +43,22 @@ export async function insertSignupInvite(
 }
 
 /**
- * Marca o convite como usado e devolve o id, ou nada se ele não existe, venceu, já foi usado ou é de
+ * Marca o convite como usado e devolve o id e se ele era preso ao e-mail, ou nada se ele não existe, venceu, já foi usado ou é de
  * outro e-mail. Duas chamadas simultâneas se enfileiram na linha, e a segunda já o vê usado.
  */
 export async function useSignupInvite(
   tx: Tx,
   codeHash: Buffer,
   email: string,
-): Promise<string | undefined> {
-  const { rows } = await tx.query<{ id: string }>(
+): Promise<{ id: string; email_bound: boolean } | undefined> {
+  const { rows } = await tx.query<{ id: string; email_bound: boolean }>(
     `UPDATE signup_invites SET used_at = now()
       WHERE code_hash = $1 AND used_at IS NULL AND expires_at > now()
         AND (email IS NULL OR email = $2)
-      RETURNING id`,
+      RETURNING id, email IS NOT NULL AS email_bound`,
     [codeHash, email],
   );
-  return rows[0]?.id;
+  return rows[0];
 }
 
 /** Quem se cadastrou com o convite. */
@@ -68,7 +69,7 @@ export async function setSignupInviteUser(tx: Tx, inviteId: string, userId: stri
 /** Perfil público do usuário (o mesmo formato de `GET /v1/me`). */
 export async function findUserById(tx: Tx, userId: string): Promise<UserRow | undefined> {
   const { rows } = await tx.query<UserRow>(
-    `SELECT id, email::text AS email, display_name, locale, timezone
+    `SELECT id, email::text AS email, display_name, locale, timezone, email_verified_at
        FROM users WHERE id = $1 AND deleted_at IS NULL`,
     [userId],
   );
@@ -81,7 +82,8 @@ export async function findLoginByEmail(
   email: string,
 ): Promise<(UserRow & { password_hash: string }) | undefined> {
   const { rows } = await tx.query<UserRow & { password_hash: string }>(
-    `SELECT u.id, u.email::text AS email, u.display_name, u.locale, u.timezone, a.password_hash
+    `SELECT u.id, u.email::text AS email, u.display_name, u.locale, u.timezone,
+            u.email_verified_at, a.password_hash
        FROM users u JOIN auth_credentials a ON a.user_id = u.id
       WHERE u.email = $1 AND u.deleted_at IS NULL`,
     [email],
@@ -372,4 +374,50 @@ export async function markUserTokenUsed(tx: Tx, id: string): Promise<boolean> {
     [id],
   );
   return rowCount === 1;
+}
+
+/** Marca o e-mail como confirmado, se ainda não estava. */
+export async function setEmailVerified(tx: Tx, userId: string): Promise<void> {
+  await tx.query(
+    'UPDATE users SET email_verified_at = now() WHERE id = $1 AND email_verified_at IS NULL',
+    [userId],
+  );
+}
+
+/**
+ * Link de confirmação pelo hash, valendo ou não, e se o e-mail do usuário já está confirmado. Trava as
+ * duas linhas: de dois cliques simultâneos, o segundo já vê o e-mail confirmado pelo primeiro.
+ */
+export async function findVerificationForUpdate(
+  tx: Tx,
+  tokenHash: Buffer,
+): Promise<{ id: string; user_id: string; verified: boolean } | undefined> {
+  const { rows } = await tx.query<{ id: string; user_id: string; verified: boolean }>(
+    `SELECT t.id, t.user_id, u.email_verified_at IS NOT NULL AS verified
+       FROM user_tokens t JOIN users u ON u.id = t.user_id
+      WHERE t.token_hash = $1 AND t.purpose = 'email_verification' AND u.deleted_at IS NULL
+        FOR NO KEY UPDATE OF t, u`,
+    [tokenHash],
+  );
+  return rows[0];
+}
+
+/**
+ * Segundos até o usuário poder pedir outro link de confirmação, ou `0`: 1 minuto depois do último e no
+ * máximo 5 reenvios em 24 horas. O link do cadastro conta só no minuto: ele nasce na mesma transação do
+ * usuário, então tem o mesmo `created_at`.
+ */
+export async function verificationWaitSeconds(tx: Tx, userId: string): Promise<number> {
+  const { rows } = await tx.query<{ seconds: number }>(
+    `SELECT ceil(greatest(0,
+              extract(epoch FROM max(t.created_at) + interval '1 minute' - now()),
+              extract(epoch FROM
+                (array_agg(t.created_at ORDER BY t.created_at DESC)
+                   FILTER (WHERE t.created_at > u.created_at))[5] + interval '1 day' - now())
+            ))::int AS seconds
+       FROM user_tokens t JOIN users u ON u.id = t.user_id
+      WHERE t.user_id = $1 AND t.purpose = 'email_verification'`,
+    [userId],
+  );
+  return rows[0]!.seconds;
 }

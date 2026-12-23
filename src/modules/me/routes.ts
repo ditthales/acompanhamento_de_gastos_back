@@ -1,8 +1,10 @@
 // Registra as rotas no Fastify: papel mínimo, schemas e chamada ao serviço. Sem SQL.
 import type { FastifyPluginCallback } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { z } from 'zod';
 import { withUserTx } from '../../db/tx.js';
 import { errorResponses } from '../../lib/schemas.js';
+import { resendVerification } from '../auth/email-verification.js';
 import { User } from '../auth/schemas.js';
 import { Me, UpdateMeBody } from './schemas.js';
 import * as service from './service.js';
@@ -49,6 +51,28 @@ export const meRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       },
     },
     (req) => service.updateMe(req.user, req.body),
+  );
+
+  app.post(
+    '/v1/me/email/resend',
+    {
+      schema: {
+        summary: 'Reenviar a confirmação do e-mail',
+        description:
+          'Manda outro link de confirmação e cancela o anterior. Limite de 1 por minuto (contando o ' +
+          'do cadastro) e 5 reenvios em 24 horas: acima disso, `429 RATE_LIMITED`, com `Retry-After`. ' +
+          'E-mail já confirmado: `204`, sem enviar.',
+        tags: ['me'],
+        response: {
+          204: z.null().describe('Link a caminho, ou e-mail já confirmado.'),
+          ...errorResponses(401, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      await withUserTx(req.user.id, (tx) => resendVerification(tx, app.config.appUrl, req.user.id));
+      return reply.code(204).send(null);
+    },
   );
 
   done();

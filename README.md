@@ -103,6 +103,9 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   `/redefinir-senha#token=…`, que vale 1 hora e um uso (`user_tokens`, só o hash), e responde antes de
   consultar o banco, para o tempo não revelar quem tem conta. `POST /v1/auth/password/reset` grava a
   senha, encerra todas as sessões e avisa por e-mail. Um access token já emitido ainda vale até 15 min.
+- **Confirmar o e-mail** (BE-148): o cadastro manda o link `/confirmar-email#token=…`, que vale 3 dias.
+  Quem não confirma usa o app normalmente (`email_verified_at` em `GET /v1/me`). Convite preso ao e-mail
+  e troca de senha pelo link também confirmam.
 - **E-mail** (BE-146): quem precisa mandar um chama `enqueueEmail(tx, …)`, que o grava em
   `email_outbox` na mesma transação da ação. A API envia a cada 10 s, com até 5 tentativas em cerca de
   7 h, e apaga o conteúdo depois. Os modelos ficam em `src/modules/email/templates.ts`. Sem `SMTP_URL`,
@@ -119,6 +122,7 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
     `src/plugins/rate-limit.ts` no `config.rateLimit` da rota). Igual em `/v1/auth/password/reset`.
   - `POST /v1/auth/password/forgot`: 10 por hora por IP e 3 por hora por conta. Este último conta no
     banco e não aparece na resposta.
+  - `POST /v1/me/email/resend`: 1 por minuto e 5 por dia por conta, também no banco.
   - 5 falhas seguidas de login do mesmo e-mail bloqueiam o e-mail por 15 min
     (`app.loginLockout`, `src/modules/auth/lockout.ts`).
 - **Senhas** (Argon2id): conferidas e geradas sem conexão do banco, com no máximo 4 cálculos ao

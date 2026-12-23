@@ -27,6 +27,16 @@ export const TEMPLATES = {
     action: { label: 'Criar senha nova', url: link },
   }),
 
+  /** Link para confirmar o e-mail (BE-148). */
+  confirmar_email: ({ link }: { link: string }): Content => ({
+    subject: 'Confirme seu e-mail no Tudo Acertado',
+    paragraphs: [
+      'Confirme que este e-mail é seu. É por ele que você recupera a conta se esquecer a senha.',
+      'O link vale por 3 dias. Se você não criou uma conta, ignore este e-mail.',
+    ],
+    action: { label: 'Confirmar e-mail', url: link },
+  }),
+
   /** Aviso depois da troca pelo link (BE-147). */
   senha_alterada: (): Content => ({
     subject: 'A senha do Tudo Acertado foi trocada',

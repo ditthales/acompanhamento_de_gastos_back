@@ -83,6 +83,7 @@ describe('POST /v1/auth/register (BE-011)', () => {
         display_name: 'Ana',
         locale: 'pt-BR',
         timezone: 'America/Sao_Paulo',
+        email_verified_at: null,
       },
       default_workspace_id: expect.stringMatching(UUID) as string,
     });

@@ -50,6 +50,7 @@ export const Me = User.extend({
       display_name: 'Ana',
       locale: 'pt-BR',
       timezone: 'America/Sao_Paulo',
+      email_verified_at: null,
       workspaces: [WORKSPACE_EXAMPLE],
       default_workspace_id: WORKSPACE_EXAMPLE.id,
     },

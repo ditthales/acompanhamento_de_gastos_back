@@ -1,19 +1,12 @@
 // Só SQL. Funções pequenas, nomeadas pelo que fazem.
 import type { Tx } from '../../db/tx.js';
+import type { UserRow } from '../auth/repository.js';
 import type { WorkspaceMembershipBody } from './schemas.js';
 
-export interface ProfileRow {
-  id: string;
-  email: string;
-  display_name: string;
-  locale: string;
-  timezone: string;
-}
-
 /** Perfil do usuário da transação (`current_app_user()`). */
-export async function findCurrentUser(tx: Tx): Promise<ProfileRow | undefined> {
-  const { rows } = await tx.query<ProfileRow>(
-    `SELECT id, email::text AS email, display_name, locale, timezone
+export async function findCurrentUser(tx: Tx): Promise<UserRow | undefined> {
+  const { rows } = await tx.query<UserRow>(
+    `SELECT id, email::text AS email, display_name, locale, timezone, email_verified_at
        FROM users WHERE id = current_app_user()`,
   );
   return rows[0];
@@ -45,14 +38,15 @@ export async function updateCurrentUser(
     locale?: string | undefined;
     timezone?: string | undefined;
   },
-): Promise<ProfileRow | undefined> {
-  const { rows } = await tx.query<ProfileRow>(
+): Promise<UserRow | undefined> {
+  const { rows } = await tx.query<UserRow>(
     `UPDATE users
         SET display_name = coalesce($1, display_name),
             locale       = coalesce($2, locale),
             timezone     = coalesce($3, timezone)
       WHERE id = current_app_user()
-  RETURNING id, email::text AS email, display_name, locale, timezone`,
+  RETURNING id, email::text AS email, display_name, locale, timezone,
+            email_verified_at`,
     [fields.display_name ?? null, fields.locale ?? null, fields.timezone ?? null],
   );
   return rows[0];
