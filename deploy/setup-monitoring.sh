@@ -27,7 +27,7 @@ SystemMaxUse=2G
 CONF
 systemctl restart systemd-journald
 
-install -m 600 -o deploy -g deploy /dev/stdin "$COMPOSE_DIR/monitor.env" <<<"HEALTHCHECK_URL='$url'"
+sudo -u deploy bash -c 'umask 077; rm -f "$1"; cat >"$1"' _ "$COMPOSE_DIR/monitor.env" <<<"HEALTHCHECK_URL='$url'"
 
 # Pelo bash, e não direto: com SELinux, o systemd não executa arquivos de /srv.
 cat >/etc/systemd/system/gastos-monitor.service <<UNIT
