@@ -1,7 +1,10 @@
 name: CI
 
+# As branches de issue rodam só pelo PR. Rodar também no push dobrava os downloads de imagens, e o
+# registro recusava alguns (`Data limit exceeded`).
 on:
   push:
+    branches: [main, dev]
   pull_request:
 
 concurrency:

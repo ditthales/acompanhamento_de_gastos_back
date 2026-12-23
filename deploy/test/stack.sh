@@ -33,7 +33,10 @@ sudo usermod -aG docker deploy
 sudo install -d -m 755 -o deploy -g deploy /srv/gastos /srv/gastos/app
 sudo install -d -m 750 -o deploy -g deploy "$COMPOSE_DIR"
 echo 'CADDY_GLOBAL_OPTIONS=local_certs' | sudo -u deploy tee "$COMPOSE_DIR/.env" >/dev/null
-sudo bash deploy/install.sh "$SHA"
+sudo bash deploy/install.sh "$SHA" || {
+  sudo ss -ltnp '( sport = :80 or sport = :443 )' >&2
+  fail 'instalação'
+}
 [[ $(sudo stat -c '%a %U' "$COMPOSE_DIR/.env") == '600 deploy' ]] || fail 'modo do .env'
 sudo cp "$COMPOSE_DIR/caddy-data/caddy/pki/authorities/local/root.crt" "$tmp/ca.crt"
 sudo chmod 644 "$tmp/ca.crt"
