@@ -285,9 +285,10 @@ for request in '' 'publish abc' "publish $six; id" "deploy $six" 'bash -i'; do
 done
 
 echo '-- o proxy não mostra a versão nova: o link volta'
-dc stop proxy >/dev/null 2>&1
+# Sem o Compose, que ao ligar confere também o `migrate`, já terminado.
+sudo docker stop gastos-proxy-1 >/dev/null
 if publish "$six" >"$tmp/out" 2>&1; then fail 'aceitou sem o proxy responder'; fi
-dc start proxy >/dev/null 2>&1
+sudo docker start gastos-proxy-1 >/dev/null
 for _ in $(seq 20); do
   if app_version >/dev/null; then break; fi
   sleep 1
