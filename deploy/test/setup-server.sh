@@ -66,7 +66,10 @@ echo "pedido: $SSH_ORIGINAL_COMMAND"
 SH
 KEY=$tmp/deploy
 [[ $(ssh_as deploy 'cat /etc/passwd') == 'pedido: cat /etc/passwd' ]] || fail 'a chave roda outro comando'
-[[ $(ssh_as deploy -tt </dev/null 2>/dev/null | tr -d '\r') == 'pedido: ' ]] || fail 'a chave abre um terminal'
+output=$(ssh_as deploy <<<'id' 2>&1 || true)
+[[ $output == 'pedido: ' ]] || fail "sem comando, a chave abre um shell: $output"
+output=$(ssh_as deploy -tt </dev/null 2>&1 || true)
+grep -q 'PTY allocation request failed' <<<"$output" || fail "a chave abre um terminal: $output"
 if ssh_as admin true 2>/dev/null; then fail 'a chave de deploy entra como admin'; fi
 KEY=
 
