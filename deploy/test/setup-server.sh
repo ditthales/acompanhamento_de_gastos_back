@@ -60,8 +60,10 @@ ssh-keygen -q -t ed25519 -N '' -C github-actions -f "$tmp/deploy"
 in_server sh -c 'cat > /root/set-deploy-key.sh' <set-deploy-key.sh
 if in_server bash /root/set-deploy-key.sh <<<'command="x" ssh-ed25519 AAAA'; then fail 'aceitou opções na chave'; fi
 in_server bash /root/set-deploy-key.sh <"$tmp/deploy.pub"
-in_server sh -c 'printf "#!/bin/sh\necho \"pedido: \$SSH_ORIGINAL_COMMAND\"\n" > /srv/gastos/compose/deploy.sh
-  chown deploy /srv/gastos/compose/deploy.sh; chmod 755 /srv/gastos/compose/deploy.sh'
+in_server sh -c 'cat > /srv/gastos/compose/deploy.sh && chmod 755 /srv/gastos/compose/deploy.sh' <<'SH'
+#!/bin/sh
+echo "pedido: $SSH_ORIGINAL_COMMAND"
+SH
 cp "$tmp/key" "$tmp/admin-key" && cp "$tmp/deploy" "$tmp/key"
 [[ $(ssh_as deploy 'cat /etc/passwd') == 'pedido: cat /etc/passwd' ]] || fail 'a chave roda outro comando'
 [[ $(ssh_as deploy -tt </dev/null 2>/dev/null | tr -d '\r') == 'pedido: ' ]] || fail 'a chave abre um terminal'
