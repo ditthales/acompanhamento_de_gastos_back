@@ -77,8 +77,14 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   em `request_id` nos erros e em `reqId` nos logs.
 - **Logs** em JSON (pino), uma linha `request completed` por requisição com `route`, `status`,
   `ms`, `reqId` e `user_id`. Nunca vão para o log: corpo de requisição ou resposta (senhas e
-  valores financeiros), `Authorization`, cookies e a query string de `/v1/auth/*`. Em
-  desenvolvimento, num terminal, `npm run dev` usa o `pino-pretty`.
+  valores financeiros), `Authorization`, cookies, query string (a busca `?q=` traz descrições) e os
+  valores que o PostgreSQL põe nos erros (`logError` em `src/lib/logging.ts`). Em desenvolvimento,
+  num terminal, `npm run dev` usa o `pino-pretty`. Em produção ficam 14 dias, e o
+  [`logs.sh`](deploy/README.md#5-monitoramento-e-logs-be-144) acha uma requisição pelo id.
+- **Erros do navegador** (BE-144): `POST /v1/client-errors`, público, vai só para o log, em `warn`.
+  Responde sempre `204`, mesmo quando descarta (corpo acima de 8 KB, inválido, ou mais de 10 por
+  minuto por IP). E-mail, token, valor em reais e query string que vierem no texto são trocados
+  (`src/lib/scrub.ts`).
 - **CORS**: só as origens de `CORS_ORIGINS`, com credenciais (cookie de refresh).
 - **Cabeçalhos de segurança**: `@fastify/helmet` com os padrões.
 - **Sessão (BE-011 a BE-013)**: access token de 15 min no `Authorization` e refresh token de 30
@@ -203,6 +209,11 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   porque publica a API, então isso não abre um acesso novo relevante. Destino: Backblaze B2, que
   aceita credencial que só grava. Arquivo vencido ainda fica 30 dias antes de ser apagado. Código:
   `deploy/backup.sh`, `deploy/restore.sh` e `.github/workflows/restore-test.yml`.
+- **D-014 · Monitor externo no UptimeRobot, e certificado conferido pelo servidor (BE-144).** O
+  UptimeRobot confere a cada 5 minutos, no plano gratuito. Ele não deixa escolher avisar só depois de
+  2 falhas, então o aviso pode vir na primeira. O aviso de certificado perto de vencer é pago lá, por
+  isso o próprio servidor confere o certificado e o disco de hora em hora, e avisa pelo Healthchecks.
+  Código: `deploy/check-server.sh` e `deploy/setup-monitoring.sh`.
 
 ## Produção
 

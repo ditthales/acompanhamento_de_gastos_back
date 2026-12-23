@@ -8,7 +8,7 @@ import { LoginLockout } from '../modules/auth/lockout.js';
 export const GLOBAL_RATE_LIMIT_MAX = 300;
 
 /**
- * Limite de `POST /v1/auth/login` e `POST /v1/auth/register`: 10 por minuto por IP, contado no
+ * Limite de `POST /v1/auth/login`, `POST /v1/auth/register` e `POST /v1/client-errors`: 10 por minuto por IP, contado no
  * `onRequest` (antes de validar o corpo e de tocar no banco). Use na rota:
  *
  * ```ts

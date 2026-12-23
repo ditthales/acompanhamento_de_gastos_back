@@ -33,6 +33,10 @@ sudo usermod -aG docker deploy
 sudo install -d -m 755 -o deploy -g deploy /srv/gastos /srv/gastos/app
 sudo install -d -m 750 -o deploy -g deploy "$COMPOSE_DIR"
 echo 'CADDY_GLOBAL_OPTIONS=local_certs' | sudo -u deploy tee "$COMPOSE_DIR/.env" >/dev/null
+# Sem systemd não há journal: só fora do CI.
+if [[ ! -d /run/systemd/system ]]; then
+  echo 'LOG_DRIVER=json-file' | sudo -u deploy tee -a "$COMPOSE_DIR/.env" >/dev/null
+fi
 sudo bash deploy/install.sh "$SHA" || {
   sudo ss -ltnp '( sport = :80 or sport = :443 )' >&2
   fail 'instalação'
