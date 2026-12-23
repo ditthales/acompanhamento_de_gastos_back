@@ -190,7 +190,11 @@ setup_firewall() {
 
 setup_fail2ban() {
   log 'fail2ban'
-  install_packages epel-release
+  if ! rpm -q epel-release >/dev/null 2>&1; then
+    install_packages epel-release
+    # O EPEL traz uma versão mais nova dele mesmo, que senão só entraria na execução seguinte.
+    dnf -y -q upgrade epel-release
+  fi
   install_packages fail2ban-server fail2ban-firewalld
   if write_file /etc/fail2ban/jail.d/10-gastos.local 644 <<CONF; then
 [sshd]
