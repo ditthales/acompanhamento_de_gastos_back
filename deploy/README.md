@@ -113,7 +113,7 @@ sudo -u deploy docker compose --project-directory /srv/gastos/compose logs --tai
 Cada merge na `main` publica a API sozinho, depois que o CI passa
 ([`deploy.yml`](../.github/workflows/deploy.yml)):
 
-1. O GitHub gera a imagem, com o commit como nome, e envia para o GHCR (privado).
+1. O GitHub gera a imagem, com o commit como nome, e envia para o GHCR (público, como o repositório).
 2. Chama o `deploy.sh` no servidor por SSH, só com o commit e um token que vale durante o job.
 3. O `deploy.sh` baixa a imagem, copia dela a configuração da versão, faz o backup (BE-143), roda as
    migrações, troca a API e confere o `/health`.

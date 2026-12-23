@@ -69,6 +69,9 @@ extract_files() {
   docker cp -q "$container:/app/deploy/." "$TMP/new" || true
   docker rm "$container" >/dev/null
   [[ -f $TMP/new/compose.yml ]] || die 'a imagem não traz os arquivos de deploy'
+  # A lista é a da versão nova: com a daqui, um arquivo recém-criado só chegaria no deploy seguinte.
+  # shellcheck source=/dev/null
+  source <(sed -n '/^FILES=(/,/)$/p' "$TMP/new/deploy.sh")
 }
 
 # `--no-deps`: as migrações já rodaram, e na volta não devem rodar de novo.
