@@ -16,6 +16,7 @@ import { categoryRoutes } from './modules/categories/routes.js';
 import { clientErrorRoutes } from './modules/client-errors/routes.js';
 import { cycleRoutes } from './modules/cycles/routes.js';
 import emailPlugin from './modules/email/plugin.js';
+import { exportRoutes } from './modules/export/routes.js';
 import { goalRoutes } from './modules/goals/routes.js';
 import { healthRoutes } from './modules/health/routes.js';
 import { installmentRoutes } from './modules/installments/routes.js';
@@ -105,6 +106,9 @@ export async function buildApp(config: Config, options: BuildAppOptions = {}) {
 
   // BE-020 e BE-021: /v1/workspaces e {ws}.
   await app.register(workspaceRoutes);
+
+  // BE-149: {ws}/export.
+  await app.register(exportRoutes);
 
   // BE-023: {ws}/people.
   await app.register(peopleRoutes);

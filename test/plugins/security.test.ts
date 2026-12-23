@@ -27,7 +27,7 @@ describe('CORS (BE-010)', () => {
       expect(res.headers['access-control-allow-origin']).toBe(origin);
       expect(res.headers['access-control-allow-credentials']).toBe('true');
       expect(res.headers['access-control-expose-headers']).toBe(
-        'X-Request-Id, Location, Retry-After',
+        'X-Request-Id, Location, Retry-After, Content-Disposition',
       );
     }
   });

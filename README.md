@@ -111,6 +111,10 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   7 h, e apaga o conteúdo depois. Os modelos ficam em `src/modules/email/templates.ts`. Sem `SMTP_URL`,
   o e-mail sai no log; em produção ela é obrigatória. Na dúvida se um e-mail saiu, ele vai de novo com
   o mesmo id, e o provedor descarta o repetido.
+- **Exportar os dados** (BE-149): `GET {ws}/export` baixa o espaço em JSON, ou os lançamentos em CSV. O
+  arquivo sai em partes, de uma transação `snapshot` com cursor (`src/db/cursor.ts`), e no máximo 2 saem
+  ao mesmo tempo. Tabela nova com `workspace_id` precisa entrar em `EXPORTED_TABLES`
+  (`src/modules/export/repository.ts`): um teste cobra.
 - **Requisito de implantação**: por causa do `SameSite=Strict`, o app e a API precisam ficar no
   **mesmo site** (mesmo domínio registrável, por exemplo `app.tudoacertado.com.br` e
   `api.tudoacertado.com.br`, com `COOKIE_DOMAIN=tudoacertado.com.br`). Em domínios
@@ -122,6 +126,7 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
     `src/plugins/rate-limit.ts` no `config.rateLimit` da rota). Igual em `/v1/auth/password/reset`.
   - `POST /v1/auth/password/forgot`: 10 por hora por IP e 3 por hora por conta. Este último conta no
     banco e não aparece na resposta.
+  - `GET {ws}/export`: 5 por hora por usuário.
   - `POST /v1/me/email/resend`: 1 por minuto e 5 por dia por conta, também no banco.
   - 5 falhas seguidas de login do mesmo e-mail bloqueiam o e-mail por 15 min
     (`app.loginLockout`, `src/modules/auth/lockout.ts`).

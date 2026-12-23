@@ -10,6 +10,7 @@ import type { Role } from '../src/plugins/workspace.js';
 export const ROUTE_ROLES: Record<string, Role> = {
   'GET {ws}': 'viewer',
   'PATCH {ws}': 'owner',
+  'GET {ws}/export': 'owner',
   'GET {ws}/people': 'viewer',
   'POST {ws}/people': 'editor',
   'PATCH {ws}/people/:id': 'editor',
