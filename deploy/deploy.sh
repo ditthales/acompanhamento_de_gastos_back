@@ -40,6 +40,14 @@ copy_files() {
     [[ $file != *.sh ]] || mode=755
     install -D -m "$mode" "$1/$file" "$2/$file" || return 1
   done
+  if [[ $2 == . ]]; then relabel; fi
+}
+
+# Com SELinux, o `install` põe no arquivo a etiqueta padrão da pasta, e o proxy, que já está rodando,
+# perde o acesso a ele. O `:z` do Compose só etiqueta quando o contêiner é criado.
+relabel() {
+  if ! command -v selinuxenabled >/dev/null || ! selinuxenabled; then return 0; fi
+  chcon -R -t container_file_t -l s0 caddy caddy-data caddy-config
 }
 
 pull() {

@@ -27,7 +27,7 @@ if ! docker image inspect "$IMAGE:$SHA" >/dev/null 2>&1; then
 fi
 
 for dir in caddy caddy-data caddy-config; do
-  install -d -m 750 -o deploy -g deploy "$COMPOSE_DIR/$dir"
+  [[ -d $COMPOSE_DIR/$dir ]] || install -d -m 750 -o deploy -g deploy "$COMPOSE_DIR/$dir"
 done
 install -m 755 -o deploy -g deploy "$SRC/deploy/deploy.sh" "$COMPOSE_DIR/deploy.sh"
 
