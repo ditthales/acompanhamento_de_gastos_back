@@ -14,7 +14,7 @@ REGISTRY_USER=ditthales
 KEEP_IMAGES=5
 WAIT_SECONDS=60
 # Vêm de dentro da imagem (/app/deploy), então cada versão traz a própria configuração.
-FILES=(compose.yml init.sql caddy/Caddyfile init-secrets.sh deploy.sh)
+FILES=(compose.yml init.sql caddy/Caddyfile init-secrets.sh deploy.sh backup.sh restore.sh)
 
 TMP=
 trap '[[ -z $TMP ]] || rm -rf "$TMP"' EXIT
@@ -138,10 +138,10 @@ main() {
   mkdir "$TMP/old"
   copy_files . "$TMP/old"
 
-  # Chega com a BE-143.
+  # O backup.sh só não existe na primeira versão que o traz (BE-143).
   if [[ -n $previous && -x ./backup.sh ]]; then
     log 'Backup'
-    ./backup.sh || die 'o backup falhou; nada mudou'
+    ./backup.sh local || die 'o backup falhou; nada mudou'
   fi
 
   if ! publish "$sha"; then

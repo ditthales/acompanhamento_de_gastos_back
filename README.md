@@ -196,6 +196,14 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   fora, menos para o console do painel da Hostinger, que entra por um endereço local da máquina e é o
   acesso de emergência. Código: `deploy/setup-server.sh`.
 
+- **D-013 · Teste mensal de restauração no GitHub, com chave própria (BE-143).** As cópias são
+  criptografadas para duas chaves do `age`: a principal, que fica só com o Thales, e outra só para o
+  teste mensal, guardada como segredo do GitHub junto com uma credencial que só lê o bucket. A
+  segunda pode ser trocada sem mexer na primeira. Quem controla o GitHub já conseguiria ler o banco,
+  porque publica a API, então isso não abre um acesso novo relevante. Destino: Backblaze B2, que
+  aceita credencial que só grava. Arquivo vencido ainda fica 30 dias antes de ser apagado. Código:
+  `deploy/backup.sh`, `deploy/restore.sh` e `.github/workflows/restore-test.yml`.
+
 ## Produção
 
 O passo a passo do servidor está em [`deploy/README.md`](deploy/README.md) (M10).
