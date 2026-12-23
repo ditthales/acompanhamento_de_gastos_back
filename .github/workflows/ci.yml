@@ -67,3 +67,12 @@ jobs:
           name: openapi
           path: openapi.json
           if-no-files-found: error
+
+  # BE-140: scripts de produção (deploy/), testados num AlmaLinux 9 com systemd.
+  deploy-scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck deploy/*.sh deploy/test/*.sh
+      - run: deploy/test/setup-server.sh
