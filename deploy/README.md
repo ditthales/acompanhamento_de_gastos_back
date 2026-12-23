@@ -153,6 +153,27 @@ Em Settings → Secrets and variables → Actions, no repositório do back:
 | `DEPLOY_PORT`        | `22`                                          |
 | `DEPLOY_KNOWN_HOSTS` | A saída de `ssh-keygen -F IP \| grep -v '^#'` |
 
+### Publicar o app (BE-154)
+
+O repositório do front tem o próprio workflow e a própria chave, que só chama o `publish-front.sh`. Ele
+recebe o build, guarda em `/srv/gastos/app/releases/<commit>`, troca o link `current` de uma vez e
+confere o `version.json` pelo proxy. Se não aparecer a versão nova, o link volta.
+
+- Ficam guardadas a versão no ar e as 3 anteriores. Os arquivos de `assets/` de todas elas continuam
+  disponíveis, para quem está com o app aberto durante a publicação.
+- Mudou o contrato da API? Publique o back antes.
+- Voltar uma versão: no repositório do front, Actions → Deploy → Run workflow, com o commit.
+
+Para configurar a chave (uma vez), no seu computador:
+
+```sh
+ssh-keygen -t ed25519 -N '' -C github-actions-front -f ~/.ssh/tudoacertado_front
+ssh -i ~/.ssh/tudoacertado admin@IP 'sudo bash ~/gastos/deploy/set-deploy-key.sh app' < ~/.ssh/tudoacertado_front.pub
+```
+
+Os segredos são os mesmos quatro da tabela acima, cadastrados no repositório do front, com
+`DEPLOY_SSH_KEY` sendo o conteúdo de `~/.ssh/tudoacertado_front`.
+
 ## 4. Backup (BE-143)
 
 Todo dia às 3h30 o servidor gera uma cópia do banco, criptografa com o `age` e envia ao Backblaze B2.

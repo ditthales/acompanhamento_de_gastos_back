@@ -11,10 +11,19 @@ api.tudoacertado.com.br {
 app.tudoacertado.com.br {
 	root * /srv/app/current
 	encode zstd gzip
-	header Strict-Transport-Security "max-age=31536000"
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		# `unsafe-inline` só nos estilos: o Mantine cria <style> em tempo de execução.
+		Content-Security-Policy "default-src 'self'; connect-src 'self' https://api.tudoacertado.com.br; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		X-Robots-Tag noindex
+	}
 
 	# Nome com hash: nunca muda. Se o arquivo não existe é 404, e não o index.html guardado por um ano.
+	# Fora de `current`, para quem está com uma versão anterior aberta ainda achar os arquivos dela.
 	handle /assets/* {
+		root * /srv/app
 		@exists file
 		header @exists Cache-Control "public, max-age=31536000, immutable"
 		file_server

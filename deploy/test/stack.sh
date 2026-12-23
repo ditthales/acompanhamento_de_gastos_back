@@ -227,5 +227,74 @@ echo '-- republicar a anterior, com o banco já à frente'
 remote "deploy $SHA" >"$tmp/out" 2>&1 || { cat "$tmp/out"; fail 'republicar'; }
 [[ $(version) == "${SHA:0:12}" ]] || fail 'a versão anterior não voltou'
 
+echo '== publicar o app (BE-154)'
+# build <sha> [comando]: um build de mentira, com um arquivo comum a todas as versões e um só dela.
+build() {
+  rm -rf "$tmp/dist"
+  mkdir -p "$tmp/dist/assets"
+  echo "<title>Tudo Acertado</title>$1" >"$tmp/dist/index.html"
+  echo "{\"version\":\"$1\"}" >"$tmp/dist/version.json"
+  echo comum >"$tmp/dist/assets/comum.js"
+  echo "$1" >"$tmp/dist/assets/index-${1:0:4}.js"
+  if [[ -n ${2:-} ]]; then (cd "$tmp/dist" && eval "$2"); fi
+}
+app_remote() {
+  tar cz -C "$tmp/dist" . | sudo -u deploy env SSH_ORIGINAL_COMMAND="$1" "$COMPOSE_DIR/publish-front.sh"
+}
+publish() { build "$1" "${2:-}" && app_remote "publish $1"; }
+app_version() { web -f "$app/version.json" | grep -o '[0-9a-f]\{40\}'; }
+asset_status() { web -o /dev/null -w '%{http_code}' "$app/assets/$1"; }
+
+for n in 1 2 3 4 5; do
+  publish "$(sha_of $n)" || fail "publicar a versão $n"
+  [[ $(app_version) == "$(sha_of $n)" ]] || fail "a versão $n do app não está no ar"
+done
+
+echo '-- quem está com uma das 3 versões anteriores aberta ainda acha os arquivos dela'
+for n in 2 3 4 5; do
+  [[ $(asset_status "index-$n$n$n$n.js") == 200 ]] || fail "arquivos da versão $n"
+done
+[[ $(asset_status index-1111.js) == 404 ]] || fail 'a versão mais antiga não foi apagada'
+[[ $(asset_status comum.js) == 200 ]] || fail 'apagou um arquivo ainda em uso'
+
+echo '-- rotas, cache e cabeçalhos'
+web -D "$tmp/headers" -o "$tmp/page" "$app/ciclos/x"
+grep -q 5555 "$tmp/page" || fail 'rota do app sem index.html'
+for header in 'cache-control: no-cache' "content-security-policy: default-src 'self'; .*frame-ancestors 'none'" \
+  'x-content-type-options: nosniff' 'referrer-policy: no-referrer' 'x-robots-tag: noindex' 'strict-transport-security: '; do
+  grep -qi "^$header" "$tmp/headers" || fail "sem o cabeçalho $header"
+done
+grep -qi 'immutable' < <(web -D - -o /dev/null "$app/assets/comum.js") || fail 'asset sem cache longo'
+
+echo '-- voltar para uma versão anterior'
+publish "$(sha_of 3)" || fail 'voltar'
+[[ $(app_version) == "$(sha_of 3)" ]] || fail 'a versão anterior não voltou'
+
+echo '-- pacotes recusados não mudam nada'
+six=$(sha_of 6)
+for change in 'rm version.json' 'rm index.html' 'echo "{}" >version.json' \
+  'ln -s /srv/gastos/compose atalho' 'ln index.html copia.html && ln -sf /etc/passwd index.html'; do
+  if publish "$six" "$change" >/dev/null 2>&1; then fail "aceitou um pacote com: $change"; fi
+done
+if echo lixo | sudo -u deploy env SSH_ORIGINAL_COMMAND="publish $six" "$COMPOSE_DIR/publish-front.sh" >/dev/null 2>&1; then
+  fail 'aceitou um pacote que não é tar'
+fi
+build "$six"
+for request in '' 'publish abc' "publish $six; id" "deploy $six" 'bash -i'; do
+  if [[ -n $request ]] && app_remote "$request" >/dev/null 2>&1; then fail "aceitou: $request"; fi
+done
+
+echo '-- o proxy não mostra a versão nova: o link volta'
+dc stop proxy >/dev/null 2>&1
+if publish "$six" >"$tmp/out" 2>&1; then fail 'aceitou sem o proxy responder'; fi
+dc start proxy >/dev/null 2>&1
+for _ in $(seq 20); do
+  if app_version >/dev/null; then break; fi
+  sleep 1
+done
+[[ $(app_version) == "$(sha_of 3)" ]] || { cat "$tmp/out"; fail 'o app não ficou na versão anterior'; }
+sudo test ! -e "/srv/gastos/app/releases/$six" || fail 'a versão recusada ficou guardada'
+[[ -z $(sudo find /srv/gastos/app -name '.tmp.*') ]] || fail 'sobrou pasta temporária'
+
 rm -rf "$tmp"
 echo 'Tudo certo.'
