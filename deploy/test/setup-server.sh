@@ -76,6 +76,25 @@ output=$(ssh_as deploy <<<'id' 2>&1 || true)
 output=$(ssh_as deploy -tt </dev/null 2>&1 || true)
 grep -q 'PTY allocation request failed' <<<"$output" || fail "a chave abre um terminal: $output"
 if ssh_as admin true 2>/dev/null; then fail 'a chave de deploy entra como admin'; fi
+
+echo '== chave do front: outro comando fixo, sem tirar a do back (BE-154)'
+ssh-keygen -q -t ed25519 -N '' -C github-actions-front -f "$tmp/front"
+if in_server bash /root/set-deploy-key.sh app <"$tmp/deploy.pub"; then fail 'aceitou a mesma chave nos dois'; fi
+in_server sh -c 'cat > /root/publish-front.sh' <<'SH'
+#!/bin/sh
+echo "app: $SSH_ORIGINAL_COMMAND"
+SH
+for _ in 1 2; do in_server bash /root/set-deploy-key.sh app <"$tmp/front.pub"; done
+in_server bash /root/set-deploy-key.sh <"$tmp/deploy.pub"
+[[ $(in_server grep -c . /home/deploy/.ssh/authorized_keys) == 2 ]] || fail 'era para ter duas chaves'
+[[ $(ssh_as deploy 'deploy x') == 'pedido: deploy x' ]] || fail 'a chave do back parou de funcionar'
+KEY=$tmp/front
+[[ $(ssh_as deploy 'cat /etc/passwd') == 'app: cat /etc/passwd' ]] || fail 'a chave do front roda outro comando'
+output=$(ssh_as deploy <<<'id' 2>&1 || true)
+[[ $output == 'app: ' ]] || fail "sem comando, a chave do front abre um shell: $output"
+output=$(ssh_as deploy -tt </dev/null 2>&1 || true)
+grep -q 'PTY allocation request failed' <<<"$output" || fail "a chave do front abre um terminal: $output"
+if ssh_as admin true 2>/dev/null; then fail 'a chave do front entra como admin'; fi
 KEY=
 
 echo '== serviços, firewall e usuários'

@@ -113,7 +113,7 @@ sudo -u deploy docker compose --project-directory /srv/gastos/compose logs --tai
 Cada merge na `main` publica a API sozinho, depois que o CI passa
 ([`deploy.yml`](../.github/workflows/deploy.yml)):
 
-1. O GitHub gera a imagem, com o commit como nome, e envia para o GHCR (privado).
+1. O GitHub gera a imagem, com o commit como nome, e envia para o GHCR (público, como o repositório).
 2. Chama o `deploy.sh` no servidor por SSH, só com o commit e um token que vale durante o job.
 3. O `deploy.sh` baixa a imagem, copia dela a configuração da versão, faz o backup (BE-143), roda as
    migrações, troca a API e confere o `/health`.
@@ -152,6 +152,27 @@ Em Settings → Secrets and variables → Actions, no repositório do back:
 | `DEPLOY_HOST`        | O `IP`                                        |
 | `DEPLOY_PORT`        | `22`                                          |
 | `DEPLOY_KNOWN_HOSTS` | A saída de `ssh-keygen -F IP \| grep -v '^#'` |
+
+### Publicar o app (BE-154)
+
+O repositório do front tem o próprio workflow e a própria chave, que só chama o `publish-front.sh`. Ele
+recebe o build, guarda em `/srv/gastos/app/releases/<commit>`, troca o link `current` de uma vez e
+confere o `version.json` pelo proxy. Se não aparecer a versão nova, o link volta.
+
+- Ficam guardadas a versão no ar e as 3 anteriores. Os arquivos de `assets/` de todas elas continuam
+  disponíveis, para quem está com o app aberto durante a publicação.
+- Mudou o contrato da API? Publique o back antes.
+- Voltar uma versão: no repositório do front, Actions → Deploy → Run workflow, com o commit.
+
+Para configurar a chave (uma vez), no seu computador:
+
+```sh
+ssh-keygen -t ed25519 -N '' -C github-actions-front -f ~/.ssh/tudoacertado_front
+ssh -i ~/.ssh/tudoacertado admin@IP 'sudo bash ~/gastos/deploy/set-deploy-key.sh app' < ~/.ssh/tudoacertado_front.pub
+```
+
+Os segredos são os mesmos quatro da tabela acima, cadastrados no repositório do front, com
+`DEPLOY_SSH_KEY` sendo o conteúdo de `~/.ssh/tudoacertado_front`.
 
 ## 4. Backup (BE-143)
 

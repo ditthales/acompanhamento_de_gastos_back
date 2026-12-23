@@ -15,7 +15,7 @@ KEEP_IMAGES=5
 WAIT_SECONDS=60
 # Vêm de dentro da imagem (/app/deploy), então cada versão traz a própria configuração.
 FILES=(compose.yml init.sql caddy/Caddyfile init-secrets.sh deploy.sh backup.sh restore.sh logs.sh check-server.sh
-  invite.sh send-test-email.sh restore-user.sh cleanup.sh)
+  invite.sh send-test-email.sh restore-user.sh cleanup.sh publish-front.sh)
 
 TMP=
 trap '[[ -z $TMP ]] || rm -rf "$TMP"' EXIT
@@ -69,6 +69,9 @@ extract_files() {
   docker cp -q "$container:/app/deploy/." "$TMP/new" || true
   docker rm "$container" >/dev/null
   [[ -f $TMP/new/compose.yml ]] || die 'a imagem não traz os arquivos de deploy'
+  # A lista é a da versão nova: com a daqui, um arquivo recém-criado só chegaria no deploy seguinte.
+  # shellcheck source=/dev/null
+  source <(sed -n '/^FILES=(/,/)$/p' "$TMP/new/deploy.sh")
 }
 
 # `--no-deps`: as migrações já rodaram, e na volta não devem rodar de novo.
