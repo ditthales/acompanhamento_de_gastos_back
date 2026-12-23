@@ -15,14 +15,28 @@ export default tseslint.config(
     },
   },
   {
-    files: ['**/*.js'],
+    files: ['**/*.js', '**/*.mjs'],
     ...tseslint.configs.disableTypeChecked,
   },
   {
-    // BE-004: o pool e withAnonTx() só podem ser usados dentro de src/db/** e src/modules/auth/**.
+    // Scripts de produção: rodam direto no Node.
+    files: ['deploy/**/*.mjs'],
+    languageOptions: {
+      globals: {
+        Buffer: 'readonly',
+        URL: 'readonly',
+        console: 'readonly',
+        fetch: 'readonly',
+        process: 'readonly',
+      },
+    },
+  },
+  {
+    // BE-004: o pool e withAnonTx() só podem ser usados dentro de src/db/**, src/modules/auth/** e
+    // src/modules/email/** (a fila de e-mails não tem usuário, BE-146).
     // Todo o resto passa por withUserTx() (src/db/tx.ts).
     files: ['src/**/*.ts'],
-    ignores: ['src/db/**', 'src/modules/auth/**'],
+    ignores: ['src/db/**', 'src/modules/auth/**', 'src/modules/email/**'],
     rules: {
       'no-restricted-imports': [
         'error',

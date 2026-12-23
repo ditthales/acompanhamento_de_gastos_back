@@ -23,7 +23,7 @@ const securityPlugin: FastifyPluginAsync<{ config: Config }> = async (app, { con
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
     allowedHeaders: ['Authorization', 'Content-Type', 'X-Requested-With', 'X-Request-Id'],
-    exposedHeaders: ['X-Request-Id', 'Location', 'Retry-After'],
+    exposedHeaders: ['X-Request-Id', 'Location', 'Retry-After', 'Content-Disposition'],
     maxAge: 600,
   });
 

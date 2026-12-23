@@ -11,6 +11,13 @@ export type Tx = Pick<PoolClient, 'query'>;
 
 /** Tempo máximo de cada consulta dentro das transações da API. */
 export const STATEMENT_TIMEOUT = '5s';
+/** O mesmo, nas transações `snapshot`, que leem o espaço inteiro. */
+const SNAPSHOT_STATEMENT_TIMEOUT = '30s';
+
+export interface TxOptions {
+  /** Só leitura, e tudo o que ela lê é do mesmo instante, mesmo que o banco mude no meio (BE-149). */
+  snapshot?: boolean;
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -18,11 +25,15 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * Abre uma transação, prepara a sessão com `setup` e entrega a conexão para `fn`.
  * COMMIT se `fn` resolver; ROLLBACK e erro traduzido se lançar.
  */
-async function runTx<T>(setup: (client: PoolClient) => Promise<void>, fn: (tx: Tx) => Promise<T>) {
+async function runTx<T>(
+  setup: (client: PoolClient) => Promise<void>,
+  fn: (tx: Tx) => Promise<T>,
+  { snapshot = false }: TxOptions = {},
+) {
   const client = await getPool().connect();
   let broken = false;
   try {
-    await client.query('BEGIN');
+    await client.query(snapshot ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN');
     await setup(client);
     const result = await fn(client);
     await client.query('COMMIT');
@@ -47,17 +58,25 @@ async function runTx<T>(setup: (client: PoolClient) => Promise<void>, fn: (tx: T
  * Na mesma ida ao banco confere se o usuário existe e não foi excluído; se não, `401
  * UNAUTHENTICATED` (BE-006: "token de usuário excluído é recusado na primeira consulta").
  */
-export async function withUserTx<T>(userId: string, fn: (tx: Tx) => Promise<T>): Promise<T> {
+export async function withUserTx<T>(
+  userId: string,
+  fn: (tx: Tx) => Promise<T>,
+  options: TxOptions = {},
+): Promise<T> {
   if (!UUID.test(userId)) throw new ApiError(401, 'UNAUTHENTICATED');
-  return runTx(async (client) => {
-    const { rows } = await client.query<{ active: boolean }>(
-      `SELECT set_config('app.user_id', $1::text, true),
+  return runTx(
+    async (client) => {
+      const { rows } = await client.query<{ active: boolean }>(
+        `SELECT set_config('app.user_id', $1::text, true),
               set_config('statement_timeout', $2::text, true),
               EXISTS (SELECT 1 FROM users WHERE id = $1::text::uuid AND deleted_at IS NULL) AS active`,
-      [userId, STATEMENT_TIMEOUT],
-    );
-    if (!rows[0]?.active) throw new ApiError(401, 'UNAUTHENTICATED');
-  }, fn);
+        [userId, options.snapshot ? SNAPSHOT_STATEMENT_TIMEOUT : STATEMENT_TIMEOUT],
+      );
+      if (!rows[0]?.active) throw new ApiError(401, 'UNAUTHENTICATED');
+    },
+    fn,
+    options,
+  );
 }
 
 /**

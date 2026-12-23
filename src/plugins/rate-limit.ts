@@ -8,8 +8,8 @@ import { LoginLockout } from '../modules/auth/lockout.js';
 export const GLOBAL_RATE_LIMIT_MAX = 300;
 
 /**
- * Limite de `POST /v1/auth/login` e `POST /v1/auth/register`: 10 por minuto por IP, contado no
- * `onRequest` (antes de validar o corpo e de tocar no banco). Use na rota:
+ * Limite de `POST /v1/auth/login`, `/register` e `/password/reset` e de `POST /v1/client-errors`: 10 por
+ * minuto por IP, contado no `onRequest` (antes de validar o corpo e de tocar no banco). Use na rota:
  *
  * ```ts
  * app.post('/v1/auth/login', { config: { public: true, rateLimit: AUTH_RATE_LIMIT }, … }, …);
@@ -23,6 +23,9 @@ export const AUTH_RATE_LIMIT = {
   hook: 'onRequest',
   keyGenerator: (req: FastifyRequest) => `ip:${req.ip}`,
 } satisfies RateLimitOptions;
+
+/** Limite de `POST /v1/auth/password/forgot` (BE-147): 10 por hora por IP. */
+export const FORGOT_RATE_LIMIT = { ...AUTH_RATE_LIMIT, timeWindow: '1 hour' };
 
 /**
  * Limite de requisições (BE-010), com `@fastify/rate-limit`.

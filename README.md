@@ -40,17 +40,20 @@ todas as que estão faltando ou inválidas. Veja `.env.example` para a lista com
 
 ## Scripts
 
-| Script                                | O que faz                                                  |
-| ------------------------------------- | ---------------------------------------------------------- |
-| `npm run dev`                         | API com reload (`tsx watch`), lendo `.env` se existir      |
-| `npm run build` / `npm start`         | Compila para `dist/` e roda a versão compilada             |
-| `npm run lint`                        | ESLint + Prettier                                          |
-| `npm run typecheck`                   | `tsc --noEmit`                                             |
-| `npm test`                            | Vitest contra um PostgreSQL 16 real (Testcontainers)       |
-| `npm run migrate:up` / `migrate:down` | Migrações em `migrations/` usando `MIGRATION_DATABASE_URL` |
-| `npm run db:seed`                     | Dados de exemplo para desenvolvimento (depois do BE-003)   |
-| `npm run openapi`                     | Gera `openapi.json` a partir das rotas (não usa o banco)   |
-| `npm run openapi:lint`                | Valida o `openapi.json` como OpenAPI 3.1 (Redocly)         |
+| Script                                | O que faz                                                   |
+| ------------------------------------- | ----------------------------------------------------------- |
+| `npm run dev`                         | API com reload (`tsx watch`), lendo `.env` se existir       |
+| `npm run build` / `npm start`         | Compila para `dist/` e roda a versão compilada              |
+| `npm run lint`                        | ESLint + Prettier                                           |
+| `npm run typecheck`                   | `tsc --noEmit`                                              |
+| `npm test`                            | Vitest contra um PostgreSQL 16 real (Testcontainers)        |
+| `npm run migrate:up` / `migrate:down` | Migrações em `migrations/` usando `MIGRATION_DATABASE_URL`  |
+| `npm run invite`                      | Cria um convite de cadastro e mostra o link (BE-145)        |
+| `npm run restore-user`                | Desfaz a exclusão de uma conta, até 30 dias depois (BE-150) |
+| `npm run cleanup`                     | Limpeza diária; com `-- --dry-run`, só mostra (BE-151)      |
+| `npm run db:seed`                     | Dados de exemplo para desenvolvimento (depois do BE-003)    |
+| `npm run openapi`                     | Gera `openapi.json` a partir das rotas (não usa o banco)    |
+| `npm run openapi:lint`                | Valida o `openapi.json` como OpenAPI 3.1 (Redocly)          |
 
 ## Documentação da API (OpenAPI)
 
@@ -77,8 +80,16 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   em `request_id` nos erros e em `reqId` nos logs.
 - **Logs** em JSON (pino), uma linha `request completed` por requisição com `route`, `status`,
   `ms`, `reqId` e `user_id`. Nunca vão para o log: corpo de requisição ou resposta (senhas e
-  valores financeiros), `Authorization`, cookies e a query string de `/v1/auth/*`. Em
-  desenvolvimento, num terminal, `npm run dev` usa o `pino-pretty`.
+  valores financeiros), `Authorization`, cookies, query string (a busca `?q=` traz descrições) e os
+  valores que o PostgreSQL põe nos erros (`logError` em `src/lib/logging.ts`). Em desenvolvimento,
+  num terminal, `npm run dev` usa o `pino-pretty`. Em produção ficam 14 dias, e o
+  [`logs.sh`](deploy/README.md#5-monitoramento-e-logs-be-144) acha uma requisição pelo id.
+- **Erros do navegador** (BE-144): `POST /v1/client-errors`, público, vai só para o log, em `warn`.
+  Responde sempre `204`, mesmo quando descarta (corpo acima de 8 KB, inválido, ou mais de 10 por
+  minuto por IP). E-mail, token, valor em reais e query string que vierem no texto são trocados
+  (`src/lib/scrub.ts`).
+- **Queda do banco** (BE-144): conexão que cai vira uma linha `warn` e o pool abre outra. Enquanto o
+  banco está fora, as rotas respondem `500` e o `/health`, `503`.
 - **CORS**: só as origens de `CORS_ORIGINS`, com credenciais (cookie de refresh).
 - **Cabeçalhos de segurança**: `@fastify/helmet` com os padrões.
 - **Sessão (BE-011 a BE-013)**: access token de 15 min no `Authorization` e refresh token de 30
@@ -86,6 +97,32 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   `Domain` de `COOKIE_DOMAIN`). `POST /v1/auth/refresh` exige `X-Requested-With: fetch`, rotaciona
   o token e, se um token já usado voltar depois de 10 s, revoga a sessão inteira. A sessão termina
   30 dias depois do login, mesmo renovando.
+- **Cadastro** (BE-145): `REGISTRATION_MODE` diz quem cria conta: `open` (padrão em desenvolvimento),
+  `invite` (padrão em produção) ou `closed`. O convite vale 7 dias e um uso, pode ser preso a um
+  e-mail, e o banco só guarda o hash dele. `npm run invite -- --email pessoa@exemplo.com` cria um e
+  mostra o link uma vez; em produção, [`invite.sh`](deploy/README.md#6-convidar-alguém-be-145).
+- **Recuperar a senha** (BE-147): `POST /v1/auth/password/forgot` manda o link
+  `/redefinir-senha#token=…`, que vale 1 hora e um uso (`user_tokens`, só o hash), e responde antes de
+  consultar o banco, para o tempo não revelar quem tem conta. `POST /v1/auth/password/reset` grava a
+  senha, encerra todas as sessões e avisa por e-mail. Um access token já emitido ainda vale até 15 min.
+- **Confirmar o e-mail** (BE-148): o cadastro manda o link `/confirmar-email#token=…`, que vale 3 dias.
+  Quem não confirma usa o app normalmente (`email_verified_at` em `GET /v1/me`). Convite preso ao e-mail
+  e troca de senha pelo link também confirmam.
+- **Excluir a conta** (BE-150): `DELETE /v1/me` pede a senha, encerra as sessões e arquiva os espaços em
+  que a pessoa é a única dona. Por 30 dias, `npm run restore-user` desfaz; em produção,
+  [`restore-user.sh`](deploy/README.md#8-desfazer-a-exclusão-de-uma-conta-be-150).
+- **Limpeza diária** (BE-151): `src/jobs/cleanup.ts` apaga de vez o que passou do prazo
+  ([tabela](deploy/README.md#9-limpeza-diária-be-151)), inclusive em ciclo fechado, e por isso roda como
+  `app_owner`. Tabela nova com `workspace_id` precisa entrar em `purge_workspace()`: um teste cobra.
+- **E-mail** (BE-146): quem precisa mandar um chama `enqueueEmail(tx, …)`, que o grava em
+  `email_outbox` na mesma transação da ação. A API envia a cada 10 s, com até 5 tentativas em cerca de
+  7 h, e apaga o conteúdo depois. Os modelos ficam em `src/modules/email/templates.ts`. Sem `SMTP_URL`,
+  o e-mail sai no log; em produção ela é obrigatória. Na dúvida se um e-mail saiu, ele vai de novo com
+  o mesmo id, e o provedor descarta o repetido.
+- **Exportar os dados** (BE-149): `GET {ws}/export` baixa o espaço em JSON, ou os lançamentos em CSV. O
+  arquivo sai em partes, de uma transação `snapshot` com cursor (`src/db/cursor.ts`), e no máximo 2 saem
+  ao mesmo tempo. Tabela nova com `workspace_id` precisa entrar em `EXPORTED_TABLES`
+  (`src/modules/export/repository.ts`): um teste cobra.
 - **Requisito de implantação**: por causa do `SameSite=Strict`, o app e a API precisam ficar no
   **mesmo site** (mesmo domínio registrável, por exemplo `app.tudoacertado.com.br` e
   `api.tudoacertado.com.br`, com `COOKIE_DOMAIN=tudoacertado.com.br`). Em domínios
@@ -94,7 +131,11 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
 - **Limite de requisições** (`429 RATE_LIMITED` com `Retry-After`):
   - 300 por minuto por usuário em toda rota (por IP nas rotas públicas). `/health` fica de fora.
   - `POST /v1/auth/login` e `/v1/auth/register`: 10 por minuto por IP (`AUTH_RATE_LIMIT` de
-    `src/plugins/rate-limit.ts` no `config.rateLimit` da rota).
+    `src/plugins/rate-limit.ts` no `config.rateLimit` da rota). Igual em `/v1/auth/password/reset`.
+  - `POST /v1/auth/password/forgot`: 10 por hora por IP e 3 por hora por conta. Este último conta no
+    banco e não aparece na resposta.
+  - `GET {ws}/export`: 5 por hora por usuário.
+  - `POST /v1/me/email/resend`: 1 por minuto e 5 por dia por conta, também no banco.
   - 5 falhas seguidas de login do mesmo e-mail bloqueiam o e-mail por 15 min
     (`app.loginLockout`, `src/modules/auth/lockout.ts`).
 - **Senhas** (Argon2id): conferidas e geradas sem conexão do banco, com no máximo 4 cálculos ao
@@ -189,6 +230,33 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   cada, da maior parte para a menor; empate segue a ordem da regra. Partes já gravadas não mudam.
   Muda BE-045. A tabela de casos em `test/fixtures/split-cases.json` é a mesma do front. Código:
   `splitAmount` em `src/lib/money.ts`.
+- **D-012 · Servidor na Hostinger, com um usuário `admin` (BE-140).** A VPS é da Hostinger (1 vCPU,
+  4 GB, AlmaLinux 9), porque o pagamento na HostGator não passou. A especificação desligava o login de
+  root e deixava só o `deploy`, sem `sudo`: ninguém conseguiria administrar o servidor. Por isso
+  existe o `admin`, que entra só por chave e tem `sudo` sem senha. O root por SSH fica recusado de
+  fora, menos para o console do painel da Hostinger, que entra por um endereço local da máquina e é o
+  acesso de emergência. Código: `deploy/setup-server.sh`.
+
+- **D-013 · Teste mensal de restauração no GitHub, com chave própria (BE-143).** As cópias são
+  criptografadas para duas chaves do `age`: a principal, que fica só com o Thales, e outra só para o
+  teste mensal, guardada como segredo do GitHub junto com uma credencial que só lê o bucket. A
+  segunda pode ser trocada sem mexer na primeira. Quem controla o GitHub já conseguiria ler o banco,
+  porque publica a API, então isso não abre um acesso novo relevante. Destino: Backblaze B2, que
+  aceita credencial que só grava. Arquivo vencido ainda fica 30 dias antes de ser apagado. Código:
+  `deploy/backup.sh`, `deploy/restore.sh` e `.github/workflows/restore-test.yml`.
+- **D-014 · Monitor externo no UptimeRobot, e certificado conferido pelo servidor (BE-144).** O
+  UptimeRobot confere a cada 5 minutos, no plano gratuito. Ele não deixa escolher avisar só depois de
+  2 falhas, então o aviso pode vir na primeira. O aviso de certificado perto de vencer é pago lá, por
+  isso o próprio servidor confere o certificado e o disco de hora em hora, e avisa pelo Healthchecks.
+  Código: `deploy/check-server.sh` e `deploy/setup-monitoring.sh`.
+- **D-015 · E-mails pelo Resend (BE-146).** Plano gratuito de 3.000 por mês e 100 por dia, por SMTP,
+  então trocar de provedor é trocar o `SMTP_URL`. Ele aceita um id que evita entregar o mesmo e-mail
+  duas vezes. O remetente é do próprio domínio (`nao-responda@tudoacertado.com.br`), com DKIM e DMARC.
+  Código: `src/lib/mailer/` e `src/modules/email/`.
+
+## Produção
+
+O passo a passo do servidor está em [`deploy/README.md`](deploy/README.md) (M10).
 
 ## Testes
 

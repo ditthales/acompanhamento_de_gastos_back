@@ -15,12 +15,23 @@ pg.types.setTypeParser(pg.types.builtins.DATE, (value) => value);
  */
 let pool: pg.Pool | undefined;
 
-export function initPool(config: Pick<Config, 'databaseUrl' | 'dbPoolSize'>): pg.Pool {
-  pool ??= new pg.Pool({
+/**
+ * `onError` recebe a queda de uma conexão que não estava no meio de uma consulta (banco reiniciado,
+ * por exemplo). O pool já a descarta e abre outra; sem alguém ouvindo, o Node derrubaria a API.
+ */
+export function initPool(
+  config: Pick<Config, 'databaseUrl' | 'dbPoolSize'>,
+  onError: (err: Error) => void = () => {},
+): pg.Pool {
+  if (pool) return pool;
+  pool = new pg.Pool({
     connectionString: config.databaseUrl,
     max: config.dbPoolSize,
     application_name: 'gastos-api',
   });
+  pool.on('error', onError);
+  // Conexão em uso, entre duas consultas: aí o aviso não chega ao pool, e a próxima consulta falha.
+  pool.on('connect', (client) => client.on('error', () => {}));
   return pool;
 }
 

@@ -199,11 +199,13 @@ describe('bootstrap_user (BE-003)', () => {
                 has_table_privilege('app_user', c.oid, 'SELECT, INSERT, UPDATE, DELETE') AS grants,
                 c.relrowsecurity AS rls
            FROM pg_class c
-          WHERE c.relname IN ('auth_credentials', 'refresh_tokens') ORDER BY 1`,
+          WHERE c.relname IN ('auth_credentials', 'refresh_tokens', 'signup_invites', 'user_tokens') ORDER BY 1`,
       );
       expect(rows).toEqual([
         { table: 'auth_credentials', grants: true, rls: false },
         { table: 'refresh_tokens', grants: true, rls: false },
+        { table: 'signup_invites', grants: true, rls: false },
+        { table: 'user_tokens', grants: true, rls: false },
       ]);
     });
   });

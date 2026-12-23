@@ -1,6 +1,6 @@
 import type { FastifyPluginCallback, FastifyRequest } from 'fastify';
 import fp from 'fastify-plugin';
-import { withUserTx, type Tx } from '../db/tx.js';
+import { withUserTx, type Tx, type TxOptions } from '../db/tx.js';
 import { ApiError } from '../lib/errors.js';
 
 /** Papel de um membro no workspace (enum `workspace_role` do banco). */
@@ -54,6 +54,7 @@ export interface WsCtx {
 export async function withWorkspace<T>(
   req: FastifyRequest,
   fn: (ctx: WsCtx) => T | Promise<T>,
+  options: TxOptions = {},
 ): Promise<T> {
   const minRole = req.routeOptions.config.minRole;
   // O plugin já recusa no registro rota de {ws} sem minRole; isto cobre um uso fora de {ws}.
@@ -63,19 +64,23 @@ export async function withWorkspace<T>(
     throw new Error(`Rota ${req.routeOptions.url} sem :workspaceId (BE-007)`);
   }
 
-  return withUserTx(req.user.id, async (tx) => {
-    const { rows } = await tx.query<{ role: Role }>(
-      `SELECT role FROM workspace_members
+  return withUserTx(
+    req.user.id,
+    async (tx) => {
+      const { rows } = await tx.query<{ role: Role }>(
+        `SELECT role FROM workspace_members
         WHERE workspace_id = $1 AND user_id = current_app_user()`,
-      [workspaceId],
-    );
-    const role = rows[0]?.role;
-    if (!role) throw new ApiError(404, 'WORKSPACE_NOT_FOUND');
-    if (RANK[role] > RANK[minRole]) throw new ApiError(403, 'FORBIDDEN');
+        [workspaceId],
+      );
+      const role = rows[0]?.role;
+      if (!role) throw new ApiError(404, 'WORKSPACE_NOT_FOUND');
+      if (RANK[role] > RANK[minRole]) throw new ApiError(403, 'FORBIDDEN');
 
-    req.workspace = { id: workspaceId, role };
-    return fn({ tx, ws: req.workspace, userId: req.user.id });
-  });
+      req.workspace = { id: workspaceId, role };
+      return fn({ tx, ws: req.workspace, userId: req.user.id });
+    },
+    options,
+  );
 }
 
 /**

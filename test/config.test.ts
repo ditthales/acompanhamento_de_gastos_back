@@ -40,10 +40,42 @@ describe('parseConfig', () => {
     expect(problemsOf(testEnv({ TRUST_PROXY: 'sim' }))).toHaveLength(1);
   });
 
+  it('REGISTRATION_MODE: convite em produção e aberto fora dela, se não for dito (BE-145)', () => {
+    expect(parseConfig(testEnv()).registrationMode).toBe('open');
+    expect(parseConfig(testEnv({ NODE_ENV: 'production' })).registrationMode).toBe('invite');
+    expect(parseConfig(testEnv({ REGISTRATION_MODE: 'closed' })).registrationMode).toBe('closed');
+    expect(problemsOf(testEnv({ REGISTRATION_MODE: 'aberto' }))).toHaveLength(1);
+  });
+
+  it('SMTP_URL é obrigatória em produção, e pede MAIL_FROM (BE-146)', () => {
+    const production = (env: object) => testEnv({ NODE_ENV: 'production', ...env });
+    expect(problemsOf(production({ SMTP_URL: undefined }))).toEqual([
+      'SMTP_URL: obrigatória em produção',
+    ]);
+    expect(problemsOf(production({ MAIL_FROM: undefined }))).toEqual([
+      'MAIL_FROM: obrigatória com SMTP_URL',
+    ]);
+    expect(problemsOf(testEnv({ SMTP_URL: 'http://x', MAIL_FROM: 'a@b.c' }))).toHaveLength(1);
+    expect(parseConfig(testEnv()).smtp).toBeUndefined();
+  });
+
+  it('APP_URL: sem ela, a primeira origem do CORS (BE-146)', () => {
+    expect(parseConfig(testEnv()).appUrl).toBe('http://localhost:5173');
+    expect(parseConfig(testEnv({ APP_URL: 'https://app.exemplo.com/' })).appUrl).toBe(
+      'https://app.exemplo.com',
+    );
+  });
+
   it('falha sem DATABASE_URL', () => {
     expect(problemsOf(testEnv({ DATABASE_URL: undefined }))).toEqual([
       'DATABASE_URL: obrigatória e não definida',
     ]);
+  });
+
+  it('MIGRATION_DATABASE_URL é opcional para a API, mas precisa ser válida (BE-141)', () => {
+    const env = testEnv({ MIGRATION_DATABASE_URL: undefined });
+    expect(parseConfig(env).migrationDatabaseUrl).toBeUndefined();
+    expect(problemsOf(testEnv({ MIGRATION_DATABASE_URL: 'mysql://x' }))).toHaveLength(1);
   });
 
   it('trata variável vazia como ausente', () => {
@@ -58,7 +90,6 @@ describe('parseConfig', () => {
     expect(names).toEqual(
       expect.arrayContaining([
         'DATABASE_URL',
-        'MIGRATION_DATABASE_URL',
         'JWT_SECRET',
         'ACCESS_TOKEN_TTL',
         'REFRESH_TOKEN_TTL',

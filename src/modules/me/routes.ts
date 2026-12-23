@@ -1,13 +1,16 @@
 // Registra as rotas no Fastify: papel mínimo, schemas e chamada ao serviço. Sem SQL.
 import type { FastifyPluginCallback } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { z } from 'zod';
 import { withUserTx } from '../../db/tx.js';
 import { errorResponses } from '../../lib/schemas.js';
+import { resendVerification } from '../auth/email-verification.js';
 import { User } from '../auth/schemas.js';
-import { Me, UpdateMeBody } from './schemas.js';
+import { clearRefreshCookie } from '../auth/session.js';
+import { DeleteMeBody, Me, UpdateMeBody } from './schemas.js';
 import * as service from './service.js';
 
-/** Rotas de `/v1/me` (BE-015, BE-016). */
+/** Rotas de `/v1/me` (BE-015, BE-016, BE-148, BE-150). */
 export const meRoutes: FastifyPluginCallback = (instance, _opts, done) => {
   const app = instance.withTypeProvider<ZodTypeProvider>();
 
@@ -49,6 +52,56 @@ export const meRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       },
     },
     (req) => service.updateMe(req.user, req.body),
+  );
+
+  app.delete(
+    '/v1/me',
+    {
+      schema: {
+        summary: 'Excluir a própria conta',
+        description:
+          'Pede a senha atual. Na hora, encerra todas as sessões (os access tokens já emitidos ' +
+          'também param), arquiva os espaços em que a pessoa é a única dona e avisa por e-mail. ' +
+          'Durante 30 dias, quem administra o servidor consegue desfazer, e o e-mail continua ' +
+          'ocupado; depois, os dados são apagados de vez. Senha errada dá `401 ' +
+          'INVALID_CREDENTIALS` e conta para o bloqueio do login (`429`). Espaço com outros membros ' +
+          'e sem outro dono dá `409 LAST_OWNER`, com o `workspace_id` e o `name` de cada um em ' +
+          '`details`.',
+        tags: ['me'],
+        body: DeleteMeBody,
+        response: {
+          204: z.null().describe('Conta excluída. `Set-Cookie` apaga o `refresh_token`.'),
+          ...errorResponses(400, 401, 409, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      await service.deleteMe(app.loginLockout, req.user.id, req.body.password);
+      clearRefreshCookie(reply, app.config);
+      return reply.code(204).send(null);
+    },
+  );
+
+  app.post(
+    '/v1/me/email/resend',
+    {
+      schema: {
+        summary: 'Reenviar a confirmação do e-mail',
+        description:
+          'Manda outro link de confirmação e cancela o anterior. Limite de 1 por minuto (contando o ' +
+          'do cadastro) e 5 reenvios em 24 horas: acima disso, `429 RATE_LIMITED`, com `Retry-After`. ' +
+          'E-mail já confirmado: `204`, sem enviar.',
+        tags: ['me'],
+        response: {
+          204: z.null().describe('Link a caminho, ou e-mail já confirmado.'),
+          ...errorResponses(401, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      await withUserTx(req.user.id, (tx) => resendVerification(tx, app.config.appUrl, req.user.id));
+      return reply.code(204).send(null);
+    },
   );
 
   done();

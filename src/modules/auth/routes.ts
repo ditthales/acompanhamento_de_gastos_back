@@ -3,17 +3,23 @@ import type { FastifyPluginAsync } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { errorResponses } from '../../lib/schemas.js';
-import { AUTH_RATE_LIMIT } from '../../plugins/rate-limit.js';
+import { AUTH_RATE_LIMIT, FORGOT_RATE_LIMIT } from '../../plugins/rate-limit.js';
 import { ApiError } from '../../lib/errors.js';
 import { dummyPasswordHash } from '../../lib/password.js';
 import {
   AuthSession,
   FetchHeaders,
+  ForgotPasswordBody,
   LoginBody,
   LogoutBody,
   RefreshSession,
   RegisterBody,
+  Registration,
+  ResetPasswordBody,
+  VerifyEmailBody,
 } from './schemas.js';
+import { verifyEmail } from './email-verification.js';
+import { requestPasswordReset, resetPassword } from './password-reset.js';
 import * as service from './service.js';
 import { clearRefreshCookie, REFRESH_COOKIE, setRefreshCookie } from './session.js';
 
@@ -29,6 +35,27 @@ export const authRoutes: FastifyPluginAsync = async (instance) => {
   // fica mais lenta que as outras (BE-012).
   await dummyPasswordHash();
 
+  // Pedidos de recuperação em andamento: a resposta não espera, mas o encerramento sim.
+  const resetRequests = new Set<Promise<void>>();
+  app.addHook('onClose', async () => {
+    await Promise.all(resetRequests);
+  });
+
+  app.get(
+    '/v1/auth/registration',
+    {
+      config: { public: true },
+      schema: {
+        summary: 'Quem pode criar conta',
+        description:
+          'Para o front decidir o que mostrar na tela de cadastro (`REGISTRATION_MODE`).',
+        tags: ['auth'],
+        response: { 200: Registration, ...errorResponses(429) },
+      },
+    },
+    () => ({ mode: app.config.registrationMode }),
+  );
+
   app.post(
     '/v1/auth/register',
     {
@@ -38,12 +65,16 @@ export const authRoutes: FastifyPluginAsync = async (instance) => {
         description:
           'Cria o usuário com workspace pessoal, a pessoa "eu" e as 14 categorias padrão, e já ' +
           'abre a sessão: devolve o access token e grava o refresh token no cookie ' +
-          '`refresh_token`. Limite de 10 cadastros por minuto por IP.',
+          '`refresh_token`. Limite de 10 cadastros por minuto por IP. No modo `invite`, exige ' +
+          '`invite_code`: ausente, usado, vencido ou de outro e-mail dá `403 ' +
+          'REGISTRATION_NOT_ALLOWED`, sem dizer o motivo. No modo `closed`, sempre `403`. Manda ' +
+          'um link para confirmar o e-mail, a não ser que o convite seja preso a ele: aí já sai ' +
+          'confirmado.',
         tags: ['auth'],
         body: RegisterBody,
         response: {
           201: AuthSession,
-          ...errorResponses(400, 409, 429),
+          ...errorResponses(400, 403, 409, 429),
         },
       },
     },
@@ -145,6 +176,85 @@ export const authRoutes: FastifyPluginAsync = async (instance) => {
     async (req, reply) => {
       await service.logout(req.cookies[REFRESH_COOKIE], req.body?.all_sessions ?? false);
       clearRefreshCookie(reply, app.config);
+      return reply.code(204).send(null);
+    },
+  );
+
+  app.post(
+    '/v1/auth/password/forgot',
+    {
+      config: { public: true, rateLimit: FORGOT_RATE_LIMIT },
+      schema: {
+        summary: 'Pedir a troca da senha',
+        description:
+          'Manda ao e-mail um link para criar outra senha, válido por 1 hora e de uso único; pedir ' +
+          'outro cancela o anterior. Sempre `202`, no mesmo tempo, exista ou não a conta. Limites: ' +
+          '10 pedidos por hora por IP (`429`) e 3 por hora por conta, acima dos quais a resposta ' +
+          'continua `202`, sem envio.',
+        tags: ['auth'],
+        body: ForgotPasswordBody,
+        response: {
+          202: z.null().describe('Pedido recebido. Se houver conta, o e-mail sai em segundos.'),
+          ...errorResponses(400, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      const request = requestPasswordReset(app.config.appUrl, req.body.email)
+        .catch((err: unknown) => req.log.error({ err }, 'o pedido de troca de senha falhou'))
+        .finally(() => resetRequests.delete(request));
+      resetRequests.add(request);
+      // Com `null`, o corpo do 202 sairia como o texto "null" (no 204 o Fastify já não manda corpo).
+      return reply.code(202).send(undefined as unknown as null);
+    },
+  );
+
+  app.post(
+    '/v1/auth/password/reset',
+    {
+      config: { public: true, rateLimit: AUTH_RATE_LIMIT },
+      schema: {
+        summary: 'Trocar a senha pelo link',
+        description:
+          'Grava a senha nova, encerra **todas** as sessões, zera o bloqueio por falhas de login, ' +
+          'confirma o e-mail e avisa por ele. Não abre sessão: a pessoa entra com a senha nova. Link desconhecido, ' +
+          'usado, vencido ou trocado por um mais novo dá `400 INVALID_TOKEN`, sem dizer o motivo. ' +
+          'Access tokens já emitidos continuam válidos até vencer (até 15 minutos). Limite de 10 ' +
+          'tentativas por minuto por IP.',
+        tags: ['auth'],
+        body: ResetPasswordBody,
+        response: {
+          204: z.null().describe('Senha trocada.'),
+          ...errorResponses(400, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      await resetPassword(app.loginLockout, req.body);
+      return reply.code(204).send(null);
+    },
+  );
+
+  app.post(
+    '/v1/auth/email/verify',
+    {
+      config: { public: true, rateLimit: AUTH_RATE_LIMIT },
+      schema: {
+        summary: 'Confirmar o e-mail',
+        description:
+          'Confirma o e-mail pelo link que chegou nele, sem precisar entrar. Repetir o link depois de ' +
+          'confirmado também dá `204`. Link desconhecido, vencido (3 dias) ou trocado por um mais ' +
+          'novo dá `400 INVALID_TOKEN`. Limite de 10 tentativas por minuto por IP.',
+        tags: ['auth'],
+        body: VerifyEmailBody,
+        response: {
+          204: z.null().describe('E-mail confirmado.'),
+          ...errorResponses(400, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      await verifyEmail(req.body.token);
       return reply.code(204).send(null);
     },
   );

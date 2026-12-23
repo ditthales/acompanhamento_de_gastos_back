@@ -7,6 +7,7 @@ export interface UserRow {
   display_name: string;
   locale: string;
   timezone: string;
+  email_verified_at: Date | null;
 }
 
 /**
@@ -27,10 +28,48 @@ export async function bootstrapUser(
   return rows[0]!;
 }
 
+/** Grava um convite de cadastro (BE-145). O vencimento usa o relógio do banco. */
+export async function insertSignupInvite(
+  tx: Tx,
+  codeHash: Buffer,
+  email: string | null,
+  ttlDays: number,
+): Promise<void> {
+  await tx.query(
+    `INSERT INTO signup_invites (code_hash, email, expires_at)
+     VALUES ($1, $2, now() + make_interval(days => $3))`,
+    [codeHash, email, ttlDays],
+  );
+}
+
+/**
+ * Marca o convite como usado e devolve o id e se ele era preso ao e-mail, ou nada se ele não existe, venceu, já foi usado ou é de
+ * outro e-mail. Duas chamadas simultâneas se enfileiram na linha, e a segunda já o vê usado.
+ */
+export async function useSignupInvite(
+  tx: Tx,
+  codeHash: Buffer,
+  email: string,
+): Promise<{ id: string; email_bound: boolean } | undefined> {
+  const { rows } = await tx.query<{ id: string; email_bound: boolean }>(
+    `UPDATE signup_invites SET used_at = now()
+      WHERE code_hash = $1 AND used_at IS NULL AND expires_at > now()
+        AND (email IS NULL OR email = $2)
+      RETURNING id, email IS NOT NULL AS email_bound`,
+    [codeHash, email],
+  );
+  return rows[0];
+}
+
+/** Quem se cadastrou com o convite. */
+export async function setSignupInviteUser(tx: Tx, inviteId: string, userId: string): Promise<void> {
+  await tx.query('UPDATE signup_invites SET used_by = $2 WHERE id = $1', [inviteId, userId]);
+}
+
 /** Perfil público do usuário (o mesmo formato de `GET /v1/me`). */
 export async function findUserById(tx: Tx, userId: string): Promise<UserRow | undefined> {
   const { rows } = await tx.query<UserRow>(
-    `SELECT id, email::text AS email, display_name, locale, timezone
+    `SELECT id, email::text AS email, display_name, locale, timezone, email_verified_at
        FROM users WHERE id = $1 AND deleted_at IS NULL`,
     [userId],
   );
@@ -43,7 +82,8 @@ export async function findLoginByEmail(
   email: string,
 ): Promise<(UserRow & { password_hash: string }) | undefined> {
   const { rows } = await tx.query<UserRow & { password_hash: string }>(
-    `SELECT u.id, u.email::text AS email, u.display_name, u.locale, u.timezone, a.password_hash
+    `SELECT u.id, u.email::text AS email, u.display_name, u.locale, u.timezone,
+            u.email_verified_at, a.password_hash
        FROM users u JOIN auth_credentials a ON a.user_id = u.id
       WHERE u.email = $1 AND u.deleted_at IS NULL`,
     [email],
@@ -194,13 +234,12 @@ export async function findRefreshTokenOwner(
   return rows[0];
 }
 
-/** Revoga todos os refresh tokens ainda não revogados do usuário (sair de todos os dispositivos). */
-export async function revokeUserRefreshTokens(tx: Tx, userId: string): Promise<void> {
-  await tx.query(
-    'UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL',
-    [userId],
-  );
-}
+/**
+ * Revoga todos os refresh tokens ainda não revogados do usuário (sair de todos os dispositivos,
+ * recuperar a senha).
+ */
+export const revokeUserRefreshTokens = (tx: Tx, userId: string): Promise<void> =>
+  revokeOtherRefreshTokens(tx, userId, undefined);
 
 /** Hash da senha do usuário (troca de senha, BE-016). */
 export async function findPasswordHash(tx: Tx, userId: string): Promise<string | undefined> {
@@ -215,15 +254,201 @@ export async function findPasswordHash(tx: Tx, userId: string): Promise<string |
  * Revoga os refresh tokens ainda não revogados do usuário, menos os da família `keepFamilyId`
  * (troca de senha, BE-016: derruba as outras sessões e mantém a atual). Sem `keepFamilyId`,
  * revoga todos.
+ *
+ * Repete até não achar mais nenhum: um refresh em andamento segura a linha do token e grava o próximo,
+ * que o primeiro UPDATE, ao esperar por ele, ainda não enxerga (BE-147).
  */
 export async function revokeOtherRefreshTokens(
   tx: Tx,
   userId: string,
   keepFamilyId: string | undefined,
 ): Promise<void> {
-  await tx.query(
-    `UPDATE refresh_tokens SET revoked_at = now()
-      WHERE user_id = $1 AND revoked_at IS NULL AND family_id IS DISTINCT FROM $2::uuid`,
-    [userId, keepFamilyId ?? null],
+  let revoked: number | null;
+  do {
+    ({ rowCount: revoked } = await tx.query(
+      `UPDATE refresh_tokens SET revoked_at = now()
+        WHERE user_id = $1 AND revoked_at IS NULL AND family_id IS DISTINCT FROM $2::uuid`,
+      [userId, keepFamilyId ?? null],
+    ));
+  } while (revoked);
+}
+
+/** Usuário ativo (não excluído) com o e-mail (já normalizado). */
+export async function findUserIdByEmail(tx: Tx, email: string): Promise<string | undefined> {
+  const { rows } = await tx.query<{ id: string }>(
+    'SELECT id FROM users WHERE email = $1 AND deleted_at IS NULL',
+    [email],
   );
+  return rows[0]?.id;
+}
+
+/** Trava a credencial até o fim da transação. `false` se o usuário não existe ou foi excluído. */
+export async function lockActiveUserCredential(tx: Tx, userId: string): Promise<boolean> {
+  const { rows } = await tx.query(
+    `SELECT 1 FROM auth_credentials a JOIN users u ON u.id = a.user_id
+      WHERE a.user_id = $1 AND u.deleted_at IS NULL
+        FOR UPDATE OF a`,
+    [userId],
+  );
+  return rows.length > 0;
+}
+
+/** Troca o hash sem conferir o anterior (recuperar a senha, BE-147). */
+export async function replacePasswordHash(
+  tx: Tx,
+  userId: string,
+  passwordHash: string,
+): Promise<void> {
+  await tx.query(
+    'UPDATE auth_credentials SET password_hash = $2, updated_at = now() WHERE user_id = $1',
+    [userId, passwordHash],
+  );
+}
+
+/** Para que serve o link: um token de uma finalidade não vale na outra. */
+export type TokenPurpose = 'password_reset' | 'email_verification';
+
+/** Quantos links o usuário pediu na última hora, contando os usados e os cancelados. */
+export async function countRecentUserTokens(
+  tx: Tx,
+  userId: string,
+  purpose: TokenPurpose,
+): Promise<number> {
+  const { rows } = await tx.query<{ total: number }>(
+    `SELECT count(*)::int AS total FROM user_tokens
+      WHERE user_id = $1 AND purpose = $2 AND created_at > now() - interval '1 hour'`,
+    [userId, purpose],
+  );
+  return rows[0]!.total;
+}
+
+/** Cancela os links ainda não usados do usuário. */
+export async function cancelUserTokens(
+  tx: Tx,
+  userId: string,
+  purpose: TokenPurpose,
+): Promise<void> {
+  await tx.query(
+    `UPDATE user_tokens SET used_at = now()
+      WHERE user_id = $1 AND purpose = $2 AND used_at IS NULL`,
+    [userId, purpose],
+  );
+}
+
+/** Grava um link (só o sha256 do token). O vencimento usa o relógio do banco. */
+export async function insertUserToken(
+  tx: Tx,
+  token: {
+    userId: string;
+    purpose: TokenPurpose;
+    email: string;
+    tokenHash: Buffer;
+    ttlMinutes: number;
+  },
+): Promise<void> {
+  await tx.query(
+    `INSERT INTO user_tokens (user_id, purpose, email, token_hash, expires_at)
+     VALUES ($1, $2, $3, $4, now() + make_interval(mins => $5))`,
+    [token.userId, token.purpose, token.email, token.tokenHash, token.ttlMinutes],
+  );
+}
+
+/** O link, se ainda vale. */
+export async function findValidUserToken(
+  tx: Tx,
+  tokenHash: Buffer,
+  purpose: TokenPurpose,
+): Promise<{ id: string; user_id: string; email: string } | undefined> {
+  const { rows } = await tx.query<{ id: string; user_id: string; email: string }>(
+    `SELECT id, user_id, email::text AS email FROM user_tokens
+      WHERE token_hash = $1 AND purpose = $2 AND used_at IS NULL AND expires_at > now()`,
+    [tokenHash, purpose],
+  );
+  return rows[0];
+}
+
+/** Marca o link como usado. `false` se ele deixou de valer desde a consulta. */
+export async function markUserTokenUsed(tx: Tx, id: string): Promise<boolean> {
+  const { rowCount } = await tx.query(
+    'UPDATE user_tokens SET used_at = now() WHERE id = $1 AND used_at IS NULL AND expires_at > now()',
+    [id],
+  );
+  return rowCount === 1;
+}
+
+/** Marca o e-mail como confirmado, se ainda não estava. */
+export async function setEmailVerified(tx: Tx, userId: string): Promise<void> {
+  await tx.query(
+    'UPDATE users SET email_verified_at = now() WHERE id = $1 AND email_verified_at IS NULL',
+    [userId],
+  );
+}
+
+/**
+ * Link de confirmação pelo hash, valendo ou não, e se o e-mail do usuário já está confirmado. Trava as
+ * duas linhas: de dois cliques simultâneos, o segundo já vê o e-mail confirmado pelo primeiro.
+ */
+export async function findVerificationForUpdate(
+  tx: Tx,
+  tokenHash: Buffer,
+): Promise<{ id: string; user_id: string; verified: boolean } | undefined> {
+  const { rows } = await tx.query<{ id: string; user_id: string; verified: boolean }>(
+    `SELECT t.id, t.user_id, u.email_verified_at IS NOT NULL AS verified
+       FROM user_tokens t JOIN users u ON u.id = t.user_id
+      WHERE t.token_hash = $1 AND t.purpose = 'email_verification' AND u.deleted_at IS NULL
+        FOR NO KEY UPDATE OF t, u`,
+    [tokenHash],
+  );
+  return rows[0];
+}
+
+/**
+ * Segundos até o usuário poder pedir outro link de confirmação, ou `0`: 1 minuto depois do último e no
+ * máximo 5 reenvios em 24 horas. O link do cadastro conta só no minuto: ele nasce na mesma transação do
+ * usuário, então tem o mesmo `created_at`.
+ */
+export async function verificationWaitSeconds(tx: Tx, userId: string): Promise<number> {
+  const { rows } = await tx.query<{ seconds: number }>(
+    `SELECT ceil(greatest(0,
+              extract(epoch FROM max(t.created_at) + interval '1 minute' - now()),
+              extract(epoch FROM
+                (array_agg(t.created_at ORDER BY t.created_at DESC)
+                   FILTER (WHERE t.created_at > u.created_at))[5] + interval '1 day' - now())
+            ))::int AS seconds
+       FROM user_tokens t JOIN users u ON u.id = t.user_id
+      WHERE t.user_id = $1 AND t.purpose = 'email_verification'`,
+    [userId],
+  );
+  return rows[0]!.seconds;
+}
+
+/** Prazo para desfazer a exclusão da conta (BE-150). Depois dele, a limpeza (BE-151) apaga de vez. */
+export const DELETION_GRACE_DAYS = 30;
+
+/**
+ * Desfaz a exclusão da conta e desarquiva os espaços que ela arquivou: os que têm o `archived_at` igual
+ * ao `deleted_at` do usuário, porque nasceram na mesma transação. `false` se não há conta excluída com o
+ * e-mail, ou se o prazo passou.
+ */
+export async function restoreDeletedUser(tx: Tx, email: string): Promise<boolean> {
+  const { rows } = await tx.query<{ id: string }>(
+    `SELECT id FROM users
+      WHERE email = $1 AND deleted_at > now() - make_interval(days => $2)
+        FOR NO KEY UPDATE`,
+    [email, DELETION_GRACE_DAYS],
+  );
+  const userId = rows[0]?.id;
+  if (!userId) return false;
+
+  // O RLS só deixa o dono mexer no espaço.
+  await tx.query(`SELECT set_config('app.user_id', $1::text, true)`, [userId]);
+  await tx.query(
+    `UPDATE workspaces w SET archived_at = NULL
+       FROM users u, workspace_members m
+      WHERE u.id = $1 AND w.archived_at = u.deleted_at
+        AND m.workspace_id = w.id AND m.user_id = u.id AND m.role = 'owner'`,
+    [userId],
+  );
+  await tx.query('UPDATE users SET deleted_at = NULL WHERE id = $1', [userId]);
+  return true;
 }

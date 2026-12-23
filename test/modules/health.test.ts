@@ -3,7 +3,7 @@ import { performance } from 'node:perf_hooks';
 import { Writable } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp, type App } from '../../src/app.js';
-import { APP_VERSION } from '../../src/lib/version.js';
+import { APP_VERSION, buildVersion } from '../../src/lib/version.js';
 import pkg from '../../package.json' with { type: 'json' };
 import { buildTestApp, testConfig } from '../helpers/app.js';
 
@@ -19,6 +19,14 @@ describe('GET /health (BE-008)', () => {
 
   it('a versão vem do package.json', () => {
     expect(APP_VERSION).toBe(pkg.version);
+  });
+
+  it('na imagem publicada, a versão traz o commit (BE-142)', () => {
+    expect(buildVersion('3f48a2bb616c9a544f212e2a0b4d0531e64ef172')).toBe(
+      `${pkg.version}+3f48a2bb616c`,
+    );
+    expect(buildVersion(undefined)).toBe(pkg.version);
+    expect(buildVersion('')).toBe(pkg.version);
   });
 
   it('banco de pé: 200 { status: ok, db: ok, version }', async () => {

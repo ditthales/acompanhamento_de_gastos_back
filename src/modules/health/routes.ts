@@ -2,7 +2,7 @@ import type { FastifyPluginCallback } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { pingDb } from '../../db/health.js';
-import { APP_VERSION } from '../../lib/version.js';
+import { BUILD_VERSION } from '../../lib/version.js';
 
 const Health = z.object({
   status: z.enum(['ok', 'degraded']),
@@ -31,19 +31,19 @@ export const healthRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         response: {
           200: Health.meta({
             description: 'API e banco de pé.',
-            examples: [{ status: 'ok', db: 'ok', version: '0.1.0' }],
+            examples: [{ status: 'ok', db: 'ok', version: '0.1.0+3f48a2bb616c' }],
           }),
           503: Health.meta({
             description: 'Banco fora ou lento demais (mais de 1 s).',
-            examples: [{ status: 'degraded', db: 'error', version: '0.1.0' }],
+            examples: [{ status: 'degraded', db: 'error', version: '0.1.0+3f48a2bb616c' }],
           }),
         },
       },
     },
     async (_req, reply) => {
       const db = await pingDb();
-      if (db === 'ok') return reply.code(200).send({ status: 'ok', db, version: APP_VERSION });
-      return reply.code(503).send({ status: 'degraded', db, version: APP_VERSION });
+      if (db === 'ok') return reply.code(200).send({ status: 'ok', db, version: BUILD_VERSION });
+      return reply.code(503).send({ status: 'degraded', db, version: BUILD_VERSION });
     },
   );
 
