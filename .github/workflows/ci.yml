@@ -1,10 +1,10 @@
 name: CI
 
-# As branches de issue rodam só pelo PR. Rodar também no push dobrava os downloads de imagens, e o
-# registro recusava alguns (`Data limit exceeded`).
+# Cada mudança roda uma vez, no PR, para não gastar a cota de minutos repetindo o mesmo código (BE-152).
+# Na main roda também, porque o deploy espera por ele.
 on:
   push:
-    branches: [main, dev]
+    branches: [main]
   pull_request:
 
 concurrency:
