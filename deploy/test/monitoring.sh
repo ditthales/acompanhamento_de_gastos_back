@@ -50,7 +50,7 @@ grep -q '^/ping/monitor/fail certificado de app.*menos de 14 dias; certificado d
 dc stop proxy 2>/dev/null
 check 'DISK_MAX=100'
 grep -q '^/ping/monitor/fail app.* sem certificado' "$tmp/requests" || fail 'não avisou do proxy parado'
-dc start proxy 2>/dev/null
+dc up -d --wait --no-deps proxy 2>/dev/null
 
 echo '== o log do banco não mostra os dados'
 if dc exec -T db psql -U postgres -d gastos -c \
