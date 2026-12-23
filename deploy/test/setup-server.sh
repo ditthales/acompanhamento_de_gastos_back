@@ -55,6 +55,19 @@ methods=$(ssh -p 2222 -o PreferredAuthentications=none -o StrictHostKeyChecking=
 grep -q 'Permission denied (publickey' <<<"$methods" || fail "resposta inesperada: $methods"
 if grep -qE 'password|keyboard-interactive' <<<"$methods"; then fail "aceita senha: $methods"; fi
 
+echo '== chave de deploy: só o comando fixo (BE-142)'
+ssh-keygen -q -t ed25519 -N '' -C github-actions -f "$tmp/deploy"
+in_server sh -c 'cat > /root/set-deploy-key.sh' <set-deploy-key.sh
+if in_server bash /root/set-deploy-key.sh <<<'command="x" ssh-ed25519 AAAA'; then fail 'aceitou opções na chave'; fi
+in_server bash /root/set-deploy-key.sh <"$tmp/deploy.pub"
+in_server sh -c 'printf "#!/bin/sh\necho \"pedido: \$SSH_ORIGINAL_COMMAND\"\n" > /srv/gastos/compose/deploy.sh
+  chown deploy /srv/gastos/compose/deploy.sh; chmod 755 /srv/gastos/compose/deploy.sh'
+cp "$tmp/key" "$tmp/admin-key" && cp "$tmp/deploy" "$tmp/key"
+[[ $(ssh_as deploy 'cat /etc/passwd') == 'pedido: cat /etc/passwd' ]] || fail 'a chave roda outro comando'
+[[ $(ssh_as deploy -tt </dev/null 2>/dev/null | tr -d '\r') == 'pedido: ' ]] || fail 'a chave abre um terminal'
+if ssh_as admin true 2>/dev/null; then fail 'a chave de deploy entra como admin'; fi
+cp "$tmp/admin-key" "$tmp/key"
+
 echo '== serviços, firewall e usuários'
 for unit in firewalld fail2ban docker dnf-automatic.timer; do
   in_server systemctl is-active --quiet "$unit" || fail "$unit parado"

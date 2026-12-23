@@ -107,3 +107,48 @@ sudo -u deploy docker compose --project-directory /srv/gastos/compose logs --tai
 ```
 
 **Nunca** use `docker compose down -v`: o `-v` apaga o banco.
+
+## 3. Deploy automático (BE-142)
+
+Cada merge na `main` publica a API sozinho, depois que o CI passa
+([`deploy.yml`](../.github/workflows/deploy.yml)):
+
+1. O GitHub gera a imagem, com o commit como nome, e envia para o GHCR (privado).
+2. Chama o `deploy.sh` no servidor por SSH, só com o commit e um token que vale durante o job.
+3. O `deploy.sh` baixa a imagem, copia dela a configuração da versão, faz o backup (BE-143), roda as
+   migrações, troca a API e confere o `/health`.
+
+| O que falha                    | O que acontece                                         |
+| ------------------------------ | ------------------------------------------------------ |
+| Backup ou migração             | A API que estava no ar nem reinicia                    |
+| A versão nova não sobe em 60 s | Volta sozinha para a anterior, com a configuração dela |
+| Qualquer um dos dois           | O job do GitHub fica vermelho                          |
+
+**Migração precisa funcionar com a API anterior**: acrescentar primeiro, remover num deploy depois. A
+volta não desfaz migração.
+
+**Publicar uma versão antiga:** GitHub → Actions → Deploy → Run workflow, com os 40 caracteres do
+commit. Só aceita commit que já esteve na `main`. O servidor guarda as 5 últimas imagens.
+
+**Ver a versão no ar:** `https://api.tudoacertado.com.br/health`.
+
+### Configurar a chave (uma vez)
+
+No seu computador:
+
+```sh
+ssh-keygen -t ed25519 -N '' -C github-actions -f ~/.ssh/tudoacertado_deploy
+ssh -i ~/.ssh/tudoacertado admin@IP 'sudo bash ~/gastos/deploy/set-deploy-key.sh' < ~/.ssh/tudoacertado_deploy.pub
+```
+
+Essa chave não tem senha porque quem usa é o GitHub. Ela só consegue chamar o `deploy.sh`: não abre
+terminal nem túnel. Para trocar, repita os dois comandos e atualize o segredo.
+
+Em Settings → Secrets and variables → Actions, no repositório do back:
+
+| Segredo              | Valor                                         |
+| -------------------- | --------------------------------------------- |
+| `DEPLOY_SSH_KEY`     | O conteúdo de `~/.ssh/tudoacertado_deploy`    |
+| `DEPLOY_HOST`        | O `IP`                                        |
+| `DEPLOY_PORT`        | `22`                                          |
+| `DEPLOY_KNOWN_HOSTS` | A saída de `ssh-keygen -F IP \| grep -v '^#'` |

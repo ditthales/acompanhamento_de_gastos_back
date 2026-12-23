@@ -72,6 +72,7 @@ services:
       - --migrations-dir=migrations
       - --migration-file-language=sql
       - --database-url-var=MIGRATION_DATABASE_URL
+      - --no-verbose
     read_only: true
     restart: 'no'
     mem_limit: 256m
