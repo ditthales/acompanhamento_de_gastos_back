@@ -33,6 +33,8 @@ sudo usermod -aG docker deploy
 sudo install -d -m 755 -o deploy -g deploy /srv/gastos /srv/gastos/app
 sudo install -d -m 750 -o deploy -g deploy "$COMPOSE_DIR"
 echo 'CADDY_GLOBAL_OPTIONS=local_certs' | sudo -u deploy tee "$COMPOSE_DIR/.env" >/dev/null
+# Alguns runners do GitHub já usam a 443 em outro endereço local.
+echo 'PROXY_BIND=127.0.0.1:' | sudo -u deploy tee -a "$COMPOSE_DIR/.env" >/dev/null
 # Sem systemd não há journal: só fora do CI.
 if [[ ! -d /run/systemd/system ]]; then
   echo 'LOG_DRIVER=json-file' | sudo -u deploy tee -a "$COMPOSE_DIR/.env" >/dev/null
@@ -83,7 +85,7 @@ done
 
 echo '== isolamento'
 published=$(sudo docker ps --filter label=com.docker.compose.project=gastos --format '{{.Names}} {{.Ports}}' |
-  grep -E '(0\.0\.0\.0|\[::\]):' | cut -d' ' -f1 | xargs)
+  grep -e '->' | cut -d' ' -f1 | xargs)
 [[ $published == gastos-proxy-1 ]] || fail "portas publicadas por: $published"
 for service in proxy api db; do
   [[ $(dc exec -T "$service" id -u) != 0 ]] || fail "$service roda como root"
