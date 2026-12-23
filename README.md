@@ -48,6 +48,7 @@ todas as que estão faltando ou inválidas. Veja `.env.example` para a lista com
 | `npm run typecheck`                   | `tsc --noEmit`                                             |
 | `npm test`                            | Vitest contra um PostgreSQL 16 real (Testcontainers)       |
 | `npm run migrate:up` / `migrate:down` | Migrações em `migrations/` usando `MIGRATION_DATABASE_URL` |
+| `npm run invite`                      | Cria um convite de cadastro e mostra o link (BE-145)       |
 | `npm run db:seed`                     | Dados de exemplo para desenvolvimento (depois do BE-003)   |
 | `npm run openapi`                     | Gera `openapi.json` a partir das rotas (não usa o banco)   |
 | `npm run openapi:lint`                | Valida o `openapi.json` como OpenAPI 3.1 (Redocly)         |
@@ -94,6 +95,10 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   `Domain` de `COOKIE_DOMAIN`). `POST /v1/auth/refresh` exige `X-Requested-With: fetch`, rotaciona
   o token e, se um token já usado voltar depois de 10 s, revoga a sessão inteira. A sessão termina
   30 dias depois do login, mesmo renovando.
+- **Cadastro** (BE-145): `REGISTRATION_MODE` diz quem cria conta: `open` (padrão em desenvolvimento),
+  `invite` (padrão em produção) ou `closed`. O convite vale 7 dias e um uso, pode ser preso a um
+  e-mail, e o banco só guarda o hash dele. `npm run invite -- --email pessoa@exemplo.com` cria um e
+  mostra o link uma vez; em produção, [`invite.sh`](deploy/README.md#6-convidar-alguém-be-145).
 - **Requisito de implantação**: por causa do `SameSite=Strict`, o app e a API precisam ficar no
   **mesmo site** (mesmo domínio registrável, por exemplo `app.tudoacertado.com.br` e
   `api.tudoacertado.com.br`, com `COOKIE_DOMAIN=tudoacertado.com.br`). Em domínios

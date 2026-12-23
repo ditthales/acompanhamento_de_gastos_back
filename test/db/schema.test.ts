@@ -210,6 +210,7 @@ const expectedColumns: Record<string, string[]> = {
     'created_at',
   ],
   budgets: ['id', 'workspace_id', 'category_id', 'cycle_id', 'amount_cents', 'updated_at'],
+  signup_invites: ['id', 'code_hash', 'email', 'created_at', 'expires_at', 'used_at', 'used_by'],
 };
 
 const expectedViews = [

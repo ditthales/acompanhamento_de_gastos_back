@@ -63,8 +63,17 @@ echo '== sessão pelo navegador'
 json=(-H 'Content-Type: application/json' -H "Origin: $app")
 email="teste-$RANDOM@example.com"
 password=$(openssl rand -hex 12)
-web -f "${json[@]}" -c "$tmp/jar" -o "$tmp/register" "$api/v1/auth/register" \
-  -d "{\"display_name\":\"Teste\",\"email\":\"$email\",\"password\":\"$password\"}" || fail 'cadastro'
+[[ $(web "$api/v1/auth/registration") == '{"mode":"invite"}' ]] || fail 'modo do cadastro'
+register() {
+  web "${json[@]}" -c "$tmp/jar" -o "$tmp/register" -w '%{http_code}' "$api/v1/auth/register" \
+    -d "{\"display_name\":\"Teste\",\"email\":\"$email\",\"password\":\"$password\",\"invite_code\":\"$1\"}"
+}
+[[ $(register '') == 403 ]] || fail 'cadastro sem convite'
+if sudo -u deploy "$COMPOSE_DIR/invite.sh" 'não é e-mail' >/dev/null 2>&1; then fail 'convite para e-mail inválido'; fi
+invite=$(sudo -u deploy "$COMPOSE_DIR/invite.sh" "$email" | sed -n "s|^$app/cadastro#convite=||p")
+[[ -n $invite ]] || fail 'invite.sh não mostrou o link'
+[[ $(register "$invite") == 201 ]] || fail 'cadastro com convite'
+[[ $(register "$invite") == 403 ]] || fail 'convite usado duas vezes'
 web -f "${json[@]}" -c "$tmp/jar" -D "$tmp/headers" -o /dev/null "$api/v1/auth/login" \
   -d "{\"email\":\"$email\",\"password\":\"$password\"}" || fail 'login'
 cookie=$(grep -i '^set-cookie: refresh_token' "$tmp/headers")

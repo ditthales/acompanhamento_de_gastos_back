@@ -17,6 +17,7 @@
     "test": "vitest run",
     "migrate:up": "node-pg-migrate up -m migrations --migration-file-language sql -d MIGRATION_DATABASE_URL",
     "migrate:down": "node-pg-migrate down -m migrations --migration-file-language sql -d MIGRATION_DATABASE_URL",
+    "invite": "tsx --env-file-if-exists=.env src/modules/auth/invite-cli.ts",
     "db:seed": "tsx scripts/seed.ts",
     "openapi": "tsx scripts/export-openapi.ts",
     "openapi:lint": "REDOCLY_TELEMETRY=off npx --yes @redocly/cli@2 lint openapi.json"

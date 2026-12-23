@@ -90,9 +90,10 @@ tail -1 "$tmp/out"
 [[ $(sql 'SELECT count(*) FROM users') == "$users" ]] || fail 'usuários diferentes'
 [[ $(sql 'SELECT md5(string_agg(u::text, $$,$$ ORDER BY id)) FROM users u') == "$hash" ]] || fail 'dados diferentes'
 # Os papéis e o RLS voltaram: a API, que usa app_user, consegue cadastrar.
+invite=$(as_deploy "$COMPOSE_DIR/invite.sh" | sed -n 's/.*#convite=//p')
 status=$(curl -sk -o /dev/null -w '%{http_code}' --resolve api.tudoacertado.com.br:443:127.0.0.1 \
   -H 'Content-Type: application/json' https://api.tudoacertado.com.br/v1/auth/register \
-  -d "{\"display_name\":\"Depois\",\"email\":\"depois@example.com\",\"password\":\"$(openssl rand -hex 12)\"}")
+  -d "{\"display_name\":\"Depois\",\"email\":\"depois@example.com\",\"password\":\"$(openssl rand -hex 12)\",\"invite_code\":\"$invite\"}")
 [[ $status == 201 ]] || fail "cadastro depois de restaurar: $status"
 
 echo '== avisos'

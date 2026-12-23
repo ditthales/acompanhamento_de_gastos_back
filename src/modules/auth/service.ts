@@ -7,6 +7,7 @@ import {
   needsRehash,
   verifyPassword,
 } from '../../lib/password.js';
+import { consumeInvite } from './invites.js';
 import type { LoginLockout } from './lockout.js';
 import {
   bootstrapUser,
@@ -19,9 +20,11 @@ import {
   markRefreshTokenUsed,
   revokeRefreshFamily,
   revokeUserRefreshTokens,
+  setSignupInviteUser,
   updatePasswordHash,
 } from './repository.js';
 import type { AuthSessionBody, LoginInput, RefreshSessionBody, RegisterInput } from './schemas.js';
+import type { Config } from '../../config.js';
 import { createSession, hashRefreshToken, type Session, type SessionDeps } from './session.js';
 
 export interface AuthServiceDeps extends SessionDeps {
@@ -32,21 +35,34 @@ export interface AuthServiceDeps extends SessionDeps {
  * Cadastro (BE-011). O hash da senha é feito antes da transação (é lento e não precisa de
  * conexão). Depois, numa transação só: `bootstrap_user()`, refresh token e leitura do perfil.
  * Se qualquer passo falhar, nada fica gravado (nem o usuário).
+ *
+ * No modo `invite` (BE-145), o convite é usado nessa mesma transação, antes de criar o usuário: se o
+ * cadastro falhar, ele continua valendo. A resposta não diz por que um convite foi recusado.
  */
 export async function register(
-  deps: AuthServiceDeps,
+  deps: AuthServiceDeps & { config: Pick<Config, 'registrationMode'> },
   input: RegisterInput,
   userAgent: string | undefined,
 ): Promise<{ body: AuthSessionBody; session: Session }> {
+  const { registrationMode } = deps.config;
+  const notAllowed = () => new ApiError(403, 'REGISTRATION_NOT_ALLOWED');
+  if (registrationMode === 'closed') throw notAllowed();
+  const inviteCode = registrationMode === 'invite' ? input.invite_code : undefined;
+  if (registrationMode === 'invite' && !inviteCode) throw notAllowed();
+
   const passwordHash = await hashPassword(input.password);
 
   return withAnonTx(async (tx) => {
+    const inviteId = inviteCode && (await consumeInvite(tx, inviteCode, input.email));
+    if (inviteCode && !inviteId) throw notAllowed();
+
     const { user_id, workspace_id } = await bootstrapUser(
       tx,
       input.email,
       input.display_name,
       passwordHash,
     );
+    if (inviteId) await setSignupInviteUser(tx, inviteId, user_id);
     const session = await createSession(tx, deps, user_id, { userAgent });
     const user = await findUserById(tx, user_id);
     if (!user) throw new Error(`Usuário ${user_id} sumiu durante o cadastro.`);

@@ -27,6 +27,44 @@ export async function bootstrapUser(
   return rows[0]!;
 }
 
+/** Grava um convite de cadastro (BE-145). O vencimento usa o relógio do banco. */
+export async function insertSignupInvite(
+  tx: Tx,
+  codeHash: Buffer,
+  email: string | null,
+  ttlDays: number,
+): Promise<void> {
+  await tx.query(
+    `INSERT INTO signup_invites (code_hash, email, expires_at)
+     VALUES ($1, $2, now() + make_interval(days => $3))`,
+    [codeHash, email, ttlDays],
+  );
+}
+
+/**
+ * Marca o convite como usado e devolve o id, ou nada se ele não existe, venceu, já foi usado ou é de
+ * outro e-mail. Duas chamadas simultâneas se enfileiram na linha, e a segunda já o vê usado.
+ */
+export async function useSignupInvite(
+  tx: Tx,
+  codeHash: Buffer,
+  email: string,
+): Promise<string | undefined> {
+  const { rows } = await tx.query<{ id: string }>(
+    `UPDATE signup_invites SET used_at = now()
+      WHERE code_hash = $1 AND used_at IS NULL AND expires_at > now()
+        AND (email IS NULL OR email = $2)
+      RETURNING id`,
+    [codeHash, email],
+  );
+  return rows[0]?.id;
+}
+
+/** Quem se cadastrou com o convite. */
+export async function setSignupInviteUser(tx: Tx, inviteId: string, userId: string): Promise<void> {
+  await tx.query('UPDATE signup_invites SET used_by = $2 WHERE id = $1', [inviteId, userId]);
+}
+
 /** Perfil público do usuário (o mesmo formato de `GET /v1/me`). */
 export async function findUserById(tx: Tx, userId: string): Promise<UserRow | undefined> {
   const { rows } = await tx.query<UserRow>(

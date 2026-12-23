@@ -40,6 +40,13 @@ describe('parseConfig', () => {
     expect(problemsOf(testEnv({ TRUST_PROXY: 'sim' }))).toHaveLength(1);
   });
 
+  it('REGISTRATION_MODE: convite em produção e aberto fora dela, se não for dito (BE-145)', () => {
+    expect(parseConfig(testEnv()).registrationMode).toBe('open');
+    expect(parseConfig(testEnv({ NODE_ENV: 'production' })).registrationMode).toBe('invite');
+    expect(parseConfig(testEnv({ REGISTRATION_MODE: 'closed' })).registrationMode).toBe('closed');
+    expect(problemsOf(testEnv({ REGISTRATION_MODE: 'aberto' }))).toHaveLength(1);
+  });
+
   it('falha sem DATABASE_URL', () => {
     expect(problemsOf(testEnv({ DATABASE_URL: undefined }))).toEqual([
       'DATABASE_URL: obrigatória e não definida',

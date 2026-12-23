@@ -23,6 +23,7 @@ export const REDACT_PATHS = [
   '*.refresh_token',
   '*.access_token',
   '*.email',
+  '*.invite_code',
 ];
 
 /** URL para o log, sem query string: a busca de lançamentos (`?q=`) traz a descrição (BE-144). */
