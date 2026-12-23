@@ -221,6 +221,16 @@ const expectedColumns: Record<string, string[]> = {
     'failed_at',
     'created_at',
   ],
+  user_tokens: [
+    'id',
+    'user_id',
+    'purpose',
+    'email',
+    'token_hash',
+    'created_at',
+    'expires_at',
+    'used_at',
+  ],
   signup_invites: ['id', 'code_hash', 'email', 'created_at', 'expires_at', 'used_at', 'used_by'],
 };
 

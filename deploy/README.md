@@ -278,8 +278,8 @@ A API envia pelo [Resend](https://resend.com), no plano gratuito: 3.000 e-mails 
 ### Ligar (uma vez, antes de publicar a versão com e-mail)
 
 1. No Resend, em Domains, adicionar `tudoacertado.com.br`, sem rastreamento de cliques e aberturas.
-2. No Registro.br, criar os registros que ele mostrar (`send`, tipos MX e TXT, e `resend._domainkey`,
-   tipo TXT) e mais este:
+2. No Registro.br, criar os registros que ele mostrar, com o tipo, o nome e o valor inteiro de lá
+   (copiar clicando: a tela corta o meio), menos o `_dmarc`, que fica assim:
 
    | Tipo | Nome     | Valor                     |
    | ---- | -------- | ------------------------- |

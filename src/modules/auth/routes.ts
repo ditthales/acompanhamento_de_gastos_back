@@ -3,18 +3,21 @@ import type { FastifyPluginAsync } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { errorResponses } from '../../lib/schemas.js';
-import { AUTH_RATE_LIMIT } from '../../plugins/rate-limit.js';
+import { AUTH_RATE_LIMIT, FORGOT_RATE_LIMIT } from '../../plugins/rate-limit.js';
 import { ApiError } from '../../lib/errors.js';
 import { dummyPasswordHash } from '../../lib/password.js';
 import {
   AuthSession,
   FetchHeaders,
+  ForgotPasswordBody,
   LoginBody,
   LogoutBody,
   RefreshSession,
   RegisterBody,
   Registration,
+  ResetPasswordBody,
 } from './schemas.js';
+import { requestPasswordReset, resetPassword } from './password-reset.js';
 import * as service from './service.js';
 import { clearRefreshCookie, REFRESH_COOKIE, setRefreshCookie } from './session.js';
 
@@ -29,6 +32,12 @@ export const authRoutes: FastifyPluginAsync = async (instance) => {
   // Hash falso do login, calculado no boot: a primeira tentativa com e-mail inexistente não
   // fica mais lenta que as outras (BE-012).
   await dummyPasswordHash();
+
+  // Pedidos de recuperação em andamento: a resposta não espera, mas o encerramento sim.
+  const resetRequests = new Set<Promise<void>>();
+  app.addHook('onClose', async () => {
+    await Promise.all(resetRequests);
+  });
 
   app.get(
     '/v1/auth/registration',
@@ -163,6 +172,61 @@ export const authRoutes: FastifyPluginAsync = async (instance) => {
     async (req, reply) => {
       await service.logout(req.cookies[REFRESH_COOKIE], req.body?.all_sessions ?? false);
       clearRefreshCookie(reply, app.config);
+      return reply.code(204).send(null);
+    },
+  );
+
+  app.post(
+    '/v1/auth/password/forgot',
+    {
+      config: { public: true, rateLimit: FORGOT_RATE_LIMIT },
+      schema: {
+        summary: 'Pedir a troca da senha',
+        description:
+          'Manda ao e-mail um link para criar outra senha, válido por 1 hora e de uso único; pedir ' +
+          'outro cancela o anterior. Sempre `202`, no mesmo tempo, exista ou não a conta. Limites: ' +
+          '10 pedidos por hora por IP (`429`) e 3 por hora por conta, acima dos quais a resposta ' +
+          'continua `202`, sem envio.',
+        tags: ['auth'],
+        body: ForgotPasswordBody,
+        response: {
+          202: z.null().describe('Pedido recebido. Se houver conta, o e-mail sai em segundos.'),
+          ...errorResponses(400, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      const request = requestPasswordReset(app.config.appUrl, req.body.email)
+        .catch((err: unknown) => req.log.error({ err }, 'o pedido de troca de senha falhou'))
+        .finally(() => resetRequests.delete(request));
+      resetRequests.add(request);
+      // Com `null`, o corpo do 202 sairia como o texto "null" (no 204 o Fastify já não manda corpo).
+      return reply.code(202).send(undefined as unknown as null);
+    },
+  );
+
+  app.post(
+    '/v1/auth/password/reset',
+    {
+      config: { public: true, rateLimit: AUTH_RATE_LIMIT },
+      schema: {
+        summary: 'Trocar a senha pelo link',
+        description:
+          'Grava a senha nova, encerra **todas** as sessões, zera o bloqueio por falhas de login e ' +
+          'avisa por e-mail. Não abre sessão: a pessoa entra com a senha nova. Link desconhecido, ' +
+          'usado, vencido ou trocado por um mais novo dá `400 INVALID_TOKEN`, sem dizer o motivo. ' +
+          'Access tokens já emitidos continuam válidos até vencer (até 15 minutos). Limite de 10 ' +
+          'tentativas por minuto por IP.',
+        tags: ['auth'],
+        body: ResetPasswordBody,
+        response: {
+          204: z.null().describe('Senha trocada.'),
+          ...errorResponses(400, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      await resetPassword(app.loginLockout, req.body);
       return reply.code(204).send(null);
     },
   );
