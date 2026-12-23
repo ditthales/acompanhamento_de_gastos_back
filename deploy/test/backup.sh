@@ -66,6 +66,26 @@ echo '== teste mensal'
 BACKUP_TEST_CONFIG=$(<"$tmp/keys/segredo-do-github.txt") deploy/test-restore.sh >"$tmp/out" 2>&1 || fail 'teste mensal'
 cat "$tmp/out"
 
+echo '== limpeza diária, só depois do backup do dia (BE-151)'
+sql "INSERT INTO signup_invites (code_hash, expires_at) VALUES ('\\x01', now() - interval '91 days')"
+old_invites() { sql "SELECT count(*) FROM signup_invites WHERE code_hash = '\\x01'"; }
+cleanup() { as_deploy "$COMPOSE_DIR/cleanup.sh" "$@" >"$tmp/out" 2>&1; }
+cleanup --dry-run || fail 'cleanup.sh --dry-run'
+grep -q '^Apagaria: .*signup_invites: 1' "$tmp/out" || fail 'contagem da limpeza'
+as_deploy touch -d '1 day ago' /srv/gastos/backup/last-ok
+cleanup || fail 'cleanup.sh sem o backup do dia'
+[[ $(old_invites) == 1 ]] || fail 'apagou sem o backup do dia'
+as_deploy touch /srv/gastos/backup/last-ok
+if [[ -d /run/systemd/system ]]; then
+  # shellcheck disable=SC2024 # quem grava a saída é este usuário mesmo
+  sudo bash deploy/setup-cleanup.sh >"$tmp/out" 2>&1 || fail 'setup-cleanup.sh'
+  systemctl is-enabled --quiet gastos-cleanup.timer || fail 'timer da limpeza desligado'
+  sudo systemctl start gastos-cleanup.service || fail 'limpeza pelo systemd'
+else
+  cleanup || fail 'cleanup.sh'
+fi
+[[ $(old_invites) == 0 ]] || fail 'não apagou o convite vencido'
+
 echo '== restauração recusada'
 users=$(sql 'SELECT count(*) FROM users')
 hash=$(sql 'SELECT md5(string_agg(u::text, $$,$$ ORDER BY id)) FROM users u')
@@ -100,6 +120,7 @@ echo '== avisos'
 echo 999999999 | as_deploy tee /srv/gastos/backup/last-size >/dev/null
 backup >/dev/null || fail 'backup menor'
 grep -q '^/ping/fail .*Bem menor' "$tmp/requests" || fail 'não avisou que a cópia encolheu'
+if sudo test -e /srv/gastos/backup/last-ok; then fail 'a limpeza rodaria depois de um backup suspeito'; fi
 dc stop db 2>/dev/null
 if backup >/dev/null 2>&1; then fail 'backup sem banco terminou bem'; fi
 grep -q '^/ping/fail o backup falhou' "$tmp/requests" || fail 'não avisou a falha'

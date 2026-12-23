@@ -256,6 +256,7 @@ const expectedFunctions = [
   'guard_cycle_closed',
   'installment_status',
   'is_member',
+  'purge_workspace',
   'self_ratio',
   'set_updated_at',
   'split_rule_ratios',

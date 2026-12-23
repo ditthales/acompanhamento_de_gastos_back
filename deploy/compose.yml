@@ -97,6 +97,20 @@ services:
       db:
         condition: service_healthy
 
+  # Limpeza diária (BE-151). Só roda chamada pelo cleanup.sh.
+  cleanup:
+    <<: *hardening
+    image: ghcr.io/ditthales/acompanhamento_de_gastos_back:${API_TAG:?}
+    profiles: [jobs]
+    read_only: true
+    restart: 'no'
+    mem_limit: 256m
+    healthcheck:
+      disable: true
+    environment:
+      MIGRATION_DATABASE_URL: postgres://app_owner:${APP_OWNER_PASSWORD:?}@db:5432/gastos
+    networks: [data]
+
   db:
     <<: *hardening
     image: public.ecr.aws/docker/library/postgres:16.16
