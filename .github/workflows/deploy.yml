@@ -1,0 +1,81 @@
+# BE-142: publica a API quando o CI passa na main. À mão (workflow_dispatch), republica uma versão que
+# já esteve na main. Segredos e chave: deploy/README.md.
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Commit da main a publicar (40 caracteres)
+        required: true
+
+# Um deploy por vez, sem interromper o que está rodando.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/ditthales/acompanhamento_de_gastos_back
+  SHA: ${{ inputs.sha || github.event.workflow_run.head_sha }}
+
+jobs:
+  deploy:
+    # `event == 'push'`: um PR de um fork com branch chamada main não publica nada.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Conferir que o commit está na main
+        run: |
+          [[ $SHA =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$SHA" origin/main
+          git checkout -q "$SHA"
+
+      - name: Gerar e enviar a imagem
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
+          if docker manifest inspect "$IMAGE:$SHA" >/dev/null 2>&1; then
+            echo 'A imagem já existe.'
+          else
+            docker build --build-arg "GIT_SHA=$SHA" -t "$IMAGE:$SHA" .
+            docker push -q "$IMAGE:$SHA"
+          fi
+
+      - name: Publicar no servidor
+        env:
+          TOKEN: ${{ github.token }}
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          umask 077
+          printf '%s\n' "$SSH_KEY" >"$RUNNER_TEMP/key"
+          printf '%s\n' "$KNOWN_HOSTS" >"$RUNNER_TEMP/known_hosts"
+          ssh -i "$RUNNER_TEMP/key" -p "${PORT:-22}" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            -o ServerAliveInterval=15 "deploy@$HOST" "deploy $SHA" <<<"$TOKEN"
+
+      - name: Conferir de fora
+        run: |
+          curl -sS --fail --retry 5 --retry-all-errors --retry-delay 3 \
+            https://api.tudoacertado.com.br/health | tee /dev/stderr | grep -qF "+${SHA:0:12}\""

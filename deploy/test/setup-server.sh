@@ -16,7 +16,7 @@ in_server() { docker exec -i "$name" "$@"; }
 ssh_as() {
   local user=$1
   shift
-  ssh -i "$tmp/key" -p 2222 -o BatchMode=yes -o StrictHostKeyChecking=no \
+  ssh -i "${KEY:-$tmp/key}" -o IdentitiesOnly=yes -p 2222 -o BatchMode=yes -o StrictHostKeyChecking=no \
     -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "$user@127.0.0.1" "$@"
 }
 
@@ -54,6 +54,24 @@ methods=$(ssh -p 2222 -o PreferredAuthentications=none -o StrictHostKeyChecking=
   -o UserKnownHostsFile=/dev/null admin@127.0.0.1 2>&1 || true)
 grep -q 'Permission denied (publickey' <<<"$methods" || fail "resposta inesperada: $methods"
 if grep -qE 'password|keyboard-interactive' <<<"$methods"; then fail "aceita senha: $methods"; fi
+
+echo '== chave de deploy: só o comando fixo (BE-142)'
+ssh-keygen -q -t ed25519 -N '' -C github-actions -f "$tmp/deploy"
+in_server sh -c 'cat > /root/set-deploy-key.sh' <set-deploy-key.sh
+if in_server bash /root/set-deploy-key.sh <<<'command="x" ssh-ed25519 AAAA'; then fail 'aceitou opções na chave'; fi
+in_server bash /root/set-deploy-key.sh <"$tmp/deploy.pub"
+in_server sh -c 'cat > /srv/gastos/compose/deploy.sh && chmod 755 /srv/gastos/compose/deploy.sh' <<'SH'
+#!/bin/sh
+echo "pedido: $SSH_ORIGINAL_COMMAND"
+SH
+KEY=$tmp/deploy
+[[ $(ssh_as deploy 'cat /etc/passwd') == 'pedido: cat /etc/passwd' ]] || fail 'a chave roda outro comando'
+output=$(ssh_as deploy <<<'id' 2>&1 || true)
+[[ $output == 'pedido: ' ]] || fail "sem comando, a chave abre um shell: $output"
+output=$(ssh_as deploy -tt </dev/null 2>&1 || true)
+grep -q 'PTY allocation request failed' <<<"$output" || fail "a chave abre um terminal: $output"
+if ssh_as admin true 2>/dev/null; then fail 'a chave de deploy entra como admin'; fi
+KEY=
 
 echo '== serviços, firewall e usuários'
 for unit in firewalld fail2ban docker dnf-automatic.timer; do

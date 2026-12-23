@@ -23,6 +23,12 @@ COPY --chown=node:node package.json ./
 COPY --from=deps --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --chown=node:node migrations ./migrations
+# BE-142: a imagem leva a configuração da própria versão, e o deploy.sh a copia para o servidor.
+COPY deploy ./deploy
+COPY docker/init.sql ./deploy/init.sql
+# Commit da versão, mostrado no /health. Por último, para não invalidar o cache das camadas acima.
+ARG GIT_SHA=
+ENV GIT_SHA=$GIT_SHA
 USER node
 EXPOSE 3000
 # BE-008: o /health responde em ~1 s mesmo com o banco fora (503), então 3 s de timeout bastam.

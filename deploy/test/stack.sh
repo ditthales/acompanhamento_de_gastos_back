@@ -33,7 +33,10 @@ sudo usermod -aG docker deploy
 sudo install -d -m 755 -o deploy -g deploy /srv/gastos /srv/gastos/app
 sudo install -d -m 750 -o deploy -g deploy "$COMPOSE_DIR"
 echo 'CADDY_GLOBAL_OPTIONS=local_certs' | sudo -u deploy tee "$COMPOSE_DIR/.env" >/dev/null
-sudo bash deploy/install.sh "$SHA"
+sudo bash deploy/install.sh "$SHA" || {
+  sudo ss -ltnp '( sport = :80 or sport = :443 )' >&2
+  fail 'instalação'
+}
 [[ $(sudo stat -c '%a %U' "$COMPOSE_DIR/.env") == '600 deploy' ]] || fail 'modo do .env'
 sudo cp "$COMPOSE_DIR/caddy-data/caddy/pki/authorities/local/root.crt" "$tmp/ca.crt"
 sudo chmod 644 "$tmp/ca.crt"
@@ -109,6 +112,65 @@ sudo bash deploy/install.sh "$SHA" >/dev/null
 [[ $(sudo sha256sum "$COMPOSE_DIR/.env") == "$before" ]] || fail 'o .env mudou'
 users=$(dc exec -T db psql -U postgres -d gastos -Atc 'SELECT count(*) FROM users')
 [[ $users == 1 ]] || fail "usuários depois de reinstalar: $users"
+
+echo '== deploys (BE-142)'
+image=ghcr.io/ditthales/acompanhamento_de_gastos_back
+# release <sha> <linhas do Dockerfile>: uma versão nova, a partir da que está no ar.
+release() {
+  printf 'FROM %s:%s\nENV GIT_SHA=%s\n%s\n' "$image" "$SHA" "$1" "$2" |
+    sudo docker build -q -t "$image:$1" - >/dev/null
+}
+# Como o GitHub chama: o pedido do cliente chega em SSH_ORIGINAL_COMMAND.
+remote() { sudo -u deploy env SSH_ORIGINAL_COMMAND="$1" "$COMPOSE_DIR/deploy.sh" </dev/null; }
+version() { web "$api/health" | sed 's/.*+\([0-9a-f]*\)".*/\1/'; }
+api_id() { sudo docker inspect -f '{{.Id}}' gastos-api-1; }
+sha_of() { printf "$1%.0s" $(seq 40); }
+# migration <sql> <nome>
+# shellcheck disable=SC2016 # o $f é da imagem, não daqui
+migration() {
+  printf 'USER root\nRUN f=migrations/%s.sql && echo "-- Up Migration" >$f && echo "%s" >>$f && echo "-- Down Migration" >>$f\nUSER node\n' \
+    "$2" "$1"
+}
+good=$(sha_of a) broken=$(sha_of b) bad_migration=$(sha_of c) unhealthy=$(sha_of d)
+[[ $(version) == "${SHA:0:12}" ]] || fail 'a versão instalada não aparece no /health'
+
+echo '-- pedidos que não são um deploy'
+for request in '' 'bash -i' 'deploy abc' "deploy $SHA; id" "deploy $good
+id"; do
+  if [[ -n $request ]] && remote "$request" >/dev/null 2>&1; then fail "aceitou: $request"; fi
+done
+if remote "deploy $(sha_of e)" >/dev/null 2>&1; then fail 'publicou uma imagem que não existe'; fi
+
+echo '-- versão nova, com migração'
+release "$good" "$(migration 'CREATE TABLE teste_deploy (id int);' 900_teste)"
+remote "deploy $good" || fail 'versão boa'
+[[ $(version) == "${good:0:12}" ]] || fail 'a versão nova não está no ar'
+
+echo '-- migração que falha: a API nem reinicia'
+id_before=$(api_id)
+release "$bad_migration" "$(migration 'SELECT 1/0;' 901_teste)"
+if remote "deploy $bad_migration" >"$tmp/out" 2>&1; then fail 'aceitou migração que falha'; fi
+[[ $(api_id) == "$id_before" && $(version) == "${good:0:12}" ]] || fail 'a migração derrubou a API'
+
+echo '-- versão que não sobe: volta sozinha em menos de 2 minutos'
+release "$broken" 'CMD ["false"]'
+started=$SECONDS
+if remote "deploy $broken" >"$tmp/out" 2>&1; then fail 'aceitou versão que não sobe'; fi
+[[ $(version) == "${good:0:12}" ]] || { cat "$tmp/out"; fail 'não voltou para a anterior'; }
+echo "voltou em $((SECONDS - started)) s"
+((SECONDS - started < 120)) || fail 'demorou para voltar'
+[[ $(secret API_TAG) == "$good" ]] || fail 'o .env ficou com a versão quebrada'
+
+echo '-- configuração do proxy inválida: volta'
+release "$unhealthy" "USER root
+RUN echo 'isto não é um Caddyfile {' > deploy/caddy/Caddyfile
+USER node"
+if remote "deploy $unhealthy" >"$tmp/out" 2>&1; then fail 'aceitou Caddyfile inválido'; fi
+[[ $(version) == "${good:0:12}" ]] || { cat "$tmp/out"; fail 'não voltou do Caddyfile inválido'; }
+
+echo '-- republicar a anterior, com o banco já à frente'
+remote "deploy $SHA" >"$tmp/out" 2>&1 || { cat "$tmp/out"; fail 'republicar'; }
+[[ $(version) == "${SHA:0:12}" ]] || fail 'a versão anterior não voltou'
 
 rm -rf "$tmp"
 echo 'Tudo certo.'
