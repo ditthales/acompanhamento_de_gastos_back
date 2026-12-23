@@ -66,3 +66,44 @@ O script pode rodar de novo: termina com `nada mudou` quando está tudo certo.
 Abra o console da VPS no painel da Hostinger. Ele entra como root por um endereço local da máquina
 (`169.254.0.1`), que o script mantém liberado. Para voltar a aceitar root de fora, apague
 `/etc/ssh/sshd_config.d/00-gastos.conf` e rode `systemctl reload sshd`.
+
+## 2. Subir a API, o banco e o HTTPS (BE-141)
+
+| Serviço   | O que faz                                                         | Exposto  |
+| --------- | ----------------------------------------------------------------- | -------- |
+| `proxy`   | Caddy: HTTPS automático, arquivos do front e repasse para a API   | 80 e 443 |
+| `api`     | A API, com o papel `app_user`                                     | não      |
+| `db`      | PostgreSQL 16, numa rede sem saída para a internet                | não      |
+| `migrate` | Roda as migrações com o papel `app_owner` e termina, antes da API | não      |
+
+A primeira subida é manual e monta a imagem no servidor. Antes, `app` e `api` precisam apontar para o
+`IP` no DNS, senão o certificado não sai. No seu computador, na raiz do repositório, com o commit a
+publicar:
+
+```sh
+SHA=$(git rev-parse HEAD)
+git archive --format=tar.gz -o ~/gastos.tar.gz "$SHA"
+ssh -i ~/.ssh/tudoacertado admin@IP 'rm -rf ~/gastos && mkdir ~/gastos && tar xz -C ~/gastos' < ~/gastos.tar.gz
+ssh -i ~/.ssh/tudoacertado admin@IP "sudo bash ~/gastos/deploy/install.sh $SHA"
+```
+
+Pode rodar de novo com outro commit: os segredos e os dados ficam.
+
+### Segredos
+
+Ficam só em `/srv/gastos/compose/.env`, modo `600`, criados no servidor pelo `init-secrets.sh`. Nunca
+vão para conversa, issue ou repositório. As variáveis estão em [`.env.example`](.env.example).
+
+As senhas do banco só valem na criação dele: trocar no `.env` depois não muda o banco. Para trocar,
+rode `ALTER ROLE ... PASSWORD` no banco e depois edite o `.env`.
+
+### No dia a dia
+
+Como `admin`:
+
+```sh
+sudo -u deploy docker compose --project-directory /srv/gastos/compose ps
+sudo -u deploy docker compose --project-directory /srv/gastos/compose logs --tail 100 api
+```
+
+**Nunca** use `docker compose down -v`: o `-v` apaga o banco.

@@ -46,6 +46,12 @@ describe('parseConfig', () => {
     ]);
   });
 
+  it('MIGRATION_DATABASE_URL é opcional para a API, mas precisa ser válida (BE-141)', () => {
+    const env = testEnv({ MIGRATION_DATABASE_URL: undefined });
+    expect(parseConfig(env).migrationDatabaseUrl).toBeUndefined();
+    expect(problemsOf(testEnv({ MIGRATION_DATABASE_URL: 'mysql://x' }))).toHaveLength(1);
+  });
+
   it('trata variável vazia como ausente', () => {
     expect(problemsOf(testEnv({ DATABASE_URL: '' }))).toEqual([
       'DATABASE_URL: obrigatória e não definida',
@@ -58,7 +64,6 @@ describe('parseConfig', () => {
     expect(names).toEqual(
       expect.arrayContaining([
         'DATABASE_URL',
-        'MIGRATION_DATABASE_URL',
         'JWT_SECRET',
         'ACCESS_TOKEN_TTL',
         'REFRESH_TOKEN_TTL',

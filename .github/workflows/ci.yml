@@ -76,3 +76,11 @@ jobs:
       - uses: actions/checkout@v4
       - run: shellcheck deploy/*.sh deploy/test/*.sh
       - run: deploy/test/setup-server.sh
+
+  # BE-141: a produção inteira (proxy com HTTPS, API e banco), com certificado interno.
+  deploy-stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: deploy/test/stack.sh

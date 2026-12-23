@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# Sobe a produção inteira (BE-141) numa máquina descartável, como o CI, com certificado interno do
+# Caddy. Precisa de sudo e cria /srv/gastos: não rode no seu computador nem no servidor.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+
+SHA=$(git rev-parse HEAD)
+COMPOSE_DIR=/srv/gastos/compose
+[[ ! -e /srv/gastos ]] || { echo '/srv/gastos já existe: nada foi feito' >&2; exit 1; }
+tmp=$(mktemp -d)
+
+fail() {
+  echo "FALHOU: $*" >&2
+  dc logs --tail 40 >&2 || true
+  exit 1
+}
+dc() { sudo docker compose --project-directory "$COMPOSE_DIR" "$@"; }
+secret() { sudo grep "^$1=" "$COMPOSE_DIR/.env" | cut -d= -f2-; }
+web() {
+  curl -s --cacert "$tmp/ca.crt" --resolve '*:443:127.0.0.1' --resolve '*:80:127.0.0.1' "$@"
+}
+
+echo '== arquivos'
+docker compose -f deploy/compose.yml --env-file deploy/.env.example config -q
+for file in deploy/compose.yml deploy/caddy/Caddyfile; do
+  if grep -qE ':latest' "$file"; then fail "$file usa latest"; fi
+done
+
+echo '== instalar'
+# O mesmo que o setup-server.sh deixa pronto.
+id deploy >/dev/null 2>&1 || sudo useradd --create-home deploy
+sudo usermod -aG docker deploy
+sudo install -d -m 755 -o deploy -g deploy /srv/gastos /srv/gastos/app
+sudo install -d -m 750 -o deploy -g deploy "$COMPOSE_DIR"
+echo 'CADDY_GLOBAL_OPTIONS=local_certs' | sudo -u deploy tee "$COMPOSE_DIR/.env" >/dev/null
+sudo bash deploy/install.sh "$SHA"
+[[ $(sudo stat -c '%a %U' "$COMPOSE_DIR/.env") == '600 deploy' ]] || fail 'modo do .env'
+sudo cp "$COMPOSE_DIR/caddy-data/caddy/pki/authorities/local/root.crt" "$tmp/ca.crt"
+sudo chmod 644 "$tmp/ca.crt"
+
+echo '== HTTPS'
+api=https://api.tudoacertado.com.br
+app=https://app.tudoacertado.com.br
+web -f "$api/health" || fail '/health'
+echo
+[[ $(web -o /dev/null -w '%{http_code} %{redirect_url}' http://api.tudoacertado.com.br/health) == "308 $api/health" ]] ||
+  fail 'http não redireciona'
+grep -q 'Tudo Acertado' < <(web "$app/") || fail 'página do app'
+grep -q 'Tudo Acertado' < <(web "$app/uma/rota") || fail 'rota do app sem index.html'
+[[ $(web -o /dev/null -w '%{http_code}' "$app/assets/nao-existe.js") == 404 ]] || fail 'asset inexistente'
+[[ $(web -o /dev/null -w '%{http_code}' "$api/docs") == 404 ]] || fail 'documentação aberta em produção'
+
+echo '== sessão pelo navegador'
+json=(-H 'Content-Type: application/json' -H "Origin: $app")
+email="teste-$RANDOM@example.com"
+password=$(openssl rand -hex 12)
+web -f "${json[@]}" -c "$tmp/jar" -o "$tmp/register" "$api/v1/auth/register" \
+  -d "{\"display_name\":\"Teste\",\"email\":\"$email\",\"password\":\"$password\"}" || fail 'cadastro'
+web -f "${json[@]}" -c "$tmp/jar" -D "$tmp/headers" -o /dev/null "$api/v1/auth/login" \
+  -d "{\"email\":\"$email\",\"password\":\"$password\"}" || fail 'login'
+cookie=$(grep -i '^set-cookie: refresh_token' "$tmp/headers")
+for part in 'Domain=tudoacertado.com.br' HttpOnly Secure 'SameSite=Strict'; do
+  grep -qi "$part" <<<"$cookie" || fail "cookie sem $part"
+done
+grep -qi "^access-control-allow-origin: $app" "$tmp/headers" || fail 'CORS'
+web -f "${json[@]}" -H 'X-Requested-With: fetch' -b "$tmp/jar" -X POST -o /dev/null \
+  -d '{}' "$api/v1/auth/refresh" || fail 'renovação da sessão'
+
+echo '== X-Forwarded-For forjado não escapa do limite por IP'
+last=
+for i in $(seq 12); do
+  last=$(web "${json[@]}" -H "X-Forwarded-For: 198.51.100.$i" -o /dev/null -w '%{http_code}' \
+    "$api/v1/auth/login" -d "{\"email\":\"x$i@example.com\",\"password\":\"senha-errada\"}")
+done
+[[ $last == 429 ]] || fail "o limite não valeu: $last"
+
+echo '== isolamento'
+published=$(sudo docker ps --filter label=com.docker.compose.project=gastos --format '{{.Names}} {{.Ports}}' |
+  grep -E '(0\.0\.0\.0|\[::\]):' | cut -d' ' -f1 | xargs)
+[[ $published == gastos-proxy-1 ]] || fail "portas publicadas por: $published"
+for service in proxy api db; do
+  [[ $(dc exec -T "$service" id -u) != 0 ]] || fail "$service roda como root"
+done
+if dc exec -T api touch /app/x 2>/dev/null; then fail 'a API escreve no próprio disco'; fi
+api_env=$(dc exec -T api env)
+for name in APP_OWNER_PASSWORD POSTGRES_PASSWORD; do
+  value=$(secret "$name")
+  [[ -n $value ]] || fail "$name vazia"
+  if grep -qF "$value" <<<"$api_env"; then fail "a API recebe $name"; fi
+done
+image=$(sudo docker image inspect "ghcr.io/ditthales/acompanhamento_de_gastos_back:$SHA")
+for name in APP_USER_PASSWORD APP_OWNER_PASSWORD POSTGRES_PASSWORD JWT_SECRET; do
+  if grep -qF "$(secret "$name")" <<<"$image"; then fail "$name na imagem"; fi
+done
+for role in app_owner app_user; do
+  if dc exec -T -e PGPASSWORD="${role}_dev" db psql -h db -U "$role" -d gastos -c 'SELECT 1' >/dev/null 2>&1; then
+    fail "$role aceita a senha de desenvolvimento"
+  fi
+done
+
+echo '== migração que falta a variável não roda'
+if dc run --rm --no-deps -T -e MIGRATION_DATABASE_URL= migrate >/dev/null 2>&1; then
+  fail 'o migrate rodou sem MIGRATION_DATABASE_URL'
+fi
+
+echo '== instalar de novo mantém segredos e dados'
+before=$(sudo sha256sum "$COMPOSE_DIR/.env")
+sudo bash deploy/install.sh "$SHA" >/dev/null
+[[ $(sudo sha256sum "$COMPOSE_DIR/.env") == "$before" ]] || fail 'o .env mudou'
+users=$(dc exec -T db psql -U postgres -d gastos -Atc 'SELECT count(*) FROM users')
+[[ $users == 1 ]] || fail "usuários depois de reinstalar: $users"
+
+rm -rf "$tmp"
+echo 'Tudo certo.'
