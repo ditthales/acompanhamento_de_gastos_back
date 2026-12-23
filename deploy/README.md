@@ -152,3 +152,53 @@ Em Settings → Secrets and variables → Actions, no repositório do back:
 | `DEPLOY_HOST`        | O `IP`                                        |
 | `DEPLOY_PORT`        | `22`                                          |
 | `DEPLOY_KNOWN_HOSTS` | A saída de `ssh-keygen -F IP \| grep -v '^#'` |
+
+## 4. Backup (BE-143)
+
+Todo dia às 3h30 o servidor gera uma cópia do banco, criptografa com o `age` e envia ao Backblaze B2.
+Ficam 7 diárias, 4 semanais (domingo) e 12 mensais (dia 1º). Depois do prazo, cada uma ainda fica 30
+dias escondida antes de ser apagada.
+
+- O servidor só tem a chave pública e uma credencial que só grava. Quem o invadir não lê nem apaga as
+  cópias.
+- Se o backup falhar, não rodar ou sair com menos da metade do tamanho anterior, o Healthchecks manda
+  e-mail.
+- Todo dia 2, o GitHub restaura a cópia mais recente num banco temporário
+  ([`restore-test.yml`](../.github/workflows/restore-test.yml)). Se falhar, o GitHub manda e-mail.
+- Antes de cada deploy, o servidor guarda uma cópia local em `/srv/gastos/backup/local` (as 3
+  últimas), para o caso de uma migração estragar dados.
+
+### Ligar (uma vez)
+
+1. Criar conta no Backblaze B2 e no Healthchecks.io.
+2. No Healthchecks, criar um _check_ com período de 1 dia e tolerância de 2 horas, e copiar a Ping URL.
+3. No Backblaze, em Application Keys, gerar a Master Application Key.
+4. No seu computador, com a versão nova já publicada no servidor (`install.sh` ou deploy):
+
+   ```sh
+   brew install age
+   node deploy/backup-setup.mjs admin@IP ~/.ssh/tudoacertado
+   ```
+
+   O script cria o bucket, as credenciais e as chaves, configura o servidor e faz a primeira cópia.
+
+5. Guardar `~/tudoacertado-backup/chave-principal.txt` em **dois lugares fora do servidor**. Sem ela,
+   nenhuma cópia abre.
+6. Criar no GitHub o segredo `BACKUP_TEST_CONFIG`, com o conteúdo de `segredo-do-github.txt`, e apagar
+   os outros arquivos da pasta.
+
+### Restaurar numa VPS nova
+
+1. Siga as seções 1 e 2, com o mesmo commit que estava no ar, se souber.
+2. No Backblaze, em Browse Files, baixe a cópia mais recente de `daily/`.
+3. No seu computador:
+
+   ```sh
+   age -d -i chave-principal.txt gastos-DATA.dump.age |
+     ssh -i ~/.ssh/tudoacertado admin@IP 'sudo -u deploy /srv/gastos/compose/restore.sh'
+   ```
+
+4. Refaça as seções 3 e 4 para a VPS nova.
+
+O `restore.sh` recusa um banco que já tem usuários e só troca o banco se a cópia entrar inteira. Para
+voltar uma cópia por cima de dados, primeiro guarde o que existe e depois apague o banco à mão.

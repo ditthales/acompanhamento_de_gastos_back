@@ -8,6 +8,8 @@
 # cópias antigas. Quem apaga é o próprio destino, por idade (backup-setup.mjs).
 set -euo pipefail
 umask 077
+# Nome, domingo e dia 1º seguem o horário daqui, qualquer que seja o do servidor.
+export TZ=America/Sao_Paulo
 
 KEEP_LOCAL=3
 TMP=

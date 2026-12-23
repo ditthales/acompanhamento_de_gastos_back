@@ -38,12 +38,13 @@ setup segredo || fail 'configuração'
 if grep -qE 'segredo$|AGE-SECRET|BACKUP_KEY=' "$tmp/out"; then fail 'mostrou um segredo'; fi
 if grep -q 'AGE-SECRET' "$tmp/config"; then fail 'enviou a chave privada ao servidor'; fi
 grep -q '"fileNamePrefix":"daily/","daysFromUploadingToHiding":7' "$tmp/requests" || fail 'retenção'
-if grep 'b2_create_key' "$tmp/requests" | grep -q deleteFiles; then fail 'credencial que apaga'; fi
+if grep -q 'b2_create_key.*deleteFiles' "$tmp/requests"; then fail 'credencial que apaga'; fi
 [[ $(stat -c %a "$tmp/keys" "$tmp/keys/chave-principal.txt" | xargs) == '700 600' ]] || fail 'permissões'
 sed -i "s|^HEALTHCHECK_URL=.*|HEALTHCHECK_URL=http://127.0.0.1:$PORT/ping|" "$tmp/config"
 
 echo '== primeira cópia'
 if [[ -d /run/systemd/system ]]; then
+  # shellcheck disable=SC2024 # quem lê o arquivo é este usuário mesmo
   sudo bash deploy/setup-backup.sh <"$tmp/config" || fail 'setup-backup.sh'
   systemctl is-enabled --quiet gastos-backup.timer || fail 'timer desligado'
   if sudo bash deploy/setup-backup.sh <<<"BACKUP_KEY=\$(id)" 2>/dev/null; then fail 'aceitou valor perigoso'; fi
@@ -53,7 +54,7 @@ else
 fi
 [[ -s $(newest) ]] || fail 'nenhuma cópia em daily/'
 grep -q '^/ping gastos-' "$tmp/requests" || fail 'não avisou o Healthchecks'
-if grep '^grava' "$tmp/requests" | grep -qv ' PUT '; then fail 'usou mais do que gravar'; fi
+if grep -qE '^grava (GET|HEAD|POST|DELETE)' "$tmp/requests"; then fail 'usou mais do que gravar'; fi
 [[ $(head -c 21 "$(newest)") == age-encryption.org/v1 ]] || fail 'a cópia não está criptografada'
 
 echo '== só a chave certa abre'
