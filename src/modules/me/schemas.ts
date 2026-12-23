@@ -101,3 +101,14 @@ export const UpdateMeBody = z
   });
 
 export type UpdateMeInput = z.output<typeof UpdateMeBody>;
+
+/** Corpo de `DELETE /v1/me` (BE-150). */
+export const DeleteMeBody = z
+  .strictObject({
+    password: z
+      .string({ error: (issue) => (issue.input === undefined ? 'required' : 'must be a string') })
+      .min(1, 'must be at least 1 character')
+      .max(128, 'must be at most 128 characters')
+      .describe('Senha atual.'),
+  })
+  .meta({ examples: [{ password: 'uma-senha-longa' }] });

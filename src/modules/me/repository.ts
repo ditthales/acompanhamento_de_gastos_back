@@ -66,3 +66,53 @@ export async function renameSelfPeople(tx: Tx, name: string): Promise<void> {
     [name],
   );
 }
+
+export interface SoleOwnedWorkspace {
+  id: string;
+  name: string;
+  /** Tem outros membros com conta ativa. */
+  shared: boolean;
+}
+
+/**
+ * Espaços não arquivados em que o usuário da transação é o único dono com conta ativa. Trava as linhas:
+ * um membro que entrasse agora esperaria a exclusão terminar.
+ */
+export async function lockSoleOwnedWorkspaces(tx: Tx): Promise<SoleOwnedWorkspace[]> {
+  const { rows } = await tx.query<SoleOwnedWorkspace>(
+    `WITH others AS (
+       SELECT m.workspace_id, bool_or(m.role = 'owner') AS has_owner
+         FROM workspace_members m JOIN users u ON u.id = m.user_id
+        WHERE m.user_id <> current_app_user() AND u.deleted_at IS NULL
+        GROUP BY m.workspace_id)
+     SELECT w.id, w.name, o.workspace_id IS NOT NULL AS shared
+       FROM workspaces w
+       JOIN workspace_members me ON me.workspace_id = w.id
+                                AND me.user_id = current_app_user() AND me.role = 'owner'
+       LEFT JOIN others o ON o.workspace_id = w.id
+      WHERE w.archived_at IS NULL AND NOT coalesce(o.has_owner, false)
+      ORDER BY w.created_at, w.id
+        FOR UPDATE OF w`,
+  );
+  return rows;
+}
+
+/** Arquiva os espaços, com a mesma hora do `deleted_at`: é por ela que a restauração os acha. */
+export async function archiveWorkspaces(tx: Tx, ids: string[]): Promise<void> {
+  await tx.query('UPDATE workspaces SET archived_at = now() WHERE id = ANY($1::uuid[])', [ids]);
+}
+
+/** Marca o usuário da transação como excluído. Devolve o último dia para desistir, no fuso dele. */
+export async function softDeleteCurrentUser(
+  tx: Tx,
+  graceDays: number,
+): Promise<{ email: string; until: string }> {
+  const { rows } = await tx.query<{ email: string; until: string }>(
+    `UPDATE users SET deleted_at = now()
+      WHERE id = current_app_user()
+  RETURNING email::text AS email,
+            to_char((now() + make_interval(days => $1)) AT TIME ZONE timezone, 'DD/MM/YYYY') AS until`,
+    [graceDays],
+  );
+  return rows[0]!;
+}

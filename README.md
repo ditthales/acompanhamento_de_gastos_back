@@ -40,18 +40,19 @@ todas as que estão faltando ou inválidas. Veja `.env.example` para a lista com
 
 ## Scripts
 
-| Script                                | O que faz                                                  |
-| ------------------------------------- | ---------------------------------------------------------- |
-| `npm run dev`                         | API com reload (`tsx watch`), lendo `.env` se existir      |
-| `npm run build` / `npm start`         | Compila para `dist/` e roda a versão compilada             |
-| `npm run lint`                        | ESLint + Prettier                                          |
-| `npm run typecheck`                   | `tsc --noEmit`                                             |
-| `npm test`                            | Vitest contra um PostgreSQL 16 real (Testcontainers)       |
-| `npm run migrate:up` / `migrate:down` | Migrações em `migrations/` usando `MIGRATION_DATABASE_URL` |
-| `npm run invite`                      | Cria um convite de cadastro e mostra o link (BE-145)       |
-| `npm run db:seed`                     | Dados de exemplo para desenvolvimento (depois do BE-003)   |
-| `npm run openapi`                     | Gera `openapi.json` a partir das rotas (não usa o banco)   |
-| `npm run openapi:lint`                | Valida o `openapi.json` como OpenAPI 3.1 (Redocly)         |
+| Script                                | O que faz                                                   |
+| ------------------------------------- | ----------------------------------------------------------- |
+| `npm run dev`                         | API com reload (`tsx watch`), lendo `.env` se existir       |
+| `npm run build` / `npm start`         | Compila para `dist/` e roda a versão compilada              |
+| `npm run lint`                        | ESLint + Prettier                                           |
+| `npm run typecheck`                   | `tsc --noEmit`                                              |
+| `npm test`                            | Vitest contra um PostgreSQL 16 real (Testcontainers)        |
+| `npm run migrate:up` / `migrate:down` | Migrações em `migrations/` usando `MIGRATION_DATABASE_URL`  |
+| `npm run invite`                      | Cria um convite de cadastro e mostra o link (BE-145)        |
+| `npm run restore-user`                | Desfaz a exclusão de uma conta, até 30 dias depois (BE-150) |
+| `npm run db:seed`                     | Dados de exemplo para desenvolvimento (depois do BE-003)    |
+| `npm run openapi`                     | Gera `openapi.json` a partir das rotas (não usa o banco)    |
+| `npm run openapi:lint`                | Valida o `openapi.json` como OpenAPI 3.1 (Redocly)          |
 
 ## Documentação da API (OpenAPI)
 
@@ -106,6 +107,9 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
 - **Confirmar o e-mail** (BE-148): o cadastro manda o link `/confirmar-email#token=…`, que vale 3 dias.
   Quem não confirma usa o app normalmente (`email_verified_at` em `GET /v1/me`). Convite preso ao e-mail
   e troca de senha pelo link também confirmam.
+- **Excluir a conta** (BE-150): `DELETE /v1/me` pede a senha, encerra as sessões e arquiva os espaços em
+  que a pessoa é a única dona. Por 30 dias, `npm run restore-user` desfaz; em produção,
+  [`restore-user.sh`](deploy/README.md#8-desfazer-a-exclusão-de-uma-conta-be-150).
 - **E-mail** (BE-146): quem precisa mandar um chama `enqueueEmail(tx, …)`, que o grava em
   `email_outbox` na mesma transação da ação. A API envia a cada 10 s, com até 5 tentativas em cerca de
   7 h, e apaga o conteúdo depois. Os modelos ficam em `src/modules/email/templates.ts`. Sem `SMTP_URL`,

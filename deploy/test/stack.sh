@@ -89,6 +89,20 @@ grep -qi "^access-control-allow-origin: $app" "$tmp/headers" || fail 'CORS'
 web -f "${json[@]}" -H 'X-Requested-With: fetch' -b "$tmp/jar" -X POST -o /dev/null \
   -d '{}' "$api/v1/auth/refresh" || fail 'renovação da sessão'
 
+echo '== excluir a conta e desfazer'
+login_as() {
+  web "${json[@]}" -o "$tmp/login" -w '%{http_code}' "$api/v1/auth/login" \
+    -d "{\"email\":\"$email\",\"password\":\"$password\"}"
+}
+[[ $(login_as) == 200 ]] || fail 'login antes de excluir'
+token=$(sed 's/.*"access_token":"\([^"]*\)".*/\1/' "$tmp/login")
+web -f "${json[@]}" -H "Authorization: Bearer $token" -X DELETE "$api/v1/me" \
+  -d "{\"password\":\"$password\"}" || fail 'excluir a conta'
+[[ $(login_as) == 401 ]] || fail 'conta excluída ainda entra'
+sudo -u deploy "$COMPOSE_DIR/restore-user.sh" "$email" || fail 'restore-user.sh'
+[[ $(login_as) == 200 ]] || fail 'conta restaurada não entra'
+if sudo -u deploy "$COMPOSE_DIR/restore-user.sh" "$email" 2>/dev/null; then fail 'restaurou quem não foi excluído'; fi
+
 echo '== envio de e-mail'
 sudo -u deploy "$COMPOSE_DIR/send-test-email.sh" "$email" || fail 'send-test-email.sh'
 for _ in $(seq 20); do

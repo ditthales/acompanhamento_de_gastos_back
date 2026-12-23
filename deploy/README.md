@@ -309,3 +309,14 @@ ssh -i ~/.ssh/tudoacertado admin@IP "sudo journalctl -t gastos-api --since today
 
 `vai tentar de novo` e `desistindo` mostram o código de erro do provedor. Se diz `e-mail enviado`,
 procure no painel do Resend, em Emails.
+
+## 8. Desfazer a exclusão de uma conta (BE-150)
+
+Quem exclui a própria conta tem 30 dias para desistir. Antes de restaurar, confirme que o pedido é
+mesmo da pessoa.
+
+```sh
+ssh -i ~/.ssh/tudoacertado admin@IP 'sudo -u deploy /srv/gastos/compose/restore-user.sh pessoa@exemplo.com'
+```
+
+A conta e os espaços voltam como estavam, e a pessoa entra com a senha de antes.
