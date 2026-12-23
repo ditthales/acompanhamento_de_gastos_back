@@ -85,6 +85,8 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   Responde sempre `204`, mesmo quando descarta (corpo acima de 8 KB, inválido, ou mais de 10 por
   minuto por IP). E-mail, token, valor em reais e query string que vierem no texto são trocados
   (`src/lib/scrub.ts`).
+- **Queda do banco** (BE-144): conexão que cai vira uma linha `warn` e o pool abre outra. Enquanto o
+  banco está fora, as rotas respondem `500` e o `/health`, `503`.
 - **CORS**: só as origens de `CORS_ORIGINS`, com credenciais (cookie de refresh).
 - **Cabeçalhos de segurança**: `@fastify/helmet` com os padrões.
 - **Sessão (BE-011 a BE-013)**: access token de 15 min no `Authorization` e refresh token de 30

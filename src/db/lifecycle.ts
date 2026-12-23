@@ -11,7 +11,7 @@ export const databasePlugin: FastifyPluginCallback<{ config: Config }> = (
   { config },
   done,
 ) => {
-  initPool(config);
+  initPool(config, (err) => app.log.warn({ err }, 'conexão com o banco caiu'));
   app.addHook('onClose', async () => {
     await closePool();
   });

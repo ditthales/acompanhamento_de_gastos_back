@@ -35,6 +35,14 @@ async function shutdown(signal: NodeJS.Signals) {
 process.on('SIGTERM', (signal) => void shutdown(signal));
 process.on('SIGINT', (signal) => void shutdown(signal));
 
+// Sem isto, o Node escreve o erro inteiro no log, com os objetos dentro dele (BE-144).
+for (const event of ['uncaughtException', 'unhandledRejection'] as const) {
+  process.on(event, (err: unknown) => {
+    app.log.fatal({ err }, 'erro fatal');
+    process.exit(1);
+  });
+}
+
 try {
   await app.listen({ host: '0.0.0.0', port: config.port });
 } catch (error) {
