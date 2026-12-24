@@ -429,6 +429,7 @@ export async function updateCycle(
 /** Fatura não paga do ciclo, com os dias do cartão (BE-054: recalcular as datas). */
 export interface UnpaidStatementRow {
   id: string;
+  due_date: IsoDate | null;
   closing_day: number | null;
   due_day: number | null;
 }
@@ -440,7 +441,7 @@ export async function listUnpaidStatementsOfCycle(
   cycleId: string,
 ): Promise<UnpaidStatementRow[]> {
   const { rows } = await tx.query<UnpaidStatementRow>(
-    `SELECT s.id, a.closing_day, a.due_day
+    `SELECT s.id, s.due_date, a.closing_day, a.due_day
        FROM account_statements s
        JOIN accounts a ON a.workspace_id = s.workspace_id AND a.id = s.account_id
       WHERE s.workspace_id = $1 AND s.cycle_id = $2 AND s.settled_at IS NULL

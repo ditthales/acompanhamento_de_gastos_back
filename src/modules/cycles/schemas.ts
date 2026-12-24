@@ -371,6 +371,13 @@ export const UpdatedCycle = Cycle.extend({
       'Lançamentos do ciclo cuja data ficou fora do novo intervalo. Eles **não** são movidos; o ' +
         'frontend avisa. 0 quando as datas não mudaram.',
     ),
+  due_dates_updated: z
+    .number()
+    .int()
+    .describe(
+      'Faturas e lançamentos pendentes que mudaram de vencimento com as novas datas. 0 quando as ' +
+        'datas não mudaram.',
+    ),
 }).meta({
   id: 'UpdatedCycle',
   description: 'Ciclo editado, com quantos lançamentos ficaram fora das novas datas.',
@@ -386,6 +393,7 @@ export const UpdatedCycle = Cycle.extend({
       created_at: '2026-12-05T10:00:00Z',
       closed_at: null,
       transactions_outside_range: 2,
+      due_dates_updated: 5,
     },
   ],
 });

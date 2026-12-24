@@ -25,6 +25,7 @@ import {
   recordedCarryovers,
   undoCarryOut,
 } from './carryover.js';
+import { realignDueDates } from './realign.js';
 import {
   closeCycle,
   findCycleSummary,
@@ -448,8 +449,9 @@ export async function createCycle(
  *
  * - Ciclo `closed`: só `label` e `notes` (datas dão `409 CYCLE_CLOSED`).
  * - Datas que cruzam outro ciclo: `409 CYCLE_OVERLAP` (pelo banco); fim antes do início: `400`.
- * - Datas mudaram: recalcula `closing_date`/`due_date` das faturas **não pagas** do ciclo e conta
- *   os lançamentos que ficaram fora do intervalo (não são movidos).
+ * - Datas mudaram: recalcula `closing_date`/`due_date` das faturas **não pagas** do ciclo e as datas
+ *   dos lançamentos pendentes que vieram de recorrente ou parcelamento (`realignDueDates`, BE-156).
+ *   Depois conta os lançamentos que ficaram fora do intervalo (não são movidos).
  */
 export async function updateCycle(
   tx: Tx,
@@ -477,14 +479,18 @@ export async function updateCycle(
   const row = await updateCycleRow(tx, workspaceId, cycleId, input);
 
   let outside = 0;
+  let dueDates = 0;
   if (datesChanged) {
     for (const st of await listUnpaidStatementsOfCycle(tx, workspaceId, cycleId)) {
-      await updateStatementDates(tx, workspaceId, st.id, statementDates(row, st));
+      const dates = statementDates(row, st);
+      await updateStatementDates(tx, workspaceId, st.id, dates);
+      if (dates.dueDate !== st.due_date) dueDates++;
     }
+    dueDates += await realignDueDates(tx, workspaceId, cycleId, current, row);
     outside = await countTransactionsOutside(tx, workspaceId, cycleId, start, end);
   }
 
-  return { ...toCycle(row), transactions_outside_range: outside };
+  return { ...toCycle(row), transactions_outside_range: outside, due_dates_updated: dueDates };
 }
 
 /**

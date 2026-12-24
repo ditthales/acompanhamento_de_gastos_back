@@ -259,7 +259,8 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   pela mesma regra (`dayInCycle`), e fecha no último dia de fechamento antes do vencimento. Uma compra no
   cartão vai para o ciclo em que a fatura dela vence, que pode não ser o que contém a data. Cartão sem
   dia de fechamento fica com `closing_date` nulo. Código: `statementDates` em `src/lib/dates.ts` e
-  `suggestCardCycle` em `src/modules/cycles/service.ts`.
+  `suggestCardCycle` em `src/modules/cycles/service.ts`. Mudar as datas de um ciclo recalcula os
+  vencimentos pendentes que ele gerou, menos os que o usuário ajustou (BE-156, `realign.ts`).
 
 ## Produção
 
