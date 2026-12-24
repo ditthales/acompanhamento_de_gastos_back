@@ -434,7 +434,10 @@ export interface UnpaidStatementRow {
   due_day: number | null;
 }
 
-/** Faturas não pagas (`settled_at IS NULL`) do ciclo, com os dias de fechamento e vencimento. */
+/**
+ * Faturas não pagas (`settled_at IS NULL`) do ciclo, com os dias de fechamento e vencimento. As de
+ * datas ajustadas à mão (`custom_dates`, BE-157) ficam de fora: nenhum recálculo mexe nelas.
+ */
 export async function listUnpaidStatementsOfCycle(
   tx: Tx,
   workspaceId: string,
@@ -445,6 +448,7 @@ export async function listUnpaidStatementsOfCycle(
        FROM account_statements s
        JOIN accounts a ON a.workspace_id = s.workspace_id AND a.id = s.account_id
       WHERE s.workspace_id = $1 AND s.cycle_id = $2 AND s.settled_at IS NULL
+        AND NOT s.custom_dates
       ORDER BY s.id`,
     [workspaceId, cycleId],
   );
@@ -571,8 +575,8 @@ export interface RecalculableStatementRow {
 
 /**
  * Faturas de um cartão que acompanham a mudança de `closing_day`/`due_day` (BE-033): as **não
- * pagas** (`settled_at IS NULL`) de ciclos **não fechados**. Faturas pagas e de ciclos `closed`
- * ficam como estão.
+ * pagas** (`settled_at IS NULL`) de ciclos **não fechados**. Faturas pagas, de ciclos `closed`
+ * ou com datas ajustadas à mão (`custom_dates`, BE-157) ficam como estão.
  */
 export async function listRecalculableStatements(
   tx: Tx,
@@ -584,24 +588,28 @@ export async function listRecalculableStatements(
        FROM account_statements s
        JOIN cycles c ON c.workspace_id = s.workspace_id AND c.id = s.cycle_id
       WHERE s.workspace_id = $1 AND s.account_id = $2
-        AND s.settled_at IS NULL AND c.status <> 'closed'
+        AND s.settled_at IS NULL AND NOT s.custom_dates AND c.status <> 'closed'
       ORDER BY c.start_date, s.id`,
     [workspaceId, accountId],
   );
   return rows;
 }
 
-/** Grava as novas datas de fechamento e vencimento de uma fatura. */
+/**
+ * Grava as novas datas de fechamento e vencimento de uma fatura. `custom`: foram ajustadas à mão
+ * (BE-157).
+ */
 export async function updateStatementDates(
   tx: Tx,
   workspaceId: string,
   statementId: string,
   dates: StatementDates,
+  custom = false,
 ): Promise<void> {
   await tx.query(
-    `UPDATE account_statements SET closing_date = $3, due_date = $4
+    `UPDATE account_statements SET closing_date = $3, due_date = $4, custom_dates = $5
       WHERE workspace_id = $1 AND id = $2`,
-    [workspaceId, statementId, dates.closingDate, dates.dueDate],
+    [workspaceId, statementId, dates.closingDate, dates.dueDate, custom],
   );
 }
 

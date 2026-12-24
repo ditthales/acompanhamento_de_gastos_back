@@ -48,6 +48,7 @@ export const ROUTE_ROLES: Record<string, Role> = {
   'GET {ws}/cycles/:id/category-totals': 'viewer',
   'GET {ws}/cycles/:id/budgets': 'viewer',
   'GET {ws}/cycles/:id/statements': 'viewer',
+  'PATCH {ws}/statements/:id': 'editor',
   'POST {ws}/statements/:id/settle': 'editor',
   'DELETE {ws}/statements/:id/settle': 'editor',
   'GET {ws}/transactions': 'viewer',

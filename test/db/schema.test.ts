@@ -98,6 +98,7 @@ const expectedColumns: Record<string, string[]> = {
     'settled_at',
     'settled_amount_cents',
     'created_at',
+    'custom_dates',
   ],
   split_rules: ['id', 'workspace_id', 'name', 'method', 'created_at', 'archived_at'],
   split_rule_participants: [

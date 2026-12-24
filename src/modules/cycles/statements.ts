@@ -1,15 +1,16 @@
 // Faturas de cartão do ciclo (BE-061): consulta reaproveitada por BE-062/BE-063, que devolvem uma
 // fatura no mesmo formato.
 import type { Tx } from '../../db/tx.js';
-import type { IsoDate } from '../../lib/dates.js';
-import { notFound } from '../../lib/errors.js';
+import { statementDates, type IsoDate } from '../../lib/dates.js';
+import { ApiError, notFound } from '../../lib/errors.js';
 import { assertCycleWritable } from './guard.js';
-import { findCycleWithNeighbors } from './repository.js';
+import { findCycleWithNeighbors, updateStatementDates } from './repository.js';
 import type {
   SettleStatementInput,
   StatementBody,
   StatementListBody,
   StatementStatusValue,
+  UpdateStatementInput,
 } from './schemas.js';
 
 export interface StatementRow {
@@ -19,6 +20,7 @@ export interface StatementRow {
   account_name: string;
   closing_date: IsoDate | null;
   due_date: IsoDate | null;
+  custom_dates: boolean;
   settled_at: Date | null;
   settled_amount_cents: number | null;
   amount_cents: number;
@@ -40,13 +42,14 @@ export async function statementRows(
 ): Promise<StatementRow[]> {
   const { rows } = await tx.query<StatementRow>(
     `SELECT s.id, s.cycle_id, s.account_id, s.label AS account_name, s.closing_date, s.due_date,
-            s.settled_at, s.settled_amount_cents, s.amount_cents, s.pending_cents, s.status,
+            d.custom_dates, s.settled_at, s.settled_amount_cents, s.amount_cents, s.pending_cents, s.status,
             s.carried_in_cents, s.carried_out_cents,
             (SELECT count(*) FROM transactions t
               WHERE t.account_id = s.account_id AND t.cycle_id = s.cycle_id
                 AND t.deleted_at IS NULL AND t.type = 'expense')::int AS transactions_count
        FROM statement_totals s
        JOIN accounts a ON a.id = s.account_id
+       JOIN account_statements d ON d.id = s.id
       WHERE s.workspace_id = $1
         AND ($2::uuid IS NULL OR s.cycle_id = $2)
         AND ($3::uuid IS NULL OR s.id = $3)
@@ -63,6 +66,7 @@ export function toStatement(row: StatementRow): StatementBody {
     account_name: row.account_name,
     closing_date: row.closing_date,
     due_date: row.due_date,
+    custom_dates: row.custom_dates,
     amount_cents: row.amount_cents,
     transactions_count: row.transactions_count,
     settled_at: row.settled_at ? row.settled_at.toISOString() : null,
@@ -139,5 +143,63 @@ export async function unsettleStatement(
       WHERE workspace_id = $1 AND id = $2`,
     [workspaceId, statementId],
   );
+  return toStatement((await statementRows(tx, workspaceId, { statementId }))[0]!);
+}
+
+/** Os dias do cartão e o período do ciclo da fatura, para refazer as datas. */
+async function calculatedDates(tx: Tx, workspaceId: string, statementId: string) {
+  const { rows } = await tx.query<{
+    closing_day: number | null;
+    due_day: number | null;
+    start_date: IsoDate;
+    end_date: IsoDate;
+  }>(
+    `SELECT a.closing_day, a.due_day, c.start_date, c.end_date
+       FROM account_statements s
+       JOIN accounts a ON a.workspace_id = s.workspace_id AND a.id = s.account_id
+       JOIN cycles c ON c.workspace_id = s.workspace_id AND c.id = s.cycle_id
+      WHERE s.workspace_id = $1 AND s.id = $2`,
+    [workspaceId, statementId],
+  );
+  return statementDates(rows[0]!, rows[0]!);
+}
+
+/**
+ * `PATCH {ws}/statements/{id}` (BE-157): ajusta o fechamento e o vencimento da fatura só neste
+ * ciclo. Mandar uma data liga `custom_dates`, e nenhum recálculo mexe mais nela; `custom_dates:
+ * false` volta às datas calculadas. Sem campos, devolve como está. O vencimento pode passar do fim
+ * do ciclo (feriado no último dia), mas não vir antes do fechamento nem no mesmo dia: `400`. Ciclo
+ * fechado: `409 CYCLE_CLOSED`. Não existe no workspace: `404`.
+ */
+export async function updateStatement(
+  tx: Tx,
+  workspaceId: string,
+  statementId: string,
+  input: UpdateStatementInput,
+): Promise<StatementBody> {
+  const found = (await statementRows(tx, workspaceId, { statementId }))[0];
+  if (!found) throw notFound();
+  await assertCycleWritable(tx, workspaceId, found.cycle_id);
+  await tx.query(
+    'SELECT 1 FROM account_statements WHERE workspace_id = $1 AND id = $2 FOR UPDATE',
+    [workspaceId, statementId],
+  );
+  const current = (await statementRows(tx, workspaceId, { statementId }))[0]!;
+
+  if (input.custom_dates === false) {
+    const dates = await calculatedDates(tx, workspaceId, statementId);
+    await updateStatementDates(tx, workspaceId, statementId, dates, false);
+  } else if (input.closing_date !== undefined || input.due_date !== undefined) {
+    const dates = {
+      closingDate: input.closing_date ?? current.closing_date,
+      dueDate: input.due_date ?? current.due_date,
+    };
+    if (dates.closingDate && dates.dueDate && dates.dueDate <= dates.closingDate) {
+      throw new ApiError(400, 'VALIDATION_ERROR', undefined, [
+        { field: 'due_date', issue: 'must be after closing_date' },
+      ]);
+    }
+    await updateStatementDates(tx, workspaceId, statementId, dates, true);
+  }
   return toStatement((await statementRows(tx, workspaceId, { statementId }))[0]!);
 }
