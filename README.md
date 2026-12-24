@@ -263,6 +263,13 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   vencimentos pendentes que ele gerou, menos os que o usuário ajustou (BE-156, `realign.ts`). A fatura
   de um ciclo pode ter datas próprias (`custom_dates`), que nenhum recálculo apaga (BE-157), e o
   mesmo vale para o vencimento de um recorrente ou de uma parcela fora do cartão (BE-158).
+- **D-018 · Receita não fica em cartão de crédito (BE-159).** O checklist deixa de fora o que é de
+  cartão, e a fatura soma só despesas, então a receita num cartão sumia do ciclo. Agora dá
+  `422 income_on_credit_card`, e a conta de um recorrente de receita não pode virar cartão
+  (`422 account_has_recurring_income`). Estorno continua sendo despesa negativa. As receitas já
+  gravadas em ciclos não fechados ficam sem conta (migração `026`), menos as de recorrente arquivado.
+  Muda BE-033, BE-071, BE-073, BE-091 e BE-092. Código: `rejectIncomeOnCard` em
+  `src/modules/transactions/refs.ts`.
 
 ## Produção
 
