@@ -6,7 +6,7 @@
 // o módulo de ciclos (M4, BE-050 em diante) completa o resto.
 import { buildPatch } from '../../db/patch.js';
 import type { Tx } from '../../db/tx.js';
-import type { IsoDate } from '../../lib/dates.js';
+import type { IsoDate, StatementDates } from '../../lib/dates.js';
 import type { CycleStatusValue, StatementStatusValue } from './schemas.js';
 
 /** Linha de `cycles` como a API devolve (BE-050 em diante). */
@@ -429,21 +429,26 @@ export async function updateCycle(
 /** Fatura não paga do ciclo, com os dias do cartão (BE-054: recalcular as datas). */
 export interface UnpaidStatementRow {
   id: string;
+  due_date: IsoDate | null;
   closing_day: number | null;
   due_day: number | null;
 }
 
-/** Faturas não pagas (`settled_at IS NULL`) do ciclo, com os dias de fechamento e vencimento. */
+/**
+ * Faturas não pagas (`settled_at IS NULL`) do ciclo, com os dias de fechamento e vencimento. As de
+ * datas ajustadas à mão (`custom_dates`, BE-157) ficam de fora: nenhum recálculo mexe nelas.
+ */
 export async function listUnpaidStatementsOfCycle(
   tx: Tx,
   workspaceId: string,
   cycleId: string,
 ): Promise<UnpaidStatementRow[]> {
   const { rows } = await tx.query<UnpaidStatementRow>(
-    `SELECT s.id, a.closing_day, a.due_day
+    `SELECT s.id, s.due_date, a.closing_day, a.due_day
        FROM account_statements s
        JOIN accounts a ON a.workspace_id = s.workspace_id AND a.id = s.account_id
       WHERE s.workspace_id = $1 AND s.cycle_id = $2 AND s.settled_at IS NULL
+        AND NOT s.custom_dates
       ORDER BY s.id`,
     [workspaceId, cycleId],
   );
@@ -492,32 +497,33 @@ export async function findCycleContaining(
   return rows[0];
 }
 
-/** O ciclo do workspace com esse mês de referência, se houver (BE-051). */
-export async function findCycleByReferenceMonth(
-  tx: Tx,
-  workspaceId: string,
-  referenceMonth: IsoDate,
-): Promise<CycleRow | undefined> {
-  const { rows } = await tx.query<CycleRow>(
-    `SELECT ${CYCLE_COLUMNS} FROM cycles WHERE workspace_id = $1 AND reference_month = $2::date`,
-    [workspaceId, referenceMonth],
-  );
-  return rows[0];
+/** Ciclo com o fechamento gravado na fatura de um cartão; `null` sem fatura ou sem fechamento. */
+export interface CycleWithClosingRow extends CycleRow {
+  closing_date: IsoDate | null;
 }
 
-/** Data de fechamento gravada na fatura do cartão no ciclo, se a fatura existir (BE-051). */
-export async function findStatementClosingDate(
+/**
+ * Ciclos que terminam em `from` ou depois, em ordem, com o fechamento da fatura do cartão em cada
+ * um (BE-155). Bastam os primeiros: a fatura de uma compra vence em até dois ciclos.
+ */
+export async function listCyclesWithClosing(
   tx: Tx,
   workspaceId: string,
   accountId: string,
-  cycleId: string,
-): Promise<IsoDate | undefined> {
-  const { rows } = await tx.query<{ closing_date: IsoDate }>(
-    `SELECT closing_date FROM account_statements
-      WHERE workspace_id = $1 AND account_id = $2 AND cycle_id = $3`,
-    [workspaceId, accountId, cycleId],
+  from: IsoDate,
+): Promise<CycleWithClosingRow[]> {
+  const { rows } = await tx.query<CycleWithClosingRow>(
+    `SELECT c.id, c.label, c.reference_month, c.start_date, c.end_date, c.status, c.notes,
+            c.created_at, c.closed_at, s.closing_date
+       FROM cycles c
+       LEFT JOIN account_statements s
+              ON s.workspace_id = c.workspace_id AND s.cycle_id = c.id AND s.account_id = $2
+      WHERE c.workspace_id = $1 AND c.end_date >= $3::date
+      ORDER BY c.start_date
+      LIMIT 12`,
+    [workspaceId, accountId, from],
   );
-  return rows[0]?.closing_date;
+  return rows;
 }
 
 /**
@@ -538,7 +544,7 @@ export async function listWritableCycles(tx: Tx, workspaceId: string): Promise<C
 export interface InsertStatementInput {
   accountId: string;
   cycleId: string;
-  closingDate: IsoDate;
+  closingDate: IsoDate | null;
   dueDate: IsoDate | null;
 }
 
@@ -569,8 +575,8 @@ export interface RecalculableStatementRow {
 
 /**
  * Faturas de um cartão que acompanham a mudança de `closing_day`/`due_day` (BE-033): as **não
- * pagas** (`settled_at IS NULL`) de ciclos **não fechados**. Faturas pagas e de ciclos `closed`
- * ficam como estão.
+ * pagas** (`settled_at IS NULL`) de ciclos **não fechados**. Faturas pagas, de ciclos `closed`
+ * ou com datas ajustadas à mão (`custom_dates`, BE-157) ficam como estão.
  */
 export async function listRecalculableStatements(
   tx: Tx,
@@ -582,24 +588,28 @@ export async function listRecalculableStatements(
        FROM account_statements s
        JOIN cycles c ON c.workspace_id = s.workspace_id AND c.id = s.cycle_id
       WHERE s.workspace_id = $1 AND s.account_id = $2
-        AND s.settled_at IS NULL AND c.status <> 'closed'
+        AND s.settled_at IS NULL AND NOT s.custom_dates AND c.status <> 'closed'
       ORDER BY c.start_date, s.id`,
     [workspaceId, accountId],
   );
   return rows;
 }
 
-/** Grava as novas datas de fechamento e vencimento de uma fatura. */
+/**
+ * Grava as novas datas de fechamento e vencimento de uma fatura. `custom`: foram ajustadas à mão
+ * (BE-157).
+ */
 export async function updateStatementDates(
   tx: Tx,
   workspaceId: string,
   statementId: string,
-  dates: { closingDate: IsoDate; dueDate: IsoDate | null },
+  dates: StatementDates,
+  custom = false,
 ): Promise<void> {
   await tx.query(
-    `UPDATE account_statements SET closing_date = $3, due_date = $4
+    `UPDATE account_statements SET closing_date = $3, due_date = $4, custom_dates = $5
       WHERE workspace_id = $1 AND id = $2`,
-    [workspaceId, statementId, dates.closingDate, dates.dueDate],
+    [workspaceId, statementId, dates.closingDate, dates.dueDate, custom],
   );
 }
 

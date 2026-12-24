@@ -241,8 +241,8 @@ describe('resto da fatura passa para a seguinte (BE-117)', () => {
     expect(await statement(s, s.dec)).toMatchObject({
       account_id: s.card.id,
       amount_cents: 6000,
-      closing_date: '2027-01-03',
-      due_date: '2027-01-10',
+      closing_date: '2026-12-03',
+      due_date: '2026-12-10',
     });
   });
 

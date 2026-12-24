@@ -253,6 +253,15 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   então trocar de provedor é trocar o `SMTP_URL`. Ele aceita um id que evita entregar o mesmo e-mail
   duas vezes. O remetente é do próprio domínio (`nao-responda@tudoacertado.com.br`), com DKIM e DMARC.
   Código: `src/lib/mailer/` e `src/modules/email/`.
+- **D-016 · O ciclo vai do salário à véspera do próximo, e tudo vence dentro dele (BE-155).** Antes, a
+  fatura vencia no primeiro dia de vencimento depois do último fechamento do ciclo, e podia cair fora
+  dele, enquanto os recorrentes venciam sempre dentro. Agora a fatura de um ciclo é a que **vence** nele,
+  pela mesma regra (`dayInCycle`), e fecha no último dia de fechamento antes do vencimento. Uma compra no
+  cartão vai para o ciclo em que a fatura dela vence, que pode não ser o que contém a data. Cartão sem
+  dia de fechamento fica com `closing_date` nulo. Código: `statementDates` em `src/lib/dates.ts` e
+  `suggestCardCycle` em `src/modules/cycles/service.ts`. Mudar as datas de um ciclo recalcula os
+  vencimentos pendentes que ele gerou, menos os que o usuário ajustou (BE-156, `realign.ts`). A fatura
+  de um ciclo pode ter datas próprias (`custom_dates`), que nenhum recálculo apaga (BE-157).
 
 ## Produção
 

@@ -32,9 +32,15 @@ import {
   SuggestCycleQuery,
   UpdateCycleBody,
   UpdatedCycle,
+  UpdateStatementBody,
 } from './schemas.js';
 import * as service from './service.js';
-import { listCycleStatements, settleStatement, unsettleStatement } from './statements.js';
+import {
+  listCycleStatements,
+  settleStatement,
+  unsettleStatement,
+  updateStatement,
+} from './statements.js';
 
 /** Rotas de `{ws}/cycles` (BE-050 em diante). */
 export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
@@ -109,9 +115,10 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         summary: 'Sugerir ciclo de um lançamento',
         description:
           'Diz em qual ciclo cai um lançamento, pela data e pela conta, para o formulário ' +
-          'pré-selecionar (o usuário pode trocar). O ciclo base é o que contém `date`. Se a conta ' +
-          'é cartão de crédito e `date` é depois do fechamento da fatura no ciclo base, a compra ' +
-          'vai para o ciclo seguinte (`after_card_closing`). Se o ciclo calculado não existe, ' +
+          'pré-selecionar (o usuário pode trocar). Fora do cartão, é o ciclo que contém `date`. No ' +
+          'cartão de crédito, é o ciclo em que **vence** a fatura da compra: o primeiro cuja fatura ' +
+          'fecha em `date` ou depois. Quando não é o que contém a data, o motivo é ' +
+          '`after_card_closing`. Se o ciclo calculado não existe, ' +
           '`cycle` é `null` e `reference_month` diz o mês esperado, para o frontend oferecer ' +
           '"criar ciclo". Sem ciclo que contenha a data (`no_cycle_for_date`), `reference_month` ' +
           'é uma aproximação: o dia 1 do mês da data. Conta de outro workspace dá ' +
@@ -297,8 +304,10 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
           'devolve o ciclo como está. `reference_month` e `status` não mudam por aqui (`400`). ' +
           'Ciclo fechado aceita só `label` e `notes`: datas dão `409 CYCLE_CLOSED`. Datas que ' +
           'cruzam outro ciclo dão `409 CYCLE_OVERLAP`. Mudar datas recalcula fechamento e ' +
-          'vencimento das faturas não pagas; lançamentos que ficam fora do novo intervalo não são ' +
-          'movidos, e `transactions_outside_range` diz quantos são.',
+          'vencimento das faturas não pagas e dos lançamentos pendentes que vieram de recorrente ou ' +
+          'de parcelamento (`due_dates_updated` diz quantos). O que já foi pago, o que foi lançado ' +
+          'à mão e as datas ajustadas pelo usuário não mudam. Lançamentos que ficam fora do novo ' +
+          'intervalo não são movidos, e `transactions_outside_range` diz quantos são.',
         tags: ['cycles'],
         params: WsIdParams,
         body: UpdateCycleBody,
@@ -444,6 +453,33 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       );
       return reply.code(204).send(null);
     },
+  );
+
+  app.patch(
+    '/v1/workspaces/:workspaceId/statements/:id',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Ajustar as datas da fatura',
+        description:
+          'Ajusta o fechamento e o vencimento da fatura **só neste ciclo**, para quando o banco muda ' +
+          'a data (domingo, feriado). Os dias do cartão e as outras faturas não mudam. Mandar uma ' +
+          'das datas liga `custom_dates`, e a partir daí nenhum recálculo mexe nela; a data que não ' +
+          'veio fica como está. `custom_dates: false`, sozinho, volta às datas calculadas pelos dias ' +
+          'do cartão. O vencimento tem que ser depois do fechamento (`400 VALIDATION_ERROR`) e pode ' +
+          'passar do fim do ciclo. Lançamentos que já existem não mudam de ciclo. Fatura de ciclo ' +
+          'fechado dá `409 CYCLE_CLOSED`. Resposta no formato de `GET {ws}/cycles/{id}/statements`.',
+        tags: ['statements'],
+        params: WsIdParams,
+        body: UpdateStatementBody,
+        response: {
+          200: Statement,
+          ...errorResponses(400, 401, 403, 404, 409, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) => updateStatement(tx, ws.id, req.params.id, req.body)),
   );
 
   app.post(

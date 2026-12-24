@@ -134,8 +134,8 @@ export const SuggestCycleQuery = z.strictObject({
   account_id: uuid
     .optional()
     .describe(
-      'Conta do lançamento (opcional). Se for cartão de crédito, uma compra depois do ' +
-        'fechamento da fatura cai no ciclo seguinte. Conta de outro workspace dá ' +
+      'Conta do lançamento (opcional). Se for cartão de crédito, a compra vai para o ciclo em ' +
+        'que a fatura dela vence. Conta de outro workspace dá ' +
         '`422 INVALID_REFERENCE`.',
     ),
 });
@@ -156,8 +156,8 @@ export type CycleRefBody = z.output<typeof CycleRef>;
 export const SuggestReason = z
   .enum(['date_in_cycle', 'after_card_closing', 'no_cycle_for_date'])
   .describe(
-    '`date_in_cycle`: o ciclo que contém a data. `after_card_closing`: compra no cartão depois ' +
-      'do fechamento da fatura, vai para o ciclo seguinte (`cycle` pode ser `null` se ele ainda ' +
+    '`date_in_cycle`: o ciclo que contém a data. `after_card_closing`: compra no cartão cuja ' +
+      'fatura vence em outro ciclo, em geral o seguinte (`cycle` pode ser `null` se ele ainda ' +
       'não existe). `no_cycle_for_date`: nenhum ciclo contém a data.',
   );
 
@@ -371,6 +371,13 @@ export const UpdatedCycle = Cycle.extend({
       'Lançamentos do ciclo cuja data ficou fora do novo intervalo. Eles **não** são movidos; o ' +
         'frontend avisa. 0 quando as datas não mudaram.',
     ),
+  due_dates_updated: z
+    .number()
+    .int()
+    .describe(
+      'Faturas e lançamentos pendentes que mudaram de vencimento com as novas datas. 0 quando as ' +
+        'datas não mudaram.',
+    ),
 }).meta({
   id: 'UpdatedCycle',
   description: 'Ciclo editado, com quantos lançamentos ficaram fora das novas datas.',
@@ -386,6 +393,7 @@ export const UpdatedCycle = Cycle.extend({
       created_at: '2026-12-05T10:00:00Z',
       closed_at: null,
       transactions_outside_range: 2,
+      due_dates_updated: 5,
     },
   ],
 });
@@ -972,8 +980,13 @@ export const Statement = z
     id: uuid,
     account_id: uuid.describe('O cartão.'),
     account_name: z.string().describe('Nome do cartão.'),
-    closing_date: date.nullable().describe('Fechamento da fatura.'),
-    due_date: date.nullable().describe('Vencimento da fatura.'),
+    closing_date: date
+      .nullable()
+      .describe('Fechamento da fatura; `null` se o cartão não tem dia de fechamento.'),
+    due_date: date.nullable().describe('Vencimento da fatura, dentro do ciclo.'),
+    custom_dates: z
+      .boolean()
+      .describe('As datas foram ajustadas à mão neste ciclo: nenhum recálculo mexe nelas.'),
     amount_cents: z
       .number()
       .int()
@@ -1009,6 +1022,7 @@ export const Statement = z
         account_name: 'Inter',
         closing_date: '2027-01-03',
         due_date: '2027-01-10',
+        custom_dates: false,
         amount_cents: 412350,
         transactions_count: 38,
         settled_at: null,
@@ -1024,6 +1038,7 @@ export const Statement = z
         account_name: 'Nubank',
         closing_date: '2026-12-03',
         due_date: '2026-12-10',
+        custom_dates: false,
         amount_cents: 15000,
         transactions_count: 2,
         settled_at: '2026-12-10T12:00:00Z',
@@ -1068,6 +1083,31 @@ export const SettleStatementBody = z
   });
 
 export type SettleStatementInput = z.output<typeof SettleStatementBody>;
+
+/** Corpo de `PATCH {ws}/statements/{id}` (BE-157). */
+export const UpdateStatementBody = z
+  .strictObject({
+    closing_date: date.optional().describe('Fechamento desta fatura.'),
+    due_date: date
+      .optional()
+      .describe('Vencimento desta fatura, depois do fechamento. Pode passar do fim do ciclo.'),
+    custom_dates: z
+      .literal(false, { error: () => 'must be false' })
+      .optional()
+      .describe('`false`, sozinho: descarta o ajuste e volta às datas do cartão.'),
+  })
+  .refine(
+    (b) =>
+      b.custom_dates === undefined || (b.closing_date === undefined && b.due_date === undefined),
+    { path: ['custom_dates'], error: 'must be sent alone' },
+  )
+  .meta({
+    id: 'UpdateStatement',
+    description: 'Datas de uma fatura só neste ciclo. Os dias do cartão não mudam.',
+    examples: [{ due_date: '2027-01-11' }, { custom_dates: false }],
+  });
+
+export type UpdateStatementInput = z.output<typeof UpdateStatementBody>;
 
 /**
  * De onde vem o saldo de uma pessoa num ciclo (BE-115), igual em `people-balances` e no extrato.

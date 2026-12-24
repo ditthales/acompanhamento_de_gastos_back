@@ -1,7 +1,7 @@
 // Regras de negócio. Recebe o `tx` da transação e chama o repositório.
 import type { Tx } from '../../db/tx.js';
 import { ApiError, businessRule, notFound } from '../../lib/errors.js';
-import { statementClosingDate, statementDueDate } from '../../lib/dates.js';
+import { statementDates } from '../../lib/dates.js';
 import {
   currentReferenceMonth,
   deleteEmptyPlannedStatements,
@@ -92,12 +92,10 @@ export async function createAccount(
  */
 async function createWritableStatements(tx: Tx, workspaceId: string, account: AccountRow) {
   for (const cycle of await listWritableCycles(tx, workspaceId)) {
-    const closingDate = statementClosingDate(cycle, account);
     await insertStatement(tx, workspaceId, {
       accountId: account.id,
       cycleId: cycle.id,
-      closingDate,
-      dueDate: statementDueDate(closingDate, account),
+      ...statementDates(cycle, account),
     });
   }
 }
@@ -108,11 +106,7 @@ async function createWritableStatements(tx: Tx, workspaceId: string, account: Ac
  */
 async function recalcStatementDates(tx: Tx, workspaceId: string, account: AccountRow) {
   for (const st of await listRecalculableStatements(tx, workspaceId, account.id)) {
-    const closingDate = statementClosingDate(st, account);
-    await updateStatementDates(tx, workspaceId, st.id, {
-      closingDate,
-      dueDate: statementDueDate(closingDate, account),
-    });
+    await updateStatementDates(tx, workspaceId, st.id, statementDates(st, account));
   }
 }
 

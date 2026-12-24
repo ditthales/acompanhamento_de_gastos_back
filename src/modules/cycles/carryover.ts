@@ -2,7 +2,7 @@
 // ciclo para o seguinte. É o único arquivo que grava em `balance_carryovers`: fechar, reabrir, abrir e criar ciclo chamam estas funções.
 import type { Tx } from '../../db/tx.js';
 import { businessRule } from '../../lib/errors.js';
-import { statementClosingDate, statementDueDate, type IsoDate } from '../../lib/dates.js';
+import { statementDates, type IsoDate } from '../../lib/dates.js';
 import { insertStatement } from './repository.js';
 import type { CycleCarryoverBody } from './schemas.js';
 
@@ -162,12 +162,10 @@ async function ensureStatements(
     [workspaceId, fromIds, toId],
   );
   for (const card of rows) {
-    const closingDate = statementClosingDate(card, card);
     await insertStatement(tx, workspaceId, {
       accountId: card.id,
       cycleId: toId,
-      closingDate,
-      dueDate: statementDueDate(closingDate, card),
+      ...statementDates(card, card),
     });
   }
 }

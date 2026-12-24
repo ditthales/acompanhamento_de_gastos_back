@@ -83,7 +83,8 @@ export interface TestAccount {
 
 /**
  * Conta no workspace (BE-030 em diante). Padrão: `checking`, `sort_order` 0, ativa. Cartão
- * (`credit_card`) sem `due_day` ganha `due_day: 10`, porque o banco exige vencimento.
+ * (`credit_card`) sem `due_day` ganha `due_day: 4`, porque o banco exige vencimento: com `closing_day: 3`, a fatura
+ * do ciclo 05/12 → 04/01 fecha em 03/01 e recebe as compras do ciclo inteiro (BE-155).
  */
 export async function makeAccount(
   ws: { id: string },
@@ -100,7 +101,7 @@ export async function makeAccount(
   } = {},
 ): Promise<TestAccount> {
   const kind = overrides.kind ?? 'checking';
-  const dueDay = overrides.due_day ?? (kind === 'credit_card' ? 10 : null);
+  const dueDay = overrides.due_day ?? (kind === 'credit_card' ? 4 : null);
   const { rows } = await asOwner<TestAccount>(
     `INSERT INTO accounts (workspace_id, name, kind, institution, closing_day, due_day,
                            credit_limit_cents, color, sort_order, archived_at)

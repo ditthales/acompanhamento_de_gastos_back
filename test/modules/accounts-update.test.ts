@@ -308,8 +308,8 @@ describe('PATCH {ws}/accounts/{id} (BE-033)', () => {
 
     expect(res.statusCode).toBe(200);
     expect(await statementsOf(loja.id)).toEqual([
-      { cycle_id: open.id, closing_date: '2027-01-03', due_date: '2027-01-10' },
-      { cycle_id: planned.id, closing_date: '2027-02-03', due_date: '2027-02-10' },
+      { cycle_id: open.id, closing_date: '2026-12-03', due_date: '2026-12-10' },
+      { cycle_id: planned.id, closing_date: '2027-01-03', due_date: '2027-01-10' },
     ]);
   });
 
@@ -326,8 +326,8 @@ describe('PATCH {ws}/accounts/{id} (BE-033)', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json<AccountBody>()).toMatchObject({ kind: 'credit_card', due_day: 2 });
     expect(await statementsOf(conta.id)).toEqual([
-      { cycle_id: open.id, closing_date: '2027-01-04', due_date: '2027-02-02' },
-      { cycle_id: planned.id, closing_date: '2027-02-04', due_date: '2027-03-02' },
+      { cycle_id: open.id, closing_date: null, due_date: '2027-01-02' },
+      { cycle_id: planned.id, closing_date: null, due_date: '2027-02-02' },
     ]);
   });
 
@@ -349,8 +349,8 @@ describe('PATCH {ws}/accounts/{id} (BE-033)', () => {
     expect(res.json<AccountBody>().due_day).toBe(15);
     expect(await statementsOf(inter.id)).toEqual([
       { cycle_id: closed.id, closing_date: '2026-12-03', due_date: '2026-12-10' },
-      { cycle_id: open.id, closing_date: '2027-01-03', due_date: '2027-01-15' },
-      { cycle_id: planned.id, closing_date: '2027-02-03', due_date: '2027-02-10' },
+      { cycle_id: open.id, closing_date: '2026-12-03', due_date: '2026-12-15' },
+      { cycle_id: planned.id, closing_date: '2027-01-03', due_date: '2027-01-10' },
     ]);
   });
 
@@ -365,12 +365,12 @@ describe('PATCH {ws}/accounts/{id} (BE-033)', () => {
     expect(res.statusCode).toBe(200);
     expect(await statementsOf(inter.id)).toEqual([
       { cycle_id: closed.id, closing_date: '2026-12-03', due_date: '2026-12-10' },
-      { cycle_id: open.id, closing_date: '2026-12-28', due_date: '2027-01-05' },
-      { cycle_id: planned.id, closing_date: '2027-01-28', due_date: '2027-02-05' },
+      { cycle_id: open.id, closing_date: '2026-11-28', due_date: '2026-12-05' },
+      { cycle_id: planned.id, closing_date: '2026-12-28', due_date: '2027-01-05' },
     ]);
   });
 
-  it('closing_day: null: fechamento volta para o fim do ciclo', async () => {
+  it('closing_day: null: a fatura fica sem fechamento', async () => {
     const ana = await makeRegisteredUser();
     const { open } = await threeCycles(ana.workspaceId);
     const inter = await createAccount(ana, ana.workspaceId, INTER);
@@ -379,8 +379,8 @@ describe('PATCH {ws}/accounts/{id} (BE-033)', () => {
 
     expect((await statementsOf(inter.id)).find((s) => s.cycle_id === open.id)).toEqual({
       cycle_id: open.id,
-      closing_date: '2027-01-04',
-      due_date: '2027-01-10',
+      closing_date: null,
+      due_date: '2026-12-10',
     });
   });
 

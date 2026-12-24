@@ -2,8 +2,7 @@
  * Datas de calendário como strings `YYYY-MM-DD`, com aritmética em UTC (sem fuso), para não errar
  * por horário de verão. Funções puras, cobertas por `test/unit/dates.test.ts`.
  *
- * BE-031 criou as funções que a fatura usa (`clampDay`, `addMonths`, `statementClosingDate`,
- * `statementDueDate`); BE-052 completa com as de ciclo (datas padrão e mês de referência).
+ * As datas da fatura (`statementDates`, BE-155) saem de `dayInCycle`, a mesma regra dos recorrentes.
  */
 
 /** Data `YYYY-MM-DD` (o `date` do PostgreSQL, que o pool devolve como string). */
@@ -59,38 +58,6 @@ function onDay(date: IsoDate, day: number): IsoDate {
 }
 
 /**
- * Data de fechamento da fatura de um cartão num ciclo: o último dia `D ≤ end_date` cujo dia é
- * `clampDay(closing_day)`, desde que `D ≥ start_date`; senão, `end_date`. Sem `closing_day`,
- * `end_date`. Ex.: ciclo 2026-12-05 → 2027-01-04, fechamento dia 3 → `2027-01-03`.
- */
-export function statementClosingDate(
-  cycle: { start_date: IsoDate; end_date: IsoDate },
-  account: { closing_day: number | null },
-): IsoDate {
-  if (account.closing_day == null) return cycle.end_date;
-  let candidate = onDay(cycle.end_date, account.closing_day);
-  if (candidate > cycle.end_date)
-    candidate = onDay(addMonths(cycle.end_date, -1), account.closing_day);
-  return candidate >= cycle.start_date ? candidate : cycle.end_date;
-}
-
-/**
- * Data de vencimento a partir do fechamento: o primeiro dia **depois** do fechamento cujo dia é
- * `clampDay(due_day)`, ou seja, no mesmo mês se cair depois, senão no mês seguinte. Ex.: fechamento
- * `2027-01-03` com vencimento dia 10 → `2027-01-10`; fechamento dia 28 com vencimento dia 5 → dia 5
- * do mês seguinte. Sem `due_day` (conta que não é cartão), `null`.
- */
-export function statementDueDate(
-  closing: IsoDate,
-  account: { due_day: number | null },
-): IsoDate | null {
-  if (account.due_day == null) return null;
-  const sameMonth = onDay(closing, account.due_day);
-  if (sameMonth > closing) return sameMonth;
-  return onDay(addMonths(onDay(closing, 1), 1), account.due_day);
-}
-
-/**
  * Meses entre dois meses de referência (`a − b`), ignorando o dia:
  * `monthsBetween('2026-12-01', '2026-07-01')` = 5; negativo quando `a` vem antes de `b`.
  */
@@ -102,8 +69,8 @@ export function monthsBetween(a: IsoDate, b: IsoDate): number {
 
 /**
  * Dia `day` dentro do ciclo: o primeiro dia `≥ start_date` cujo dia é `clampDay(day)`; se passar
- * de `end_date`, `end_date`. Usado no vencimento de parcelas fora do cartão (BE-087) e dos
- * recorrentes (BE-094). Ex.: ciclo 2026-12-05 → 2027-01-04, dia 15 → `2026-12-15`; dia 3 →
+ * de `end_date`, `end_date`. Usado no vencimento de parcelas fora do cartão (BE-087), dos
+ * recorrentes (BE-094) e das faturas (BE-155). Ex.: ciclo 2026-12-05 → 2027-01-04, dia 15 → `2026-12-15`; dia 3 →
  * `2027-01-03`.
  */
 export function dayInCycle(
@@ -114,6 +81,36 @@ export function dayInCycle(
   if (candidate < cycle.start_date)
     candidate = onDay(addMonths(onDay(cycle.start_date, 1), 1), day);
   return candidate > cycle.end_date ? cycle.end_date : candidate;
+}
+
+/** Fechamento e vencimento de uma fatura. */
+export interface StatementDates {
+  /** `null`: cartão sem dia de fechamento. */
+  closingDate: IsoDate | null;
+  dueDate: IsoDate | null;
+}
+
+/**
+ * Datas da fatura de um cartão num ciclo (BE-155, D-016): a fatura do ciclo é a que **vence** nele.
+ *
+ * - Vencimento: `dayInCycle(ciclo, due_day)`.
+ * - Fechamento: o último `closing_day` **antes** do vencimento, que pode ser anterior ao início do
+ *   ciclo. Sem `closing_day`, `null`.
+ *
+ * Ex.: ciclo 2026-12-28 → 2027-01-27; fecha 28 e vence 5 → `2026-12-28` e `2027-01-05`; fecha 20 e
+ * vence 28 → `2026-12-20` e `2026-12-28`.
+ */
+export function statementDates(
+  cycle: { start_date: IsoDate; end_date: IsoDate },
+  account: { closing_day: number | null; due_day: number | null },
+): StatementDates {
+  if (account.due_day == null) return { closingDate: null, dueDate: null };
+  const dueDate = dayInCycle(cycle, account.due_day);
+  if (account.closing_day == null) return { closingDate: null, dueDate };
+  const sameMonth = onDay(dueDate, account.closing_day);
+  const closingDate =
+    sameMonth < dueDate ? sameMonth : onDay(addMonths(onDay(dueDate, 1), -1), account.closing_day);
+  return { closingDate, dueDate };
 }
 
 /** Soma `n` dias (pode ser negativo): `addDays('2027-01-04', 1)` = `'2027-01-05'`. */
