@@ -247,6 +247,7 @@ const expectedViews = [
   'goal_status',
   'person_cycle_balances',
   'person_cycle_expected',
+  'person_entries',
   'statement_totals',
   'transactions_effective',
 ];

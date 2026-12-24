@@ -218,16 +218,29 @@ export const PersonBalancesQuery = z.strictObject({
   include_zero: boolQuery
     .default(false)
     .describe(
-      '`true` inclui os ciclos com saldo 0. Ciclo com transferência ou previsão vem sempre.',
+      '`true` inclui os ciclos com saldo 0. O ciclo aberto e os que têm transferência ou previsão vêm ' +
+        'sempre.',
     ),
   cycle_id: uuid
     .optional()
     .describe(
-      'Devolve também o detalhe deste ciclo (`detail`): partes, o que ela pagou, acertos e transferências.',
+      'Devolve também o detalhe deste ciclo (`detail`): partes, o que ela pagou, receitas e despesas ' +
+        'com ela, acertos e transferências.',
     ),
 });
 
 export type PersonBalancesInput = z.output<typeof PersonBalancesQuery>;
+
+const PersonEntry = z.object({
+  transaction_id: uuid,
+  description: z.string(),
+  occurred_on: date,
+  due_date: date.nullable(),
+  amount_cents: int,
+  is_settled: z
+    .boolean()
+    .describe('Marcado como pago, ou a conta da pessoa neste ciclo está zerada.'),
+});
 
 /** Resposta de `GET {ws}/people/{id}/balances` (BE-103). */
 export const PersonBalances = z
@@ -277,7 +290,18 @@ export const PersonBalances = z
               my_amount_cents: int.describe('A minha parte: o que eu devo a ela por ele.'),
             }),
           )
-          .describe('Lançamentos do ciclo que ela pagou, por data. Somam `i_owe_cents`.'),
+          .describe(
+            'Lançamentos do ciclo que ela pagou, por data. Com `expenses`, somam `i_owe_cents`.',
+          ),
+        incomes: z
+          .array(PersonEntry)
+          .describe(
+            'Receitas do ciclo que ela me paga (`counterparty_person_id`), por data. Com `shares`, ' +
+              'somam `owed_cents`.',
+          ),
+        expenses: z
+          .array(PersonEntry)
+          .describe('Despesas fora do cartão que eu pago a ela, por data, pelo valor inteiro.'),
         carryovers: z
           .array(
             z.object({
@@ -312,6 +336,8 @@ export const PersonBalances = z
             owed_cents: 68210,
             i_owe_cents: 0,
             settled_cents: 20000,
+            received_cents: 20000,
+            paid_cents: 0,
             carried_in_cents: 0,
             carried_out_cents: 0,
             balance_cents: 48210,
@@ -327,6 +353,8 @@ export const PersonBalances = z
             owed_cents: 91000,
             i_owe_cents: 0,
             settled_cents: 41000,
+            received_cents: 41000,
+            paid_cents: 0,
             carried_in_cents: 0,
             carried_out_cents: 0,
             balance_cents: 50000,
@@ -348,6 +376,8 @@ export const PersonBalances = z
           ],
           settlements: [],
           paid_by_person: [],
+          incomes: [],
+          expenses: [],
           carryovers: [],
         },
       },

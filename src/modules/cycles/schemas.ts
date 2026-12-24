@@ -716,18 +716,21 @@ export const ChecklistReceivableItem = z
     owed_cents: z
       .number()
       .int()
-      .describe('Quanto a pessoa deve no ciclo: soma das partes no que eu paguei.'),
-    settled_cents: z.number().int().describe('Quanto ela já acertou no ciclo.'),
+      .describe('Quanto a pessoa me paga no ciclo: as partes dela e as receitas com ela.'),
+    settled_cents: z
+      .number()
+      .int()
+      .describe('O que já foi acertado no ciclo: o que ela pagou menos o que eu paguei a ela.'),
     ...expectedFields,
   })
   .meta({
     id: 'ChecklistReceivableItem',
     description:
-      'Valor a receber de uma pessoa: `owed_cents − settled_cents`, menos a minha parte no que ela ' +
-      'pagou, mais `carried_in_cents` e `forecast_in_cents`. Com combinado, `amount_cents` é o ' +
-      'saldo inteiro e `pending_cents` o que ainda conta no ciclo. Quitar: `POST {ws}/settlements` ' +
-      'com `amount_cents` = `pending_cents`. Nada pendente vem como quitado; saldo negativo (eu ' +
-      'devo a ela) vem como `payable`.',
+      'O que uma pessoa me paga no ciclo: o saldo dela, se positivo, mais o que ela já pagou. ' +
+      'Receita com `counterparty_person_id` entra aqui, e não como `transaction`. ' +
+      '`pending_cents` é o que falta (com combinado, só o que ainda conta no ciclo) e `due_date`, o ' +
+      'primeiro vencimento pendente entre as receitas com ela. Quitar: `POST {ws}/settlements` com ' +
+      '`amount_cents` = `pending_cents`. Se eu também paguei algo a ela, há um `payable` à parte.',
   });
 
 /** Valor que eu devo a uma pessoa (BE-110). Quita-se com `POST {ws}/settlements` pelo saldo. */
@@ -739,15 +742,19 @@ export const ChecklistPayableItem = z
     owed_cents: z
       .number()
       .int()
-      .describe('Quanto a pessoa deve no ciclo: soma das partes no que eu paguei.'),
-    settled_cents: z.number().int().describe('Quanto ela já acertou no ciclo.'),
+      .describe('Quanto a pessoa me paga no ciclo: as partes dela e as receitas com ela.'),
+    settled_cents: z
+      .number()
+      .int()
+      .describe('O que já foi acertado no ciclo: o que ela pagou menos o que eu paguei a ela.'),
     ...expectedFields,
   })
   .meta({
     id: 'ChecklistPayableItem',
     description:
-      'Valor que eu devo a uma pessoa (saldo negativo no ciclo), sempre despesa pendente: ' +
-      '`settled_cents − owed_cents`, mais a minha parte no que ela pagou. Quitar: `POST {ws}/settlements` com ' +
+      'O que eu pago a uma pessoa no ciclo: o saldo, se negativo, mais o que eu já paguei a ela. ' +
+      'Despesa fora do cartão com `counterparty_person_id` entra aqui, e não como `transaction`. ' +
+      '`due_date` é o primeiro vencimento pendente entre elas. Quitar: `POST {ws}/settlements` com ' +
       '`settle_balance: true` (grava um acerto negativo).',
   });
 
@@ -1156,12 +1163,25 @@ export type UpdateStatementInput = z.output<typeof UpdateStatementBody>;
  * `owed − i_owe − settled + carried_in − carried_out = balance`.
  */
 export const personCycleFields = {
-  owed_cents: z.number().int().describe('Soma das partes dela nos lançamentos que eu paguei.'),
+  owed_cents: z
+    .number()
+    .int()
+    .describe('O que ela me paga: as partes dela no que eu paguei e as receitas com ela.'),
   i_owe_cents: z
     .number()
     .int()
-    .describe('Soma da minha parte nos lançamentos que ela pagou: o que eu devo a ela.'),
-  settled_cents: z.number().int().describe('Soma dos acertos dela no ciclo.'),
+    .describe(
+      'O que eu pago a ela: a minha parte no que ela pagou e as despesas com ela fora do cartão.',
+    ),
+  settled_cents: z.number().int().describe('O que já foi acertado: `received − paid`.'),
+  received_cents: z
+    .number()
+    .int()
+    .describe('O que ela já me pagou: acertos e receitas com ela marcadas como recebidas.'),
+  paid_cents: z
+    .number()
+    .int()
+    .describe('O que eu já paguei a ela: acertos e despesas com ela marcadas como pagas.'),
   carried_in_cents: z
     .number()
     .int()
@@ -1233,6 +1253,8 @@ export const CyclePeopleBalances = z
             owed_cents: 68210,
             i_owe_cents: 0,
             settled_cents: 20000,
+            received_cents: 20000,
+            paid_cents: 0,
             carried_in_cents: 0,
             carried_out_cents: 0,
             balance_cents: 48210,
@@ -1247,6 +1269,8 @@ export const CyclePeopleBalances = z
             owed_cents: 31540,
             i_owe_cents: 0,
             settled_cents: 0,
+            received_cents: 0,
+            paid_cents: 0,
             carried_in_cents: 0,
             carried_out_cents: 0,
             balance_cents: 31540,

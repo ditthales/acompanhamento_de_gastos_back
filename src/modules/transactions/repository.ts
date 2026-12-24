@@ -64,12 +64,25 @@ const FROM = `
          ON a.kind = 'credit_card' AND st.account_id = t.account_id AND st.cycle_id = t.cycle_id`;
 
 /**
+ * Receita ou despesa com uma pessoa (BE-168) que não foi marcada, mas entrou na conta dela, e essa
+ * conta está zerada no ciclo. Saldo que passou para outro ciclo não foi acertado.
+ */
+function settledWithPerson(t: string): string {
+  return `(${t}.counterparty_person_id IS NOT NULL
+    AND EXISTS (SELECT 1 FROM person_entries pe
+                  JOIN person_cycle_balances b
+                    ON b.workspace_id = pe.workspace_id AND b.cycle_id = pe.cycle_id
+                   AND b.person_id = pe.person_id
+                 WHERE pe.id = ${t}.id AND b.balance_cents = 0 AND b.carried_out_cents = 0))`;
+}
+
+/**
  * Pago: com fatura (cartão), a fatura está quitada; sem fatura, `settled_at`. Não é o `COALESCE` da
  * especificação: `st.settled_at IS NOT NULL` dá `false` (e não `NULL`) quando não há fatura, e o
  * `COALESCE` nunca chegaria ao `settled_at` das outras contas.
  */
 const IS_SETTLED = `CASE WHEN st.id IS NOT NULL THEN ${statementPaid('st')}
-                         ELSE t.settled_at IS NOT NULL END`;
+                         ELSE t.settled_at IS NOT NULL OR ${settledWithPerson('t')} END`;
 
 /** `%`, `_` e `\` viram literais num `ILIKE`. */
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
@@ -105,7 +118,7 @@ function buildWhere(workspaceId: string, f: TransactionFilters) {
     conds.push(
       `(EXISTS (SELECT 1 FROM transaction_shares sh
                  WHERE sh.transaction_id = t.id AND sh.person_id = ${person})
-        OR t.paid_by_person_id = ${person})`,
+        OR t.paid_by_person_id = ${person} OR t.counterparty_person_id = ${person})`,
     );
   }
   if (f.installments === 'only') conds.push('t.installment_plan_id IS NOT NULL');

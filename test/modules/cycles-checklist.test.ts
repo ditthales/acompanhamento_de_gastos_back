@@ -193,7 +193,7 @@ describe('GET {ws}/cycles/{id}/checklist (BE-059)', () => {
           label: 'Parceira',
           type: 'income',
           due_date: null,
-          amount_cents: 48210,
+          amount_cents: 68210,
           pending_cents: 48210,
           is_settled: false,
           owed_cents: 68210,
@@ -292,7 +292,7 @@ describe('GET {ws}/cycles/{id}/checklist (BE-059)', () => {
 
     const body = (await get(s.ana, s.ana.workspaceId, s.dec.id)).json<Checklist>();
     const pending = (items: Item[]) =>
-      items.filter((i) => !i.is_settled).reduce((sum, i) => sum + i.amount_cents, 0);
+      items.filter((i) => !i.is_settled).reduce((sum, i) => sum + i.pending_cents, 0);
     const summary = (
       await app.inject({
         method: 'GET',
@@ -314,7 +314,7 @@ describe('GET {ws}/cycles/{id}/checklist (BE-059)', () => {
         payload: body,
       });
 
-    it('acerto maior que o devido: a pessoa vira payable em expenses, com o valor em módulo', async () => {
+    it('acerto maior que o devido: o que sobra vira payable, e o recebido continua nas receitas', async () => {
       const s = await setup();
       // Saldo 482,10; acerto de 512,10 deixa −30,00.
       const res = await settle(s.ana, s.ws.id, {
@@ -341,7 +341,12 @@ describe('GET {ws}/cycles/{id}/checklist (BE-059)', () => {
         carried_in_cents: 0,
         forecast_in_cents: 0,
       });
-      expect(body.incomes.map((i) => i.label)).toEqual(['Salário']);
+      expect(body.incomes.find((i) => i.item_id === s.parceira.id)).toMatchObject({
+        item_kind: 'receivable',
+        amount_cents: 71210,
+        pending_cents: 0,
+        is_settled: true,
+      });
 
       const pending = (
         await get(s.ana, s.ws.id, s.dec.id, '?type=expense&pending_only=true')
@@ -358,7 +363,7 @@ describe('GET {ws}/cycles/{id}/checklist (BE-059)', () => {
       expect(await person()).toMatchObject({
         item_kind: 'receivable',
         type: 'income',
-        amount_cents: 48210,
+        amount_cents: 68210,
         pending_cents: 48210,
         is_settled: false,
       });
@@ -372,7 +377,7 @@ describe('GET {ws}/cycles/{id}/checklist (BE-059)', () => {
       expect(await person()).toMatchObject({
         item_kind: 'receivable',
         type: 'income',
-        amount_cents: 0,
+        amount_cents: 68210,
         pending_cents: 0,
         is_settled: true,
       });

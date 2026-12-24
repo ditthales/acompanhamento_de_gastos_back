@@ -39,7 +39,9 @@ export const Transaction = z
         'Pago. Cartão de crédito: a fatura do ciclo está quitada (paga em parte não conta). Outras contas: `settled_at` ' +
           'preenchido.',
       ),
-    counterparty_person_id: uuid.nullable().describe('Fonte da receita ou beneficiário.'),
+    counterparty_person_id: uuid
+      .nullable()
+      .describe('Quem me paga a receita ou recebe a despesa; o valor entra na conta dela.'),
     paid_by_person_id: uuid
       .nullable()
       .describe(
@@ -177,7 +179,11 @@ export const ListTransactionsQuery = z.strictObject({
   type: z
     .enum(['expense', 'income'], { error: () => "must be one of 'expense', 'income'" })
     .optional(),
-  person_id: uuid.optional().describe('Só lançamentos com parte desta pessoa ou pagos por ela.'),
+  person_id: uuid
+    .optional()
+    .describe(
+      'Só lançamentos com parte desta pessoa, pagos por ela, ou receitas e despesas com ela.',
+    ),
   installments: z
     .enum(['only', 'exclude'], { error: () => "must be one of 'only', 'exclude'" })
     .optional()
@@ -318,7 +324,10 @@ export const CreateTransactionBody = z
     counterparty_person_id: uuid
       .nullable()
       .optional()
-      .describe('Quem paga a receita (ex.: a mesada do pai) ou o beneficiário.'),
+      .describe(
+        'Quem paga a receita (ex.: a mesada do pai) ou recebe a despesa. O valor entra na conta da ' +
+          'pessoa no ciclo (despesa no cartão, não: quem é pago é a fatura).',
+      ),
     paid_by_person_id: uuid
       .nullable()
       .optional()

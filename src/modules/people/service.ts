@@ -13,9 +13,11 @@ import {
   listPersonCycleBalances,
   listPersonCarryovers,
   listPersonCycleShares,
+  listPersonEntries,
   listPersonPaidTransactions,
   openBalance,
   updatePerson as updatePersonRow,
+  type PersonEntryRow,
   type PersonRow,
 } from './repository.js';
 import type {
@@ -28,6 +30,16 @@ import type {
   PersonListBody,
   UpdatePersonInput,
 } from './schemas.js';
+
+/** Linha de `person_entries` → item de `incomes` ou `expenses` do extrato. */
+const toPersonEntry = (e: PersonEntryRow) => ({
+  transaction_id: e.transaction_id,
+  description: e.description,
+  occurred_on: e.occurred_on,
+  due_date: e.due_date,
+  amount_cents: e.amount_cents,
+  is_settled: e.is_settled,
+});
 
 /** Linha do banco → `Person` da API (`archived_at` em ISO 8601). Usado por todas as rotas. */
 export function toPerson(row: PersonRow): PersonBody {
@@ -110,7 +122,7 @@ export async function archivePerson(
 /**
  * `GET {ws}/people/{id}/balances` (BE-103): o extrato da pessoa (arquivada também), ciclo a ciclo.
  * `total_balance_cents` soma todos os ciclos, antes do filtro `include_zero` (ciclo com saldo 0 não
- * muda a soma). Com `cycle_id`, `detail` traz as partes, o que ela pagou, os acertos e as transferências daquele ciclo. Pessoa ou
+ * muda a soma). Com `cycle_id`, `detail` traz as partes, o que ela pagou, as receitas e despesas com ela, os acertos e as transferências daquele ciclo. Pessoa ou
  * ciclo que não existem: `404`.
  */
 export async function personBalances(
@@ -131,6 +143,9 @@ export async function personBalances(
 
   if (query.cycle_id) {
     if (!(await cycleExists(tx, workspaceId, query.cycle_id))) throw notFound();
+    const entries = await listPersonEntries(tx, workspaceId, personId, query.cycle_id);
+    const ofType = (type: 'income' | 'expense') =>
+      entries.filter((e) => e.type === type).map(toPersonEntry);
     result.detail = {
       cycle_id: query.cycle_id,
       shares: await listPersonCycleShares(tx, workspaceId, personId, query.cycle_id),
@@ -138,6 +153,8 @@ export async function personBalances(
         await listPersonCycleSettlements(tx, workspaceId, personId, query.cycle_id)
       ).map(toSettlementBody),
       paid_by_person: await listPersonPaidTransactions(tx, workspaceId, personId, query.cycle_id),
+      incomes: ofType('income'),
+      expenses: ofType('expense'),
       carryovers: await listPersonCarryovers(tx, workspaceId, personId, query.cycle_id),
     };
   }

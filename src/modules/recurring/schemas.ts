@@ -14,7 +14,9 @@ export const RecurringTemplate = z
     amount_cents: int.describe('Valor de cada ciclo, em centavos.'),
     account_id: uuid.nullable(),
     category_id: uuid.nullable(),
-    counterparty_person_id: uuid.nullable().describe('Fonte da receita ou beneficiário.'),
+    counterparty_person_id: uuid
+      .nullable()
+      .describe('Quem me paga a receita ou recebe a despesa; o valor entra na conta dela.'),
     split_rule_id: uuid.nullable(),
     day_of_month: int.nullable().describe('Dia de vencimento ou de recebimento (1 a 31).'),
     starts_on_month: date.describe('Primeiro mês (dia 1).'),

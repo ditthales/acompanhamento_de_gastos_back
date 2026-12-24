@@ -180,15 +180,18 @@ describe('GET {ws}/cycles/{id}/summary (BE-058)', () => {
       ...before,
       pending_expense_cents: before.pending_expense_cents + 3000,
       projected_balance_cents: before.projected_balance_cents - 3000,
+      total_income_cents: before.total_income_cents + 3000,
       total_expense_cents: before.total_expense_cents + 3000,
       pending_count: before.pending_count + 1,
-      items_count: before.items_count + 1,
+      items_count: before.items_count + 2,
     });
 
     await settle({ settle_balance: true });
     expect((await summary(ana, ws.id, dec.id)).json<Summary>()).toEqual({
       ...before,
-      items_count: before.items_count + 1,
+      total_income_cents: before.total_income_cents + 3000,
+      total_expense_cents: before.total_expense_cents + 3000,
+      items_count: before.items_count + 2,
     });
   });
 
