@@ -1,6 +1,6 @@
 // Regras de negócio. Recebe o `tx` da transação e chama o repositório.
 import type { Tx } from '../../db/tx.js';
-import { statementDates } from '../../lib/dates.js';
+import { dayInCycle, statementDates } from '../../lib/dates.js';
 import { ApiError, businessRule, notFound } from '../../lib/errors.js';
 import { decodeCursor, encodeCursor } from '../../lib/cursor.js';
 import { replaceShares } from '../split-rules/shares.js';
@@ -17,6 +17,7 @@ import {
   validateRefs,
 } from './refs.js';
 import {
+  findGeneratedDueDay,
   findSelfId,
   findTransactionForUpdate,
   findTransactionRefs,
@@ -279,11 +280,62 @@ async function ensureStatement(
 
 /** Campos que uma parcela aceita no `PATCH`; o resto é do parcelamento (BE-083). */
 const INSTALLMENT_EDITABLE = new Set(['notes', 'occurred_on']);
+/** E, fora do cartão, o vencimento só daquele ciclo (BE-158). No cartão, quem vence é a fatura. */
+const INSTALLMENT_DUE = new Set(['due_date', 'custom_dates']);
+
+/**
+ * Datas de um lançamento gerado pelo ciclo (recorrente ou parcela) depois do `PATCH` (BE-158).
+ *
+ * - `due_date` diferente do atual: a data passa a ser do usuário (`custom_dates`).
+ * - `custom_dates: false`: volta ao dia do cadastro, dentro do ciclo.
+ * - No cartão não há vencimento próprio para guardar.
+ * - A data do recorrente nasce igual ao vencimento e o acompanha, a não ser que venha no corpo.
+ *
+ * Lançamento que o usuário criou: `custom_dates` não se aplica, e as datas são as do corpo.
+ */
+async function generatedDates(
+  tx: Tx,
+  workspaceId: string,
+  cur: TransactionForUpdateRow,
+  input: UpdateTransactionInput,
+  next: {
+    cycle_id: string;
+    account_id: string | null;
+    due_date: string | null;
+    occurred_on: string;
+  },
+  account: AccountRefRow | undefined,
+): Promise<{ due_date: string | null; occurred_on: string; custom_dates: boolean }> {
+  let { due_date: due, occurred_on: occurred } = next;
+  if (!cur.installment_plan_id && !cur.recurring_template_id) {
+    return { due_date: due, occurred_on: occurred, custom_dates: false };
+  }
+  let custom = cur.custom_dates || due !== cur.due_date;
+  if (input.custom_dates === false) {
+    const cycle = await findGeneratedDueDay(tx, workspaceId, cur.id, {
+      cycleId: next.cycle_id,
+      accountId: next.account_id,
+    });
+    due = cycle.day == null ? null : dayInCycle(cycle, cycle.day);
+    custom = false;
+  }
+  if (account?.kind === 'credit_card') custom = false;
+  if (
+    cur.recurring_template_id &&
+    input.occurred_on === undefined &&
+    due !== null &&
+    cur.occurred_on === cur.due_date
+  ) {
+    occurred = due;
+  }
+  return { due_date: due, occurred_on: occurred, custom_dates: custom };
+}
 
 /**
  * `PATCH {ws}/transactions/{id}` (BE-073): corrige um lançamento, inclusive o ciclo.
  *
- * 1. Parcela: só `notes` e `occurred_on` (`422 managed_by_installment_plan`, com `fields`).
+ * 1. Parcela: só `notes`, `occurred_on` e, fora do cartão, `due_date` e `custom_dates`
+ *    (`422 managed_by_installment_plan`, com `fields`).
  * 2. O ciclo atual e o de destino aceitam escrita (`409 CYCLE_CLOSED`).
  * 3. Estado final = atual + corpo; receita com valor negativo dá `400`.
  * 4. Referências do estado final (`archived_reference` só nos campos alterados).
@@ -293,7 +345,9 @@ const INSTALLMENT_EDITABLE = new Set(['notes', 'occurred_on']);
  * 6. Pagamento: no cartão, `settled_at` nulo; `settled` informado vale fora dele; sem ele, mantém
  *    (saindo do cartão, vale a regra de BE-071: sem `due_date`, pago). Pago por outra pessoa
  *    (BE-111): sempre pago; ao voltar para "eu", com `due_date` fica pendente.
- * 7. Grava, refaz as partes quando valor, tipo, regra ou partes mudaram, e garante a fatura.
+ * 7. Vencimento de um lançamento gerado (BE-158, `generatedDates`): ajustado, deixa de seguir os
+ *    recálculos; `custom_dates: false` volta ao dia do cadastro.
+ * 8. Grava, refaz as partes quando valor, tipo, regra ou partes mudaram, e garante a fatura.
  */
 export async function updateTransaction(
   tx: Tx,
@@ -306,7 +360,16 @@ export async function updateTransaction(
   const changed = new Set(Object.keys(input));
 
   if (cur.installment_plan_id) {
-    const fields = [...changed].filter((k) => !INSTALLMENT_EDITABLE.has(k));
+    const { account } = await findTransactionRefs(tx, workspaceId, {
+      accountId: cur.account_id,
+      categoryId: null,
+      personId: null,
+      ruleId: null,
+    });
+    const card = account?.kind === 'credit_card';
+    const fields = [...changed].filter(
+      (k) => !INSTALLMENT_EDITABLE.has(k) && (card || !INSTALLMENT_DUE.has(k)),
+    );
     if (fields.length > 0) throw businessRule('managed_by_installment_plan', { fields });
   }
 
@@ -426,6 +489,7 @@ export async function updateTransaction(
 
   await updateTransactionRow(tx, workspaceId, transactionId, {
     ...next,
+    ...(await generatedDates(tx, workspaceId, cur, input, { ...next, cycle_id: cycleId }, account)),
     cycle_id: cycleId,
     settled_at: settledAt,
   });

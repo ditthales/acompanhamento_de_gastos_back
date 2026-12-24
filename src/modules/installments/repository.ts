@@ -85,6 +85,7 @@ export interface InstallmentTxRow {
   amount_cents: number;
   occurred_on: IsoDate;
   due_date: IsoDate | null;
+  custom_dates: boolean;
 }
 
 /** Parcelas não excluídas dos planos dados nos ciclos dados, numa consulta só. */
@@ -97,7 +98,8 @@ export async function listInstallmentTransactions(
   if (planIds.length === 0 || cycleIds.length === 0) return [];
   const { rows } = await tx.query<InstallmentTxRow>(
     `SELECT id, installment_plan_id, installment_number, cycle_id, type::text AS type, account_id,
-            category_id, split_rule_id, description, amount_cents, occurred_on, due_date
+            category_id, split_rule_id, description, amount_cents, occurred_on, due_date,
+            custom_dates
        FROM transactions
       WHERE workspace_id = $1 AND deleted_at IS NULL
         AND installment_plan_id = ANY($2::uuid[]) AND cycle_id = ANY($3::uuid[])
@@ -119,6 +121,8 @@ export interface InstallmentFields {
   installment_number: number;
   occurred_on: IsoDate;
   due_date: IsoDate | null;
+  /** Vencimento ajustado pelo usuário (BE-158). */
+  custom_dates: boolean;
 }
 
 /**
@@ -133,8 +137,8 @@ export async function insertInstallment(
   const { rows } = await tx.query<{ id: string }>(
     `INSERT INTO transactions (workspace_id, cycle_id, type, account_id, category_id, split_rule_id,
                                description, amount_cents, installment_plan_id, installment_number,
-                               occurred_on, due_date, created_by)
-     VALUES ($1, $2, 'expense', $3, $4, $5, $6, $7, $8, $9, $10, $11, current_app_user())
+                               occurred_on, due_date, custom_dates, created_by)
+     VALUES ($1, $2, 'expense', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, current_app_user())
      ON CONFLICT (installment_plan_id, installment_number) WHERE deleted_at IS NULL DO NOTHING
      RETURNING id`,
     [
@@ -149,6 +153,7 @@ export async function insertInstallment(
       f.installment_number,
       f.occurred_on,
       f.due_date,
+      f.custom_dates,
     ],
   );
   return rows[0]?.id;
@@ -164,7 +169,8 @@ export async function updateInstallment(
   await tx.query(
     `UPDATE transactions
         SET type = 'expense', account_id = $3, category_id = $4, split_rule_id = $5,
-            description = $6, amount_cents = $7, occurred_on = $8, due_date = $9
+            description = $6, amount_cents = $7, occurred_on = $8, due_date = $9,
+            custom_dates = $10
       WHERE workspace_id = $1 AND id = $2`,
     [
       workspaceId,
@@ -176,6 +182,7 @@ export async function updateInstallment(
       f.amount_cents,
       f.occurred_on,
       f.due_date,
+      f.custom_dates,
     ],
   );
 }

@@ -641,6 +641,10 @@ const checklistBase = {
   is_settled: z.boolean().describe('Já marcado como pago (a coluna `pg` da planilha).'),
 };
 
+const customDates = z
+  .boolean()
+  .describe('A data foi ajustada à mão neste ciclo: nenhum recálculo mexe nela.');
+
 /** Fatura de cartão no checklist (BE-059). Marca-se paga com `POST {ws}/statements/{id}/settle`. */
 export const ChecklistStatementItem = z
   .object({
@@ -648,6 +652,7 @@ export const ChecklistStatementItem = z
     ...checklistBase,
     item_id: uuid.describe('Id da fatura (`account_statements.id`).'),
     account_id: uuid.describe('O cartão.'),
+    custom_dates: customDates,
     settled_amount_cents: z
       .number()
       .int()
@@ -669,6 +674,7 @@ export const ChecklistTransactionItem = z
     item_id: uuid.describe('Id do lançamento (`transactions.id`).'),
     account_id: uuid.nullable().describe('A conta, se houver.'),
     category_id: uuid.nullable().describe('A categoria, se houver.'),
+    custom_dates: customDates,
   })
   .meta({
     id: 'ChecklistTransactionItem',
@@ -810,6 +816,7 @@ export const CycleChecklist = z
             pending_cents: 412350,
             is_settled: false,
             account_id: 'c2000000-0000-4000-8000-000000000001',
+            custom_dates: false,
             settled_amount_cents: null,
             status: 'open',
             carried_in_cents: 0,
@@ -826,6 +833,7 @@ export const CycleChecklist = z
             is_settled: true,
             account_id: 'c2000000-0000-4000-8000-000000000003',
             category_id: 'd3000000-0000-4000-8000-000000000002',
+            custom_dates: false,
           },
           {
             item_kind: 'payable',
@@ -855,6 +863,7 @@ export const CycleChecklist = z
             is_settled: true,
             account_id: 'c2000000-0000-4000-8000-000000000003',
             category_id: 'd3000000-0000-4000-8000-000000000013',
+            custom_dates: false,
           },
           {
             item_kind: 'receivable',

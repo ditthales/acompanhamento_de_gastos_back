@@ -166,6 +166,7 @@ describe('GET {ws}/cycles/{id}/checklist (BE-059)', () => {
           pending_cents: 412350,
           is_settled: false,
           account_id: s.inter.id,
+          custom_dates: false,
           settled_amount_cents: null,
           status: 'open',
           carried_in_cents: 0,
@@ -182,6 +183,7 @@ describe('GET {ws}/cycles/{id}/checklist (BE-059)', () => {
           is_settled: true,
           account_id: s.itau.id,
           category_id: s.moradia.id,
+          custom_dates: false,
         },
       ],
       incomes: [
@@ -211,6 +213,7 @@ describe('GET {ws}/cycles/{id}/checklist (BE-059)', () => {
           is_settled: true,
           account_id: s.itau.id,
           category_id: s.salario.id,
+          custom_dates: false,
         },
       ],
     });
