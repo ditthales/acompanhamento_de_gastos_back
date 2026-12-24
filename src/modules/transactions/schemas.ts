@@ -26,6 +26,12 @@ export const Transaction = z
     amount_cents: int.describe('Diferente de 0. Negativo só em despesa: estorno ou crédito.'),
     occurred_on: date.describe('Data da compra ou do lançamento.'),
     due_date: date.nullable().describe('Vencimento (itens fora do cartão).'),
+    custom_dates: z
+      .boolean()
+      .describe(
+        'O vencimento de um lançamento gerado (recorrente ou parcela) foi ajustado à mão neste ' +
+          'ciclo: nenhum recálculo mexe nele.',
+      ),
     settled_at: timestamp.nullable().describe('Quando foi marcado como pago (fora do cartão).'),
     is_settled: z
       .boolean()
@@ -65,6 +71,7 @@ export const Transaction = z
         amount_cents: 24000,
         occurred_on: '2026-12-12',
         due_date: null,
+        custom_dates: false,
         settled_at: null,
         is_settled: false,
         counterparty_person_id: null,
@@ -124,6 +131,7 @@ export const TransactionDetail = Transaction.extend({
       amount_cents: 28063,
       occurred_on: '2026-12-05',
       due_date: null,
+      custom_dates: false,
       settled_at: null,
       is_settled: false,
       counterparty_person_id: null,
@@ -432,17 +440,31 @@ export const UpdateTransactionBody = z
       .max(10, 'must have at most 10 items')
       .optional()
       .describe('Partes manuais das outras pessoas (substituem as atuais). `[]`: sem partes.'),
+    custom_dates: z
+      .literal(false, { error: () => 'must be false' })
+      .optional()
+      .describe(
+        '`false`, sem `due_date`: descarta o ajuste do vencimento e volta ao dia do cadastro ' +
+          '(recorrente ou conta do parcelamento).',
+      ),
+  })
+  .refine((b) => b.custom_dates === undefined || b.due_date === undefined, {
+    path: ['custom_dates'],
+    error: 'must not be sent with due_date',
   })
   .superRefine((t, ctx) => noRepeatedPerson(t.shares, ctx))
   .meta({
     id: 'UpdateTransaction',
     description:
-      'Corrige um lançamento. Parcela: só `notes` e `occurred_on` (o resto é do parcelamento).',
+      'Corrige um lançamento. Parcela: só `notes`, `occurred_on` e, fora do cartão, `due_date` e ' +
+      '`custom_dates` (o resto é do parcelamento).',
     examples: [
       { amount_cents: 26000 },
       { split_rule_id: null, shares: [] },
       { cycle_id: 'e4000000-0000-4000-8000-000000000002' },
       { notes: 'Pago pela Parceira no Pix' },
+      { due_date: '2026-12-28' },
+      { custom_dates: false },
     ],
   });
 

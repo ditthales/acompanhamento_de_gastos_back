@@ -131,6 +131,7 @@ function toChecklistItem(row: ChecklistItemRow): ChecklistItemBody {
         item_kind: 'statement',
         ...base,
         account_id: row.account_id!,
+        custom_dates: row.custom_dates,
         settled_amount_cents: row.settled_amount_cents,
         status: row.statement_status!,
         carried_in_cents: row.carried_in_cents ?? 0,
@@ -142,6 +143,7 @@ function toChecklistItem(row: ChecklistItemRow): ChecklistItemBody {
         ...base,
         account_id: row.account_id,
         category_id: row.category_id,
+        custom_dates: row.custom_dates,
       };
     case 'receivable':
     case 'payable':
