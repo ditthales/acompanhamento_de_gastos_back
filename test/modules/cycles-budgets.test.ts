@@ -95,11 +95,18 @@ describe('GET {ws}/cycles/{id}/budgets (BE-122)', () => {
           is_override: true,
           spent_cents: 52000,
           remaining_cents: 8000,
+          reserved_cents: 8000,
+          is_closed: false,
           percent: 0.867,
           status: 'near',
         },
       ],
-      totals: { limit_cents: 60000, spent_cents: 52000, remaining_cents: 8000 },
+      totals: {
+        limit_cents: 60000,
+        spent_cents: 52000,
+        remaining_cents: 8000,
+        reserved_cents: 8000,
+      },
     });
   });
 
@@ -151,6 +158,7 @@ describe('GET {ws}/cycles/{id}/budgets (BE-122)', () => {
       limit_cents: 50000,
       spent_cents: 42000,
       remaining_cents: 8000,
+      reserved_cents: 10000,
     });
 
     await limit(s, s.transporte, 60000);
@@ -160,6 +168,7 @@ describe('GET {ws}/cycles/{id}/budgets (BE-122)', () => {
       limit_cents: 70000,
       spent_cents: 47000,
       remaining_cents: 23000,
+      reserved_cents: 25000,
     });
   });
 
@@ -215,7 +224,7 @@ describe('GET {ws}/cycles/{id}/budgets (BE-122)', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({
       items: [],
-      totals: { limit_cents: 0, spent_cents: 0, remaining_cents: 0 },
+      totals: { limit_cents: 0, spent_cents: 0, remaining_cents: 0, reserved_cents: 0 },
     });
   });
 

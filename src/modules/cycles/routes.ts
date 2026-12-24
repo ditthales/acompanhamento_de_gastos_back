@@ -168,7 +168,8 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         description:
           'O Resumo do mês da planilha: quanto falta receber (`pending_income_cents`), quanto ' +
           'falta pagar (`pending_expense_cents`) e o saldo projetado, mais os totais e contagens ' +
-          'do checklist (faturas, contas, valores a receber de pessoas e o que eu devo a elas). ' +
+          'do checklist (faturas, contas, valores a receber de pessoas, o que eu devo a elas e o que ' +
+          'falta gastar dos orçamentos abertos, `budget_reserved_cents`). ' +
           'Marcar um item como pago reduz o `pending_*` pelo valor dele. Ciclo vazio devolve tudo 0. Ciclo que não ' +
           'existe no workspace dá `404 NOT_FOUND`.',
         tags: ['cycles'],
@@ -219,7 +220,9 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
           'Cada item diz, por `item_kind`, como marcá-lo como pago: `statement` → ' +
           '`POST {ws}/statements/{id}/settle`; `transaction` → `POST {ws}/transactions/{id}/settle`; ' +
           '`goal_contribution` → `POST {ws}/goals/{id}/movements` com `fulfill_plan: true`; ' +
-          '`receivable` e `payable` → `POST {ws}/settlements` com o que falta. Com valor combinado, só ' +
+          '`receivable` e `payable` → `POST {ws}/settlements` com o que falta. O item `budget` é o que ' +
+          'falta gastar de um orçamento aberto, e sai com ' +
+          '`POST {ws}/cycles/{id}/budgets/{categoryId}/close`. Com valor combinado, só ' +
           'o combinado conta em `pending_cents`, e o resto aparece previsto (`forecast_in_cents`) no ' +
           'próximo ciclo não fechado. Pendentes primeiro, ' +
           'depois por vencimento e nome. Filtros `type` e `pending_only`. O total pendente bate com o resumo ' +
@@ -252,7 +255,7 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
           'parte; `share` escolhe qual dos dois entra em `total_cents`, `percent` e na ordenação. ' +
           'Lançamentos sem categoria vêm como "Sem categoria" (`category_id: null`). ' +
           '`positive_balance_cents` é a fatia "Saldo positivo" (`max(saldo projetado, 0)`), que ' +
-          'não é categoria. Estornos podem deixar uma linha negativa: a API devolve o valor real. ' +
+          'não é categoria; nem `budget_reserved_cents`, o que falta gastar dos orçamentos. Estornos podem deixar uma linha negativa: a API devolve o valor real. ' +
           'Ciclo que não existe no workspace dá `404 NOT_FOUND`.',
         tags: ['cycles'],
         params: WsIdParams,
