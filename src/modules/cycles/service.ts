@@ -5,12 +5,12 @@ import {
   addMonths,
   defaultEnd,
   defaultLabel,
-  statementClosingDate,
-  statementDueDate,
+  monthsBetween,
+  statementDates,
   type IsoDate,
 } from '../../lib/dates.js';
 import { ApiError, businessRule, notFound } from '../../lib/errors.js';
-import { findAccount } from '../accounts/repository.js';
+import { findAccount, type AccountRow } from '../accounts/repository.js';
 import { freezeBudgets } from '../budgets/repository.js';
 import { applyGoalPlans } from '../goals/plan.js';
 import { syncInstallments } from '../installments/sync.js';
@@ -37,7 +37,6 @@ import {
   listUnpaidStatementsOfCycle,
   updateCycle as updateCycleRow,
   updateStatementDates,
-  findCycleByReferenceMonth,
   findOpenCycleForUpdate,
   openCycle as openCycleRow,
   insertCycle,
@@ -47,7 +46,7 @@ import {
   previousCycleEnd,
   findCycleContaining,
   findCycleWithNeighbors,
-  findStatementClosingDate,
+  listCyclesWithClosing,
   listCycles as listCycleRows,
   type CycleRow,
   listCyclePeopleBalances,
@@ -255,12 +254,9 @@ const firstOfMonth = (date: IsoDate): IsoDate => `${date.slice(0, 8)}01`;
  * `GET {ws}/cycles/suggest` (BE-051): em qual ciclo cai um lançamento com essa data e conta.
  * Exportado para BE-071 usar quando o lançamento chega sem `cycle_id`.
  *
- * 1. Ciclo base = o que contém `date`. Sem ele: `cycle: null`, `no_cycle_for_date`, com o dia 1 do
- *    mês da data como palpite de `reference_month`.
- * 2. Cartão de crédito com `date` depois do fechamento da fatura no ciclo base: ciclo seguinte
- *    (`reference_month + 1 mês`), que pode não existir (`cycle: null`). O fechamento vem da fatura
- *    gravada; sem fatura (conta criada depois do ciclo), é calculado por `statementClosingDate`.
- * 3. Senão, o ciclo base. Contas que não são cartão ignoram o fechamento.
+ * - Sem cartão: o ciclo que contém `date`. Sem ele: `cycle: null`, `no_cycle_for_date`, com o dia 1
+ *   do mês da data como palpite de `reference_month`.
+ * - Cartão de crédito: o ciclo da fatura em que a compra entra (`suggestCardCycle`, BE-155).
  *
  * Conta inexistente no workspace (ou escondida pelo RLS): `422 INVALID_REFERENCE`.
  */
@@ -278,28 +274,73 @@ export async function suggestCycle(
   }
 
   const base = await findCycleContaining(tx, workspaceId, date);
+  if (account?.kind === 'credit_card') {
+    const suggestion = await suggestCardCycle(tx, workspaceId, date, account, base);
+    if (suggestion) return suggestion;
+  }
   if (!base)
     return { cycle: null, reference_month: firstOfMonth(date), reason: 'no_cycle_for_date' };
-
-  if (account?.kind === 'credit_card') {
-    const closing =
-      (await findStatementClosingDate(tx, workspaceId, account.id, base.id)) ??
-      statementClosingDate(base, account);
-    if (date > closing) {
-      const ref = addMonths(base.reference_month, 1);
-      const next = await findCycleByReferenceMonth(tx, workspaceId, ref);
-      return {
-        cycle: next ? toCycleRef(next) : null,
-        reference_month: ref,
-        reason: 'after_card_closing',
-      };
-    }
-  }
 
   return {
     cycle: toCycleRef(base),
     reference_month: base.reference_month,
     reason: 'date_in_cycle',
+  };
+}
+
+/** Quantos meses somar a `closing` para chegar à primeira fatura que fecha em `date` ou depois. */
+function statementsAhead(closing: IsoDate, date: IsoDate): number {
+  const n = Math.max(monthsBetween(date, closing), 0);
+  return addMonths(closing, n) >= date ? n : n + 1;
+}
+
+/**
+ * Ciclo de uma compra no cartão (BE-155): o primeiro cuja fatura fecha em `date` ou depois. Vale o
+ * fechamento gravado na fatura; sem ela, o calculado; cartão sem dia de fechamento usa o fim do
+ * ciclo. A fatura vence no ciclo, mas pode ter fechado antes de ele começar: por isso a compra pode
+ * cair num ciclo que não contém a data (`after_card_closing`), e até pular um.
+ *
+ * O ciclo da fatura não existe: `cycle: null` com o mês dele, contado a partir do vizinho. Sem
+ * nenhum ciclo por perto, `undefined` (vale o palpite de quem chamou).
+ */
+async function suggestCardCycle(
+  tx: Tx,
+  workspaceId: string,
+  date: IsoDate,
+  card: AccountRow,
+  base: CycleRow | undefined,
+): Promise<CycleSuggestionBody | undefined> {
+  const cycles = (await listCyclesWithClosing(tx, workspaceId, card.id, addMonths(date, -2))).map(
+    (cycle) => ({
+      cycle,
+      closing: cycle.closing_date ?? statementDates(cycle, card).closingDate ?? cycle.end_date,
+    }),
+  );
+  const missing = (reference_month: IsoDate): CycleSuggestionBody => ({
+    cycle: null,
+    reference_month,
+    reason: base ? 'after_card_closing' : 'no_cycle_for_date',
+  });
+
+  const index = cycles.findIndex((c) => c.closing >= date);
+  if (index < 0) {
+    const last = cycles.at(-1);
+    if (!last) return undefined;
+    return missing(addMonths(last.cycle.reference_month, statementsAhead(last.closing, date)));
+  }
+
+  const { cycle, closing } = cycles[index]!;
+  // Sem o ciclo anterior, a compra pode ser de uma fatura que fechou antes desta.
+  const previousMonth = addMonths(cycle.reference_month, -1);
+  if (cycles[index - 1]?.cycle.reference_month !== previousMonth) {
+    let back = 0;
+    while (addMonths(closing, -(back + 1)) >= date) back++;
+    if (back > 0) return missing(addMonths(cycle.reference_month, -back));
+  }
+  return {
+    cycle: toCycleRef(cycle),
+    reference_month: cycle.reference_month,
+    reason: cycle.id === base?.id ? 'date_in_cycle' : 'after_card_closing',
   };
 }
 
@@ -377,12 +418,10 @@ export async function createCycle(
 
   let statements = 0;
   for (const card of await listActiveCards(tx, workspaceId)) {
-    const closingDate = statementClosingDate(row, card);
     const inserted = await insertStatement(tx, workspaceId, {
       accountId: card.id,
       cycleId: row.id,
-      closingDate,
-      dueDate: statementDueDate(closingDate, card),
+      ...statementDates(row, card),
     });
     if (inserted) statements++;
   }
@@ -440,11 +479,7 @@ export async function updateCycle(
   let outside = 0;
   if (datesChanged) {
     for (const st of await listUnpaidStatementsOfCycle(tx, workspaceId, cycleId)) {
-      const closingDate = statementClosingDate(row, st);
-      await updateStatementDates(tx, workspaceId, st.id, {
-        closingDate,
-        dueDate: statementDueDate(closingDate, st),
-      });
+      await updateStatementDates(tx, workspaceId, st.id, statementDates(row, st));
     }
     outside = await countTransactionsOutside(tx, workspaceId, cycleId, start, end);
   }

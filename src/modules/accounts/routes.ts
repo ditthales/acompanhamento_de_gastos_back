@@ -51,7 +51,7 @@ export const accountRoutes: FastifyPluginCallback = (instance, _opts, done) => {
           'Cadastra um cartão, conta ou credor. O nome é único entre as contas não arquivadas, ' +
           'sem diferenciar maiúsculas (`409 DUPLICATE_NAME`). Cartão (`credit_card`) exige ' +
           '`due_day` (`400 VALIDATION_ERROR`). Se for cartão e houver ciclo `open` ou `planned`, ' +
-          'cria a fatura dele em cada um (fechamento pelo `closing_day`, vencimento pelo ' +
+          'cria a fatura dele em cada um (o vencimento cai dentro do ciclo, pelo ' +
           '`due_day`), para que o cartão já apareça no checklist do ciclo com valor 0. ' +
           'Devolve `201` com o cabeçalho `Location`.',
         tags: ['accounts'],

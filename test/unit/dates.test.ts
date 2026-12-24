@@ -8,8 +8,7 @@ import {
   defaultEnd,
   defaultLabel,
   monthsBetween,
-  statementClosingDate,
-  statementDueDate,
+  statementDates,
 } from '../../src/lib/dates.js';
 
 describe('lib/dates (BE-031)', () => {
@@ -40,77 +39,79 @@ describe('lib/dates (BE-031)', () => {
   it('addMonths recusa data mal formada', () => {
     expect(() => addMonths('2027-1-5', 1)).toThrow(RangeError);
   });
+});
 
-  describe('statementClosingDate', () => {
-    const cycle = { start_date: '2026-12-05', end_date: '2027-01-04' };
+describe('statementDates (BE-155)', () => {
+  const salary = { start_date: '2026-12-28', end_date: '2027-01-27' };
+  const card = (closing_day: number | null, due_day: number | null) => ({ closing_day, due_day });
 
-    it('fechamento dia 3 em ciclo 2026-12-05 → 2027-01-04 = 2027-01-03', () => {
-      expect(statementClosingDate(cycle, { closing_day: 3 })).toBe('2027-01-03');
-    });
+  it.each([
+    // fecha, vence, fechamento, vencimento
+    [28, 5, '2026-12-28', '2027-01-05'],
+    [1, 8, '2027-01-01', '2027-01-08'],
+    [20, 27, '2027-01-20', '2027-01-27'],
+    [20, 28, '2026-12-20', '2026-12-28'],
+    [25, 1, '2026-12-25', '2027-01-01'],
+    [10, 31, '2026-12-10', '2026-12-31'],
+  ])('ciclo do salário, fecha %i e vence %i: %s e %s', (closing, due, closingDate, dueDate) => {
+    expect(statementDates(salary, card(closing, due))).toEqual({ closingDate, dueDate });
+  });
 
-    it('fechamento no próprio end_date', () => {
-      expect(statementClosingDate(cycle, { closing_day: 4 })).toBe('2027-01-04');
-    });
+  it('todo vencimento cai dentro do ciclo, e todo fechamento vem antes dele', () => {
+    for (let start = 1; start <= 31; start++) {
+      const start_date = `2027-01-${String(start).padStart(2, '0')}`;
+      const cycle = { start_date, end_date: defaultEnd(start_date) };
+      for (let closing = 1; closing <= 31; closing++) {
+        for (let due = 1; due <= 31; due++) {
+          const r = statementDates(cycle, card(closing, due));
+          expect(r.dueDate! >= cycle.start_date && r.dueDate! <= cycle.end_date).toBe(true);
+          expect(r.closingDate! < r.dueDate!).toBe(true);
+        }
+      }
+    }
+  });
 
-    it('fechamento depois do dia do end_date volta para o mês anterior', () => {
-      expect(statementClosingDate(cycle, { closing_day: 20 })).toBe('2026-12-20');
-    });
-
-    it('fechamento antes do start_date usa o end_date', () => {
-      const short = { start_date: '2027-01-10', end_date: '2027-01-20' };
-      expect(statementClosingDate(short, { closing_day: 25 })).toBe('2027-01-20');
-      expect(statementClosingDate(short, { closing_day: 5 })).toBe('2027-01-20');
-    });
-
-    it('sem closing_day: end_date', () => {
-      expect(statementClosingDate(cycle, { closing_day: null })).toBe('2027-01-04');
-    });
-
-    it('fechamento dia 31 em ciclo que termina em fevereiro', () => {
-      expect(
-        statementClosingDate(
-          { start_date: '2027-02-01', end_date: '2027-02-28' },
-          { closing_day: 31 },
-        ),
-      ).toBe('2027-02-28');
-      expect(
-        statementClosingDate(
-          { start_date: '2027-01-15', end_date: '2027-02-14' },
-          { closing_day: 31 },
-        ),
-      ).toBe('2027-01-31');
-      expect(
-        statementClosingDate(
-          { start_date: '2028-02-01', end_date: '2028-02-29' },
-          { closing_day: 31 },
-        ),
-      ).toBe('2028-02-29');
+  it('mês cheio: o fechamento pode ser do mês anterior', () => {
+    const dec = { start_date: '2026-12-01', end_date: '2026-12-31' };
+    expect(statementDates(dec, card(28, 5))).toEqual({
+      closingDate: '2026-11-28',
+      dueDate: '2026-12-05',
     });
   });
 
-  describe('statementDueDate', () => {
-    it('vencimento dia 10 depois de 2027-01-03 = 2027-01-10', () => {
-      expect(statementDueDate('2027-01-03', { due_day: 10 })).toBe('2027-01-10');
+  it('fechamento e vencimento no mesmo dia: fecha um mês antes', () => {
+    expect(statementDates(salary, card(10, 10))).toEqual({
+      closingDate: '2026-12-10',
+      dueDate: '2027-01-10',
     });
+  });
 
-    it('fechamento dia 28 com vencimento dia 5: mês seguinte', () => {
-      expect(statementDueDate('2027-01-28', { due_day: 5 })).toBe('2027-02-05');
-      expect(statementDueDate('2026-12-28', { due_day: 5 })).toBe('2027-01-05');
+  it('dia 31 em mês curto', () => {
+    const feb = { start_date: '2027-02-01', end_date: '2027-02-28' };
+    expect(statementDates(feb, card(31, 10))).toEqual({
+      closingDate: '2027-01-31',
+      dueDate: '2027-02-10',
     });
+    expect(statementDates(feb, card(20, 31))).toEqual({
+      closingDate: '2027-02-20',
+      dueDate: '2027-02-28',
+    });
+  });
 
-    it('vencimento no mesmo dia do fechamento vai para o mês seguinte', () => {
-      expect(statementDueDate('2027-01-10', { due_day: 10 })).toBe('2027-02-10');
+  it('ciclo curto em que o dia não cabe: vence no fim dele', () => {
+    const short = { start_date: '2027-01-10', end_date: '2027-01-20' };
+    expect(statementDates(short, card(3, 25))).toEqual({
+      closingDate: '2027-01-03',
+      dueDate: '2027-01-20',
     });
+  });
 
-    it('vencimento dia 31 limitado ao fim do mês', () => {
-      expect(statementDueDate('2027-02-03', { due_day: 31 })).toBe('2027-02-28');
-      expect(statementDueDate('2027-01-31', { due_day: 31 })).toBe('2027-02-28');
-      expect(statementDueDate('2027-02-28', { due_day: 30 })).toBe('2027-03-30');
+  it('sem dia de fechamento ou de vencimento', () => {
+    expect(statementDates(salary, card(null, 5))).toEqual({
+      closingDate: null,
+      dueDate: '2027-01-05',
     });
-
-    it('sem due_day: null', () => {
-      expect(statementDueDate('2027-01-03', { due_day: null })).toBeNull();
-    });
+    expect(statementDates(salary, card(3, null))).toEqual({ closingDate: null, dueDate: null });
   });
 });
 

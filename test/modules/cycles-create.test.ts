@@ -233,7 +233,7 @@ describe('POST {ws}/cycles (BE-052)', () => {
         WHERE cycle_id = $1 AND account_id = $2`,
       [res.json<Created>().cycle.id, inter.id],
     );
-    expect(rows).toEqual([{ closing_date: '2027-01-03', due_date: '2027-01-10' }]);
+    expect(rows).toEqual([{ closing_date: '2026-12-03', due_date: '2026-12-10' }]);
   });
 
   it('parcelas: plano 10x com 1ª 5 meses antes gera a 6; terminado e cancelado não geram', async () => {

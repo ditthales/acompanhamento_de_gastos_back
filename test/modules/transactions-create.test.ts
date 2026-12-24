@@ -508,7 +508,7 @@ describe('POST {ws}/transactions (BE-071)', () => {
          WHERE account_id = $1 AND cycle_id = $2`,
         [s.inter.id, s.dec.id],
       );
-      expect(rows).toEqual([{ closing_date: '2027-01-03', due_date: '2027-01-10' }]);
+      expect(rows).toEqual([{ closing_date: '2027-01-03', due_date: '2027-01-04' }]);
     });
   });
 

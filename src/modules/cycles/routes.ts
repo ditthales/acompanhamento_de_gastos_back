@@ -109,9 +109,10 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         summary: 'Sugerir ciclo de um lançamento',
         description:
           'Diz em qual ciclo cai um lançamento, pela data e pela conta, para o formulário ' +
-          'pré-selecionar (o usuário pode trocar). O ciclo base é o que contém `date`. Se a conta ' +
-          'é cartão de crédito e `date` é depois do fechamento da fatura no ciclo base, a compra ' +
-          'vai para o ciclo seguinte (`after_card_closing`). Se o ciclo calculado não existe, ' +
+          'pré-selecionar (o usuário pode trocar). Fora do cartão, é o ciclo que contém `date`. No ' +
+          'cartão de crédito, é o ciclo em que **vence** a fatura da compra: o primeiro cuja fatura ' +
+          'fecha em `date` ou depois. Quando não é o que contém a data, o motivo é ' +
+          '`after_card_closing`. Se o ciclo calculado não existe, ' +
           '`cycle` é `null` e `reference_month` diz o mês esperado, para o frontend oferecer ' +
           '"criar ciclo". Sem ciclo que contenha a data (`no_cycle_for_date`), `reference_month` ' +
           'é uma aproximação: o dia 1 do mês da data. Conta de outro workspace dá ' +

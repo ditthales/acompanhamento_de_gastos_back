@@ -79,7 +79,7 @@ describe('GET {ws}/cycles/suggest (BE-051)', () => {
 
   it('cartão com fechamento dia 3: 03/01 fica no ciclo, 04/01 vai para o seguinte', async () => {
     const { ana, ws, dec, jan } = await setup();
-    const card = await makeAccount(ws, { kind: 'credit_card', closing_day: 3, due_day: 10 });
+    const card = await makeAccount(ws, { kind: 'credit_card', closing_day: 3, due_day: 4 });
 
     const onClosing = (
       await suggest(ana, ana.workspaceId, `?date=2027-01-03&account_id=${card.id}`)
@@ -116,7 +116,7 @@ describe('GET {ws}/cycles/suggest (BE-051)', () => {
 
   it('compra depois do fechamento sem ciclo seguinte: cycle null com o mês esperado', async () => {
     const { ana, ws } = await setup();
-    const card = await makeAccount(ws, { kind: 'credit_card', closing_day: 1, due_day: 10 });
+    const card = await makeAccount(ws, { kind: 'credit_card', closing_day: 1, due_day: 4 });
 
     const res = (
       await suggest(ana, ana.workspaceId, `?date=2027-02-03&account_id=${card.id}`)
@@ -126,6 +126,68 @@ describe('GET {ws}/cycles/suggest (BE-051)', () => {
       cycle: null,
       reference_month: '2027-02-01',
       reason: 'after_card_closing',
+    });
+  });
+
+  describe('ciclo do salário, 28/12 a 27/01 (BE-155)', () => {
+    /** Só o ciclo de dezembro, ou também o de janeiro (28/01 a 27/02). */
+    const salary = async (withNext: boolean) => {
+      const ana = await makeRegisteredUser();
+      const ws = { id: ana.workspaceId };
+      const dec = await makeCycle(ws, {
+        start_date: '2026-12-28',
+        end_date: '2027-01-27',
+        status: 'open',
+      });
+      const jan = withNext
+        ? await makeCycle(ws, { start_date: '2027-01-28', end_date: '2027-02-27' })
+        : null;
+      const ask = async (date: string, closing_day: number | null, due_day: number) => {
+        const card = await makeAccount(ws, {
+          name: `${date} ${closing_day} ${due_day}`,
+          kind: 'credit_card',
+          closing_day,
+          due_day,
+        });
+        const res = await suggest(ana, ws.id, `?date=${date}&account_id=${card.id}`);
+        expect(res.statusCode).toBe(200);
+        const { cycle, reference_month, reason } = res.json<Suggestion>();
+        return [cycle?.id ?? null, reference_month, reason];
+      };
+      return { dec, jan, ask };
+    };
+
+    it('antes do ciclo, na fatura que vence nele: esse ciclo', async () => {
+      const { dec, ask } = await salary(true);
+      const want = [dec.id, '2026-12-01', 'after_card_closing'];
+      expect(await ask('2026-12-24', 26, 5)).toEqual(want);
+      expect(await ask('2026-11-27', 26, 5)).toEqual(want);
+    });
+
+    it('já vencia antes do primeiro ciclo: cycle null com o mês anterior', async () => {
+      const { ask } = await salary(true);
+      expect(await ask('2026-11-26', 26, 5)).toEqual([null, '2026-11-01', 'no_cycle_for_date']);
+      expect(await ask('2026-12-20', null, 5)).toEqual([null, '2026-11-01', 'no_cycle_for_date']);
+    });
+
+    it('dentro do ciclo: depois do fechamento, vai para o seguinte', async () => {
+      const { dec, jan, ask } = await salary(true);
+      expect(await ask('2026-12-28', 28, 5)).toEqual([dec.id, '2026-12-01', 'date_in_cycle']);
+      expect(await ask('2026-12-29', 28, 5)).toEqual([jan!.id, '2027-01-01', 'after_card_closing']);
+      expect(await ask('2027-01-10', null, 5)).toEqual([dec.id, '2026-12-01', 'date_in_cycle']);
+    });
+
+    it('a fatura seguinte já fechou antes de o ciclo dela começar: pula um ciclo', async () => {
+      const { jan, ask } = await salary(true);
+      expect(await ask('2027-01-26', 26, 5)).toEqual([jan!.id, '2027-01-01', 'after_card_closing']);
+      expect(await ask('2027-01-27', 26, 5)).toEqual([null, '2027-02-01', 'after_card_closing']);
+    });
+
+    it('sem o ciclo seguinte: cycle null com o mês dele', async () => {
+      const { ask } = await salary(false);
+      expect(await ask('2026-12-29', 28, 5)).toEqual([null, '2027-01-01', 'after_card_closing']);
+      expect(await ask('2027-01-27', 26, 5)).toEqual([null, '2027-02-01', 'after_card_closing']);
+      expect(await ask('2027-02-02', 26, 5)).toEqual([null, '2027-02-01', 'no_cycle_for_date']);
     });
   });
 

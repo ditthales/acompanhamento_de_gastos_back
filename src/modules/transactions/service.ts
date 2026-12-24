@@ -1,6 +1,6 @@
 // Regras de negócio. Recebe o `tx` da transação e chama o repositório.
 import type { Tx } from '../../db/tx.js';
-import { statementClosingDate, statementDueDate } from '../../lib/dates.js';
+import { statementDates } from '../../lib/dates.js';
 import { ApiError, businessRule, notFound } from '../../lib/errors.js';
 import { decodeCursor, encodeCursor } from '../../lib/cursor.js';
 import { replaceShares } from '../split-rules/shares.js';
@@ -270,12 +270,10 @@ async function ensureStatement(
   cycleId: string,
 ): Promise<void> {
   const cycle = (await findCycleWithNeighbors(tx, workspaceId, cycleId))!;
-  const closingDate = statementClosingDate(cycle, account);
   await insertStatement(tx, workspaceId, {
     accountId: account.id,
     cycleId,
-    closingDate,
-    dueDate: statementDueDate(closingDate, account),
+    ...statementDates(cycle, account),
   });
 }
 
