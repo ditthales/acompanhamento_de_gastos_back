@@ -5,6 +5,7 @@ import { buildTestApp, login } from '../helpers/app.js';
 import { asOwnerUnguarded, resetDb } from '../helpers/db.js';
 import {
   addMember,
+  makeAccount,
   makeCycle,
   makePerson,
   makeRegisteredUser,
@@ -34,6 +35,8 @@ interface Balances {
       occurred_on: string;
       amount_cents: number;
       share_cents: number;
+      installment_number: number | null;
+      installments_count: number | null;
     }[];
     settlements: { id: string; amount_cents: number; person_name: string }[];
   };
@@ -212,6 +215,45 @@ describe('GET {ws}/people/{id}/balances (BE-103)', () => {
     expect(body.cycles.map((c) => c.balance_cents)).toEqual([10000, -4000]);
   });
 
+  it('a parte numa prestação traz a parcela e o total do plano (BE-174)', async () => {
+    const { ana, ws, dec, parceira } = await setup();
+    const headers = await login(ana);
+    const card = await makeAccount(ws, { name: 'Inter', kind: 'credit_card', closing_day: 28 });
+    const created = await app.inject({
+      method: 'POST',
+      url: `/v1/workspaces/${ws.id}/installment-plans`,
+      headers,
+      payload: {
+        account_id: card.id,
+        description: 'Geladeira',
+        installment_amount_cents: 30000,
+        installments_count: 12,
+        first_reference_month: '2026-10-01',
+        shares: [{ person_id: parceira.id, amount_cents: 15000 }],
+      },
+    });
+    const { plan } = created.json<{ plan: { id: string } }>();
+    const shares = async () =>
+      (await get(ana, ws.id, parceira.id, `?cycle_id=${dec.id}`)).json<Balances>().detail!.shares;
+    expect(await shares()).toMatchObject([
+      {
+        description: 'Geladeira',
+        share_cents: 15000,
+        installment_number: 3,
+        installments_count: 12,
+      },
+    ]);
+
+    await app.inject({
+      method: 'PATCH',
+      url: `/v1/workspaces/${ws.id}/installment-plans/${plan.id}`,
+      headers,
+      payload: { installments_count: 10 },
+    });
+
+    expect(await shares()).toMatchObject([{ installment_number: 3, installments_count: 10 }]);
+  });
+
   it('detail do ciclo: partes e acertos; Σ share_cents = owed_cents', async () => {
     const { ana, ws, nov, dec, parceira, mae } = await setup();
     const jantar = await owe(ws, dec, parceira.id, 9600, {
@@ -236,6 +278,8 @@ describe('GET {ws}/people/{id}/balances (BE-103)', () => {
       occurred_on: '2026-12-05',
       amount_cents: 24000,
       share_cents: 9600,
+      installment_number: null,
+      installments_count: null,
     });
     const owed = body.cycles.find((c) => c.cycle_id === dec.id)!.owed_cents;
     expect(detail.shares.reduce((sum, s) => sum + s.share_cents, 0)).toBe(owed);
