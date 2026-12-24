@@ -15,6 +15,8 @@ interface GeneratedRow {
   day: number | null;
   /** Primeira parcela lançada na data da compra: essa data não acompanha o ciclo. */
   on_purchase_date: boolean;
+  /** Vencimento ajustado pelo usuário (BE-158): fica. */
+  custom_dates: boolean;
 }
 
 /** Lançamentos pendentes do ciclo que vieram de recorrente ou de parcelamento. */
@@ -24,7 +26,7 @@ async function listPendingGenerated(
   cycleId: string,
 ): Promise<GeneratedRow[]> {
   const { rows } = await tx.query<GeneratedRow>(
-    `SELECT t.id, t.occurred_on, t.due_date,
+    `SELECT t.id, t.occurred_on, t.due_date, t.custom_dates,
             CASE WHEN a.kind = 'credit_card' THEN NULL
                  WHEN t.recurring_template_id IS NOT NULL THEN r.day_of_month
                  ELSE a.due_day END AS day,
@@ -64,10 +66,12 @@ export async function realignDueDates(
   for (const t of await listPendingGenerated(tx, workspaceId, cycleId)) {
     const oldDue = t.day == null ? null : dayInCycle(before, t.day);
     const newDue = t.day == null ? null : dayInCycle(after, t.day);
-    const due = t.due_date === oldDue ? newDue : t.due_date;
+    const due = !t.custom_dates && t.due_date === oldDue ? newDue : t.due_date;
     // A geração põe a data no vencimento ou, sem ele, no início do ciclo; na parcela, sempre no início.
     let occurred = t.occurred_on;
-    if (!t.on_purchase_date) {
+    // No recorrente com vencimento ajustado, a data acompanhou o ajuste e fica também.
+    const adjusted = t.custom_dates && t.occurred_on === t.due_date;
+    if (!t.on_purchase_date && !adjusted) {
       if (oldDue != null && t.due_date === oldDue && t.occurred_on === oldDue) occurred = newDue!;
       else if (t.occurred_on === before.start_date) occurred = after.start_date;
     }

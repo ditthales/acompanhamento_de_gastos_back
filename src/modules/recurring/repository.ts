@@ -256,6 +256,10 @@ export interface PendingRecurringRow {
   id: string;
   cycle_start_date: IsoDate;
   cycle_end_date: IsoDate;
+  occurred_on: IsoDate;
+  due_date: IsoDate | null;
+  /** Vencimento ajustado pelo usuário (BE-158). */
+  custom_dates: boolean;
 }
 
 /**
@@ -269,7 +273,8 @@ export async function listPendingRecurringTransactions(
   templateId: string,
 ): Promise<PendingRecurringRow[]> {
   const { rows } = await tx.query<PendingRecurringRow>(
-    `SELECT t.id, c.start_date AS cycle_start_date, c.end_date AS cycle_end_date
+    `SELECT t.id, c.start_date AS cycle_start_date, c.end_date AS cycle_end_date,
+            t.occurred_on, t.due_date, t.custom_dates
        FROM transactions t
        JOIN cycles c ON c.workspace_id = t.workspace_id AND c.id = t.cycle_id
        LEFT JOIN accounts a ON a.workspace_id = t.workspace_id AND a.id = t.account_id
@@ -297,6 +302,7 @@ export interface RecurringTxUpdate {
   split_rule_id: string | null;
   occurred_on: IsoDate;
   due_date: IsoDate | null;
+  custom_dates: boolean;
 }
 
 export async function updateRecurringTransaction(
@@ -309,7 +315,7 @@ export async function updateRecurringTransaction(
     `UPDATE transactions
         SET type = $3::entry_type, description = $4, amount_cents = $5, account_id = $6,
             category_id = $7, counterparty_person_id = $8, split_rule_id = $9,
-            occurred_on = $10, due_date = $11
+            occurred_on = $10, due_date = $11, custom_dates = $12
       WHERE workspace_id = $1 AND id = $2`,
     [
       workspaceId,
@@ -323,6 +329,7 @@ export async function updateRecurringTransaction(
       f.split_rule_id,
       f.occurred_on,
       f.due_date,
+      f.custom_dates,
     ],
   );
 }

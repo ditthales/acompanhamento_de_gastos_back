@@ -142,7 +142,7 @@ export async function listTemplates(
  * ciclos. Com `apply_to_pending`, reescreve pelos dados finais do modelo os lançamentos dele ainda
  * pendentes em ciclos não fechados: tipo, descrição, valor, referências, vencimento (pelo
  * `day_of_month`; sem vencimento no cartão), `occurred_on = vencimento ?? início do ciclo` e
- * partes pela regra (BE-045). Os pagos não mudam.
+ * partes pela regra (BE-045). Os pagos não mudam, nem o vencimento ajustado à mão (BE-158).
  */
 export async function updateTemplate(
   tx: Tx,
@@ -181,10 +181,13 @@ export async function updateTemplate(
     for (const row of await listPendingRecurringTransactions(tx, workspaceId, templateId)) {
       const cycle = { start_date: row.cycle_start_date, end_date: row.cycle_end_date };
       // Cartão é pago pela fatura: o item não tem vencimento próprio (como em BE-094).
-      const dueDate: IsoDate | null =
+      const generated: IsoDate | null =
         next.day_of_month != null && account?.kind !== 'credit_card'
           ? dayInCycle(cycle, next.day_of_month)
           : null;
+      // A data que o usuário ajustou neste ciclo fica (BE-158).
+      const custom = row.custom_dates && account?.kind !== 'credit_card';
+      const dueDate = custom ? row.due_date : generated;
       await updateRecurringTransaction(tx, workspaceId, row.id, {
         type: next.type,
         description: next.description,
@@ -193,8 +196,9 @@ export async function updateTemplate(
         category_id: next.category_id,
         counterparty_person_id: next.counterparty_person_id,
         split_rule_id: next.split_rule_id,
-        occurred_on: dueDate ?? cycle.start_date,
+        occurred_on: custom ? row.occurred_on : (dueDate ?? cycle.start_date),
         due_date: dueDate,
+        custom_dates: custom,
       });
       await replaceShares(tx, workspaceId, row.id, next.amount_cents, next.split_rule_id);
       updated++;

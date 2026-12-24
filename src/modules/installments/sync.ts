@@ -72,6 +72,7 @@ export function desiredInstallment(
       plan.account_kind !== 'credit_card' && plan.account_due_day != null
         ? dayInCycle(cycle, plan.account_due_day)
         : null,
+    custom_dates: false,
   };
 }
 
@@ -83,7 +84,8 @@ const differs = (cur: InstallmentTxRow, want: InstallmentFields) =>
   cur.description !== want.description ||
   cur.amount_cents !== want.amount_cents ||
   cur.occurred_on !== want.occurred_on ||
-  cur.due_date !== want.due_date;
+  cur.due_date !== want.due_date ||
+  cur.custom_dates !== want.custom_dates;
 
 /**
  * Cria (e, em modo `sync`, atualiza e exclui) os lançamentos de parcela para cada par (plano não
@@ -96,7 +98,7 @@ const differs = (cur: InstallmentTxRow, want: InstallmentFields) =>
  *   índice único `(plano, número)`. Conta como `updated`.
  *
  * Idempotente (o índice `transactions_installment_once` também barra duplicata) e nunca toca
- * ciclo `closed`. O `occurred_on` que o usuário editou é preservado. As partes vêm da regra do
+ * ciclo `closed`. O `occurred_on` e o vencimento (BE-158) que o usuário editou são preservados. As partes vêm da regra do
  * plano (`replaceShares`, BE-045).
  */
 export async function syncInstallments(tx: Tx, args: SyncArgs): Promise<SyncResult> {
@@ -148,6 +150,11 @@ export async function syncInstallments(tx: Tx, args: SyncArgs): Promise<SyncResu
       }
       const want = desiredInstallment(plan, cycle, n);
       if (!generated(cycle, cur.occurred_on)) want.occurred_on = cur.occurred_on;
+      // Ajuste do usuário; no cartão não há vencimento próprio.
+      if (cur.custom_dates && plan.account_kind !== 'credit_card') {
+        want.due_date = cur.due_date;
+        want.custom_dates = true;
+      }
       if (cur.installment_number !== n) {
         toDelete.push(cur.id);
         toInsert.push({ fields: want, plan, recreated: true });

@@ -124,8 +124,11 @@ export const transactionRoutes: FastifyPluginCallback = (instance, _opts, done) 
           'precisam estar abertos ou planejados (`409 CYCLE_CLOSED`). Mudar valor, tipo ou regra ' +
           'recalcula as partes pela regra; partes manuais que ficam inválidas com o novo valor ' +
           'dão `422 shares_exceed_amount` (reenvie `shares`). `split_rule_id: null` com ' +
-          '`shares: []` deixa o gasto 100% meu. **Parcela:** só `notes` e `occurred_on`; o resto ' +
-          'é do parcelamento (`422 managed_by_installment_plan`). Referência já arquivada que não ' +
+          '`shares: []` deixa o gasto 100% meu. **Parcela:** só `notes`, `occurred_on` ' +
+          'e, fora do cartão, o vencimento; o resto é do parcelamento (`422 ' +
+          'managed_by_installment_plan`). Mudar o `due_date` de um lançamento de recorrente ou de ' +
+          'parcela vale só para ele (`custom_dates`): o cadastro e os outros ciclos não mudam, e ' +
+          'nenhum recálculo apaga a data. `custom_dates: false` volta à data do cadastro. Referência já arquivada que não ' +
           'mudou não dá erro. `paid_by_person_id` num lançamento de recorrente dá `422 ' +
           'paid_by_with_recurring`. Demais erros como no `POST`.',
         tags: ['transactions'],

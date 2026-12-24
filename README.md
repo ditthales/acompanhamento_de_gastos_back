@@ -261,7 +261,8 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   dia de fechamento fica com `closing_date` nulo. Código: `statementDates` em `src/lib/dates.ts` e
   `suggestCardCycle` em `src/modules/cycles/service.ts`. Mudar as datas de um ciclo recalcula os
   vencimentos pendentes que ele gerou, menos os que o usuário ajustou (BE-156, `realign.ts`). A fatura
-  de um ciclo pode ter datas próprias (`custom_dates`), que nenhum recálculo apaga (BE-157).
+  de um ciclo pode ter datas próprias (`custom_dates`), que nenhum recálculo apaga (BE-157), e o
+  mesmo vale para o vencimento de um recorrente ou de uma parcela fora do cartão (BE-158).
 
 ## Produção
 

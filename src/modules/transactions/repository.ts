@@ -15,6 +15,7 @@ export interface TransactionRow {
   amount_cents: number;
   occurred_on: IsoDate;
   due_date: IsoDate | null;
+  custom_dates: boolean;
   settled_at: Date | null;
   is_settled: boolean;
   counterparty_person_id: string | null;
@@ -122,7 +123,8 @@ function buildWhere(workspaceId: string, f: TransactionFilters) {
 /** Colunas do objeto Lançamento (menos as partes). */
 const COLUMNS = `
   t.id, t.cycle_id, t.type::text AS type, t.account_id, t.category_id, t.description,
-  t.amount_cents::int8 AS amount_cents, t.occurred_on, t.due_date, t.settled_at,
+  t.amount_cents::int8 AS amount_cents, t.occurred_on, t.due_date,
+  (SELECT x.custom_dates FROM transactions x WHERE x.id = t.id) AS custom_dates, t.settled_at,
   ${IS_SETTLED} AS is_settled, t.counterparty_person_id, t.paid_by_person_id,
   t.split_rule_id,
   t.my_amount_cents::int8 AS my_amount_cents, t.installment_plan_id, t.installment_number,
@@ -391,6 +393,7 @@ export interface TransactionForUpdateRow {
   amount_cents: number;
   occurred_on: IsoDate;
   due_date: IsoDate | null;
+  custom_dates: boolean;
   settled_at: Date | null;
   counterparty_person_id: string | null;
   paid_by_person_id: string | null;
@@ -408,7 +411,7 @@ export async function findTransactionForUpdate(
 ): Promise<TransactionForUpdateRow | undefined> {
   const { rows } = await tx.query<TransactionForUpdateRow>(
     `SELECT id, cycle_id, type::text AS type, account_id, category_id, description,
-            amount_cents::int8 AS amount_cents, occurred_on, due_date, settled_at,
+            amount_cents::int8 AS amount_cents, occurred_on, due_date, custom_dates, settled_at,
             counterparty_person_id, paid_by_person_id, split_rule_id, installment_plan_id,
             recurring_template_id, notes
        FROM transactions
@@ -424,14 +427,14 @@ export async function updateTransaction(
   tx: Tx,
   workspaceId: string,
   transactionId: string,
-  f: Omit<InsertTransactionFields, 'id'>,
+  f: Omit<InsertTransactionFields, 'id'> & { custom_dates: boolean },
 ): Promise<void> {
   await tx.query(
     `UPDATE transactions
         SET cycle_id = $3, type = $4::entry_type, account_id = $5, category_id = $6,
             description = $7, amount_cents = $8, occurred_on = $9, due_date = $10,
             settled_at = $11, counterparty_person_id = $12, split_rule_id = $13, notes = $14,
-            paid_by_person_id = $15
+            paid_by_person_id = $15, custom_dates = $16
       WHERE workspace_id = $1 AND id = $2`,
     [
       workspaceId,
@@ -449,8 +452,35 @@ export async function updateTransaction(
       f.split_rule_id,
       f.notes,
       f.paid_by_person_id,
+      f.custom_dates,
     ],
   );
+}
+
+/**
+ * Vencimento que o cadastro dá a um lançamento gerado (BE-158), com o ciclo e a conta que ele vai
+ * ter: o dia do recorrente ou, na parcela, o da conta. `day` nulo: sem dia, ou cartão.
+ */
+export async function findGeneratedDueDay(
+  tx: Tx,
+  workspaceId: string,
+  transactionId: string,
+  { cycleId, accountId }: { cycleId: string; accountId: string | null },
+): Promise<{ day: number | null; start_date: IsoDate; end_date: IsoDate }> {
+  const { rows } = await tx.query<{ day: number | null; start_date: IsoDate; end_date: IsoDate }>(
+    `SELECT CASE WHEN a.kind = 'credit_card' THEN NULL
+                 WHEN t.recurring_template_id IS NOT NULL THEN r.day_of_month
+                 ELSE a.due_day END AS day,
+            c.start_date, c.end_date
+       FROM transactions t
+       JOIN cycles c ON c.workspace_id = t.workspace_id AND c.id = $3
+       LEFT JOIN accounts a ON a.workspace_id = t.workspace_id AND a.id = $4
+       LEFT JOIN recurring_templates r
+              ON r.workspace_id = t.workspace_id AND r.id = t.recurring_template_id
+      WHERE t.workspace_id = $1 AND t.id = $2`,
+    [workspaceId, transactionId, cycleId, accountId],
+  );
+  return rows[0]!;
 }
 
 /** Partes gravadas de um lançamento, como entrada de `validateManualShares` (BE-073). */

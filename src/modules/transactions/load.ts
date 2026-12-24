@@ -24,6 +24,7 @@ export async function loadTransactions(tx: Tx, rows: TransactionRow[]): Promise<
     amount_cents: r.amount_cents,
     occurred_on: r.occurred_on,
     due_date: r.due_date,
+    custom_dates: r.custom_dates,
     settled_at: r.settled_at ? r.settled_at.toISOString() : null,
     is_settled: r.is_settled,
     counterparty_person_id: r.counterparty_person_id,

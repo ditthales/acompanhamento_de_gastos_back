@@ -223,6 +223,8 @@ export interface ChecklistItemRow extends Omit<PendingItemRow, 'item_kind'> {
     | 'goal_withdrawal';
   is_settled: boolean;
   account_id: string | null;
+  /** Data ajustada neste ciclo (BE-157, BE-158). */
+  custom_dates: boolean;
   settled_amount_cents: number | null;
   statement_status: StatementStatusValue | null;
   category_id: string | null;
@@ -253,6 +255,7 @@ export async function listChecklistItems(
             k.amount_cents::int8 AS amount_cents, k.pending_cents::int8 AS pending_cents,
             k.is_settled,
             COALESCE(s.account_id, t.account_id) AS account_id,
+            COALESCE(d.custom_dates, t.custom_dates, false) AS custom_dates,
             s.settled_amount_cents, s.status AS statement_status,
             t.category_id,
             e.owed_cents::int8 AS owed_cents, e.settled_cents::int8 AS settled_cents,
@@ -262,6 +265,7 @@ export async function listChecklistItems(
             g.planned_cents, g.deposited_cents
        FROM cycle_checklist k
        LEFT JOIN statement_totals s ON k.item_kind = 'statement' AND s.id = k.item_id
+       LEFT JOIN account_statements d ON k.item_kind = 'statement' AND d.id = k.item_id
        LEFT JOIN transactions t ON k.item_kind = 'transaction' AND t.id = k.item_id
        LEFT JOIN person_cycle_expected e
               ON k.item_kind IN ('receivable', 'payable') AND e.workspace_id = k.workspace_id
