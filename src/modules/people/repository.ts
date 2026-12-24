@@ -205,6 +205,9 @@ export interface PersonShareRow {
   occurred_on: IsoDate;
   amount_cents: number;
   share_cents: number;
+  /** Parcela e total do plano (BE-174); nulos quando não é prestação. */
+  installment_number: number | null;
+  installments_count: number | null;
 }
 
 export async function listPersonCycleShares(
@@ -215,10 +218,12 @@ export async function listPersonCycleShares(
 ): Promise<PersonShareRow[]> {
   const { rows } = await tx.query<PersonShareRow>(
     `SELECT t.id AS transaction_id, t.description, t.occurred_on,
-            t.amount_cents::int8 AS amount_cents, sh.amount_cents::int8 AS share_cents
+            t.amount_cents::int8 AS amount_cents, sh.amount_cents::int8 AS share_cents,
+            t.installment_number, p.installments_count::int AS installments_count
        FROM transaction_shares sh
        JOIN transactions t ON t.id = sh.transaction_id AND t.deleted_at IS NULL
                           AND t.paid_by_person_id IS NULL
+       LEFT JOIN installment_plans p ON p.id = t.installment_plan_id
       WHERE sh.workspace_id = $1 AND sh.person_id = $2 AND t.cycle_id = $3
       ORDER BY t.occurred_on, t.created_at, t.id`,
     [workspaceId, personId, cycleId],

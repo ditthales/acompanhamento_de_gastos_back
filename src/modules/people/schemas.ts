@@ -272,6 +272,12 @@ export const PersonBalances = z
               occurred_on: date,
               amount_cents: int.describe('Valor cheio do lançamento.'),
               share_cents: int.describe('A parte dela.'),
+              installment_number: int
+                .nullable()
+                .describe('Número da parcela; `null` quando não é prestação.'),
+              installments_count: int
+                .nullable()
+                .describe('Total de parcelas do plano, para mostrar `3 de 12`.'),
             }),
           )
           .describe(
@@ -372,6 +378,8 @@ export const PersonBalances = z
               occurred_on: '2026-12-12',
               amount_cents: 24000,
               share_cents: 9600,
+              installment_number: null,
+              installments_count: null,
             },
           ],
           settlements: [],
