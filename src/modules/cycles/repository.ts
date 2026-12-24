@@ -228,6 +228,9 @@ export interface ChecklistItemRow extends Omit<PendingItemRow, 'item_kind'> {
   account_id: string | null;
   /** Data ajustada neste ciclo (BE-157, BE-158). */
   custom_dates: boolean;
+  /** Valor de um recorrente ajustado neste ciclo (BE-173). */
+  custom_amount: boolean;
+  recurring_template_id: string | null;
   settled_amount_cents: number | null;
   statement_status: StatementStatusValue | null;
   category_id: string | null;
@@ -262,7 +265,7 @@ export async function listChecklistItems(
             COALESCE(s.account_id, t.account_id) AS account_id,
             COALESCE(d.custom_dates, t.custom_dates, false) AS custom_dates,
             s.settled_amount_cents, s.status AS statement_status,
-            t.category_id,
+            t.category_id, COALESCE(t.custom_amount, false) AS custom_amount, t.recurring_template_id,
             e.owed_cents::int8 AS owed_cents, e.settled_cents::int8 AS settled_cents,
             e.agreed_cents, COALESCE(s.carried_in_cents, e.carried_in_cents)::int8 AS carried_in_cents,
             s.carried_out_cents,

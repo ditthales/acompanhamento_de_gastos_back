@@ -184,6 +184,8 @@ describe('GET {ws}/cycles/{id}/checklist (BE-059)', () => {
           account_id: s.itau.id,
           category_id: s.moradia.id,
           custom_dates: false,
+          recurring_template_id: null,
+          custom_amount: false,
         },
       ],
       incomes: [
@@ -214,6 +216,8 @@ describe('GET {ws}/cycles/{id}/checklist (BE-059)', () => {
           account_id: s.itau.id,
           category_id: s.salario.id,
           custom_dates: false,
+          recurring_template_id: null,
+          custom_amount: false,
         },
       ],
     });

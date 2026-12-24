@@ -297,6 +297,13 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   tabelas `installment_plan_shares` e `recurring_template_shares` (migração `029`) e
   `src/modules/split-rules/manual-shares.ts`.
 
+- **D-022 · O valor ajustado num ciclo não é apagado pela edição do recorrente (BE-173).** A conta de
+  luz se repete, e o valor não. Mudar o valor ou a divisão do lançamento de um recorrente vale só
+  naquele ciclo e liga `custom_amount`, como `custom_dates` faz com o vencimento (BE-158). Editar o
+  recorrente com `apply_to_pending` mantém o valor e a divisão ajustados e atualiza o resto; trocar
+  entre despesa e receita desfaz o ajuste. `custom_amount: false` volta ao valor e à divisão atuais do
+  cadastro. Muda BE-059, BE-073 e BE-092. Migração `030`.
+
 ## Produção
 
 O passo a passo do servidor está em [`deploy/README.md`](deploy/README.md) (M10).
