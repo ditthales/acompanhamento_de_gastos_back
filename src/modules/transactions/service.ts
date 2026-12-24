@@ -14,6 +14,7 @@ import {
   ruleSharePeople,
   validateManualShares,
   validatePaidBy,
+  rejectIncomeOnCard,
   validateRefs,
 } from './refs.js';
 import {
@@ -169,7 +170,7 @@ async function normalizePayer(
  * `POST {ws}/transactions` (BE-071): lança uma despesa, receita ou estorno, numa transação:
  *
  * 1. ciclo (informado ou sugerido) e a guarda de ciclo fechado (`409 CYCLE_CLOSED`);
- * 2. referências (`validateRefs`);
+ * 2. referências (`validateRefs`) e receita fora de cartão (`rejectIncomeOnCard`, BE-159);
  * 3. divisão: `split_rule_id` e `shares` juntos → `split_and_shares`; receita dividida →
  *    `income_cannot_be_split`; partes manuais (`validateManualShares`);
  * 4. pagamento: no cartão, `settled_at` sempre nulo (`settled: true` →
@@ -196,6 +197,7 @@ export async function createTransaction(
     paid_by_person_id: payerId,
     split_rule_id: input.split_rule_id ?? null,
   });
+  rejectIncomeOnCard(input.type, account);
 
   if (input.split_rule_id && input.shares) {
     throw businessRule('split_and_shares', { field: 'shares' });
@@ -338,7 +340,8 @@ async function generatedDates(
  *    (`422 managed_by_installment_plan`, com `fields`).
  * 2. O ciclo atual e o de destino aceitam escrita (`409 CYCLE_CLOSED`).
  * 3. Estado final = atual + corpo; receita com valor negativo dá `400`.
- * 4. Referências do estado final (`archived_reference` só nos campos alterados).
+ * 4. Referências do estado final (`archived_reference` só nos campos alterados). Virar receita em
+ *    cartão dá `422 income_on_credit_card` (BE-159).
  * 5. Divisão: as regras de BE-071 no estado final. `shares` sem `split_rule_id` substitui a regra;
  *    tirar a regra sem mandar `shares` deixa 100% meu. Partes manuais que ficam inválidas com o
  *    novo valor dão `422 shares_exceed_amount` (o cliente reenvia `shares`).
@@ -416,6 +419,10 @@ export async function updateTransaction(
     },
     changed,
   );
+  // Só se a mudança é essa: receita antiga em cartão, de ciclo reaberto, continua editável na nota.
+  if (next.type !== cur.type || next.account_id !== cur.account_id) {
+    rejectIncomeOnCard(next.type, account);
+  }
 
   if (input.split_rule_id && input.shares?.length) {
     throw businessRule('split_and_shares', { field: 'shares' });

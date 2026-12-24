@@ -91,7 +91,8 @@ export const transactionRoutes: FastifyPluginCallback = (instance, _opts, done) 
           '`archived_reference`, `split_and_shares`, `income_cannot_be_split`, ' +
           '`person_archived`, `self_in_shares`, `share_sign`, `shares_exceed_amount`, ' +
           '`paid_by_requires_expense`, `paid_by_with_account`, `paid_by_always_settled`, ' +
-          '`third_party_share`.',
+          '`third_party_share`, `income_on_credit_card` (receita não fica em cartão; estorno é ' +
+          'despesa negativa).',
         tags: ['transactions'],
         params: WsParams,
         body: CreateTransactionBody,
