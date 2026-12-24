@@ -17,6 +17,7 @@ interface Statement {
   account_name: string;
   closing_date: string | null;
   due_date: string | null;
+  custom_dates: boolean;
   amount_cents: number;
   transactions_count: number;
   settled_at: string | null;
@@ -123,6 +124,7 @@ describe('GET {ws}/cycles/{id}/statements (BE-061)', () => {
         account_name: 'Inter',
         closing_date: '2027-01-03',
         due_date: '2027-01-10',
+        custom_dates: false,
         amount_cents: 412350,
         transactions_count: 3,
         settled_at: null,
@@ -138,6 +140,7 @@ describe('GET {ws}/cycles/{id}/statements (BE-061)', () => {
         account_name: 'Nubank',
         closing_date: '2027-01-03',
         due_date: '2027-01-10',
+        custom_dates: false,
         amount_cents: 0,
         transactions_count: 0,
         settled_at: null,
@@ -153,6 +156,7 @@ describe('GET {ws}/cycles/{id}/statements (BE-061)', () => {
         account_name: 'C6',
         closing_date: '2027-01-03',
         due_date: '2027-01-10',
+        custom_dates: false,
         amount_cents: 41000,
         transactions_count: 1,
         settled_at: '2027-01-08T12:00:00.000Z',

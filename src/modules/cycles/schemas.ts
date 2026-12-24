@@ -984,6 +984,9 @@ export const Statement = z
       .nullable()
       .describe('Fechamento da fatura; `null` se o cartão não tem dia de fechamento.'),
     due_date: date.nullable().describe('Vencimento da fatura, dentro do ciclo.'),
+    custom_dates: z
+      .boolean()
+      .describe('As datas foram ajustadas à mão neste ciclo: nenhum recálculo mexe nelas.'),
     amount_cents: z
       .number()
       .int()
@@ -1019,6 +1022,7 @@ export const Statement = z
         account_name: 'Inter',
         closing_date: '2027-01-03',
         due_date: '2027-01-10',
+        custom_dates: false,
         amount_cents: 412350,
         transactions_count: 38,
         settled_at: null,
@@ -1034,6 +1038,7 @@ export const Statement = z
         account_name: 'Nubank',
         closing_date: '2026-12-03',
         due_date: '2026-12-10',
+        custom_dates: false,
         amount_cents: 15000,
         transactions_count: 2,
         settled_at: '2026-12-10T12:00:00Z',
@@ -1078,6 +1083,31 @@ export const SettleStatementBody = z
   });
 
 export type SettleStatementInput = z.output<typeof SettleStatementBody>;
+
+/** Corpo de `PATCH {ws}/statements/{id}` (BE-157). */
+export const UpdateStatementBody = z
+  .strictObject({
+    closing_date: date.optional().describe('Fechamento desta fatura.'),
+    due_date: date
+      .optional()
+      .describe('Vencimento desta fatura, depois do fechamento. Pode passar do fim do ciclo.'),
+    custom_dates: z
+      .literal(false, { error: () => 'must be false' })
+      .optional()
+      .describe('`false`, sozinho: descarta o ajuste e volta às datas do cartão.'),
+  })
+  .refine(
+    (b) =>
+      b.custom_dates === undefined || (b.closing_date === undefined && b.due_date === undefined),
+    { path: ['custom_dates'], error: 'must be sent alone' },
+  )
+  .meta({
+    id: 'UpdateStatement',
+    description: 'Datas de uma fatura só neste ciclo. Os dias do cartão não mudam.',
+    examples: [{ due_date: '2027-01-11' }, { custom_dates: false }],
+  });
+
+export type UpdateStatementInput = z.output<typeof UpdateStatementBody>;
 
 /**
  * De onde vem o saldo de uma pessoa num ciclo (BE-115), igual em `people-balances` e no extrato.
