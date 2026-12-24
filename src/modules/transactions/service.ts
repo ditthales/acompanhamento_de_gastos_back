@@ -486,7 +486,11 @@ export async function updateTransaction(
       throw businessRule('settle_statement_instead', { field: 'settled' });
     settledAt = null;
   } else if (input.settled !== undefined) {
-    settledAt = input.settled ? (cur.settled_at ?? new Date()) : null;
+    // Já acertado na conta da pessoa (BE-168): marcar de novo contaria o dinheiro duas vezes.
+    settledAt =
+      input.settled && !(await settledByPerson(tx, workspaceId, cur))
+        ? (cur.settled_at ?? new Date())
+        : null;
   } else if (wasCard || cur.paid_by_person_id) {
     // O pagamento de antes não dependia de mim: vale a regra de quem nasce agora.
     settledAt = next.due_date ? null : (cur.settled_at ?? new Date());
@@ -539,7 +543,8 @@ export async function deleteTransaction(
 /**
  * `POST {ws}/transactions/{id}/settle` (BE-075): o `pg` de uma conta avulsa ou receita. No cartão,
  * quem é paga é a fatura: `422 settle_statement_instead` com o `statement_id` (ou `null`). Já
- * pago: `200` sem mudança. Ciclo fechado: `409 CYCLE_CLOSED`.
+ * pago, ou já acertado na conta da pessoa (BE-168): `200` sem mudança. Ciclo fechado:
+ * `409 CYCLE_CLOSED`.
  */
 export async function settleTransaction(
   tx: Tx,
@@ -551,7 +556,7 @@ export async function settleTransaction(
   if (!cur) throw notFound();
   await rejectCreditCard(tx, workspaceId, cur);
   await assertCycleWritable(tx, workspaceId, cur.cycle_id);
-  if (!cur.settled_at) {
+  if (!cur.settled_at && !(await settledByPerson(tx, workspaceId, cur))) {
     await setTransactionSettledAt(tx, workspaceId, transactionId, input?.settled_at ?? new Date());
   }
   return (await loadTransaction(tx, workspaceId, transactionId))!;
@@ -561,6 +566,7 @@ export async function settleTransaction(
  * `DELETE {ws}/transactions/{id}/settle` (BE-076): desfaz o `pg`. Cartão: `422
  * settle_statement_instead` (quem é paga é a fatura). Já pendente: `200` sem mudança. Ciclo
  * fechado: `409 CYCLE_CLOSED`. Pago por outra pessoa: `422 paid_by_always_settled` (BE-111).
+ * Acertado na conta da pessoa: `422 settled_with_person` (BE-168), porque o que se desfaz é o acerto.
  */
 export async function unsettleTransaction(
   tx: Tx,
@@ -572,8 +578,19 @@ export async function unsettleTransaction(
   await rejectCreditCard(tx, workspaceId, cur);
   await assertCycleWritable(tx, workspaceId, cur.cycle_id);
   if (cur.paid_by_person_id) throw businessRule('paid_by_always_settled');
+  if (await settledByPerson(tx, workspaceId, cur)) throw businessRule('settled_with_person');
   if (cur.settled_at) await setTransactionSettledAt(tx, workspaceId, transactionId, null);
   return (await loadTransaction(tx, workspaceId, transactionId))!;
+}
+
+/** Sem `pg` próprio, mas quitado porque a conta da pessoa no ciclo está zerada (BE-168). */
+async function settledByPerson(
+  tx: Tx,
+  workspaceId: string,
+  t: Pick<TransactionForUpdateRow, 'id' | 'settled_at' | 'counterparty_person_id'>,
+): Promise<boolean> {
+  if (t.settled_at || !t.counterparty_person_id) return false;
+  return (await loadTransaction(tx, workspaceId, t.id))!.is_settled;
 }
 
 /** Lançamento no cartão não se paga sozinho: `422 settle_statement_instead`, com a fatura. */

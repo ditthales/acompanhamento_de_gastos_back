@@ -108,7 +108,9 @@ describe('PUT e DELETE {ws}/cycles/{id}/people/{personId}/agreement (BE-114)', (
       incomes: Item[];
       expenses: Item[];
     }>();
-    const found = [...list.incomes, ...list.expenses].find((i) => i.item_id === s.lais.id);
+    // Quem pagou a mais tem dois itens: o recebido, quitado, e o que eu devo.
+    const items = [...list.expenses, ...list.incomes].filter((i) => i.item_id === s.lais.id);
+    const found = items.find((i) => !i.is_settled) ?? items[0];
     const summary = (await call(s, 'GET', `/cycles/${cycle.id}/summary`)).json<{
       projected_balance_cents: number;
     }>();
@@ -151,14 +153,14 @@ describe('PUT e DELETE {ws}/cycles/{id}/people/{personId}/agreement (BE-114)', (
 
     await receive(s, s.nov, 140000);
     expect(await item(s, s.nov)).toMatchObject({
-      amount_cents: 90000,
+      amount_cents: 230000,
       pending_cents: 0,
       is_settled: true,
     });
     expect(await item(s, s.dec)).toMatchObject({ ...dec, forecast_in_cents: 90000 });
 
     await close(s, s.nov);
-    expect(await item(s, s.nov)).toMatchObject({ amount_cents: 0, pending_cents: 0 });
+    expect(await item(s, s.nov)).toMatchObject({ amount_cents: 140000, pending_cents: 0 });
     expect(await item(s, s.dec)).toMatchObject({
       ...dec,
       forecast_in_cents: 0,
@@ -171,7 +173,7 @@ describe('PUT e DELETE {ws}/cycles/{id}/people/{personId}/agreement (BE-114)', (
     await agree(s, s.nov, 140000);
     await receive(s, s.nov, 50000);
 
-    expect(await item(s, s.nov)).toMatchObject({ amount_cents: 180000, pending_cents: 90000 });
+    expect(await item(s, s.nov)).toMatchObject({ amount_cents: 230000, pending_cents: 90000 });
     expect(await item(s, s.dec)).toMatchObject({ pending_cents: 90000, forecast_in_cents: 90000 });
   });
 
@@ -180,7 +182,7 @@ describe('PUT e DELETE {ws}/cycles/{id}/people/{personId}/agreement (BE-114)', (
     await agree(s, s.nov, 140000);
     await receive(s, s.nov, 200000);
 
-    expect(await item(s, s.nov)).toMatchObject({ amount_cents: 30000, pending_cents: 0 });
+    expect(await item(s, s.nov)).toMatchObject({ amount_cents: 230000, pending_cents: 0 });
     expect(await item(s, s.dec)).toMatchObject({ pending_cents: 30000 });
   });
 

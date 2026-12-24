@@ -154,6 +154,8 @@ describe('GET {ws}/people/{id}/balances (BE-103)', () => {
         status: 'open',
         owed_cents: 68210,
         settled_cents: 20000,
+        received_cents: 20000,
+        paid_cents: 0,
         balance_cents: 48210,
         i_owe_cents: 0,
         carried_in_cents: 0,
@@ -169,6 +171,8 @@ describe('GET {ws}/people/{id}/balances (BE-103)', () => {
         status: 'closed',
         owed_cents: 91000,
         settled_cents: 41000,
+        received_cents: 41000,
+        paid_cents: 0,
         balance_cents: 50000,
         i_owe_cents: 0,
         carried_in_cents: 0,
@@ -247,6 +251,8 @@ describe('GET {ws}/people/{id}/balances (BE-103)', () => {
       shares: [],
       settlements: [],
       paid_by_person: [],
+      incomes: [],
+      expenses: [],
       carryovers: [],
     });
   });
