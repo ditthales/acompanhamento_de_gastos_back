@@ -129,7 +129,10 @@ export const transactionRoutes: FastifyPluginCallback = (instance, _opts, done) 
           'e, fora do cartão, o vencimento; o resto é do parcelamento (`422 ' +
           'managed_by_installment_plan`). Mudar o `due_date` de um lançamento de recorrente ou de ' +
           'parcela vale só para ele (`custom_dates`): o cadastro e os outros ciclos não mudam, e ' +
-          'nenhum recálculo apaga a data. `custom_dates: false` volta à data do cadastro. Referência já arquivada que não ' +
+          'nenhum recálculo apaga a data. `custom_dates: false` volta à data do cadastro. ' +
+          'Mudar o valor ou a divisão de um lançamento de recorrente também vale só para ele ' +
+          '(`custom_amount`), e a edição do recorrente mantém o ajuste; `custom_amount: false` ' +
+          'volta ao valor e à divisão do cadastro. Referência já arquivada que não ' +
           'mudou não dá erro. `paid_by_person_id` num lançamento de recorrente dá `422 ' +
           'paid_by_with_recurring`. Demais erros como no `POST`.',
         tags: ['transactions'],

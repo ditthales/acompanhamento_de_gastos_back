@@ -5,6 +5,7 @@ import type { Tx } from '../../db/tx.js';
 import { buildPatch } from '../../db/patch.js';
 import type { IsoDate } from '../../lib/dates.js';
 import { statementPaid } from '../shared/statements.js';
+import { manualSharesColumn, type ManualShareRow } from '../split-rules/manual-shares.js';
 
 /** Modelo recorrente que deve gerar lançamento no ciclo, com as datas do ciclo (BE-094). */
 export interface TemplateToApplyRow {
@@ -17,6 +18,7 @@ export interface TemplateToApplyRow {
   category_id: string | null;
   counterparty_person_id: string | null;
   split_rule_id: string | null;
+  shares: ManualShareRow[];
   day_of_month: number | null;
   cycle_start_date: IsoDate;
   cycle_end_date: IsoDate;
@@ -36,7 +38,8 @@ export async function listTemplatesToApply(
   const { rows } = await tx.query<TemplateToApplyRow>(
     `SELECT r.id, r.type::text AS type, r.description, r.amount_cents, r.account_id,
             a.kind::text AS account_kind, r.category_id, r.counterparty_person_id,
-            r.split_rule_id, r.day_of_month,
+            r.split_rule_id, ${manualSharesColumn('recurring_template_shares', 'r.id')},
+            r.day_of_month,
             c.start_date AS cycle_start_date, c.end_date AS cycle_end_date
        FROM recurring_templates r
        JOIN cycles c ON c.workspace_id = r.workspace_id AND c.id = $2
@@ -116,6 +119,7 @@ export interface TemplateRow {
   category_id: string | null;
   counterparty_person_id: string | null;
   split_rule_id: string | null;
+  shares: ManualShareRow[];
   day_of_month: number | null;
   starts_on_month: IsoDate;
   ends_on_month: IsoDate | null;
@@ -124,7 +128,8 @@ export interface TemplateRow {
 
 const TEMPLATE_COLUMNS = `id, type::text AS type, description, amount_cents::int8 AS amount_cents,
        account_id, category_id, counterparty_person_id, split_rule_id,
-       day_of_month::int AS day_of_month, starts_on_month, ends_on_month, archived_at`;
+       day_of_month::int AS day_of_month, starts_on_month, ends_on_month, archived_at,
+       ${manualSharesColumn('recurring_template_shares', 'recurring_templates.id')}`;
 
 /** Um modelo do workspace (arquivado ou não). `forUpdate` trava a linha. */
 export async function findTemplate(
@@ -260,6 +265,11 @@ export interface PendingRecurringRow {
   due_date: IsoDate | null;
   /** Vencimento ajustado pelo usuário (BE-158). */
   custom_dates: boolean;
+  type: 'expense' | 'income';
+  amount_cents: number;
+  split_rule_id: string | null;
+  /** Valor ou divisão ajustados pelo usuário (BE-173). */
+  custom_amount: boolean;
 }
 
 /**
@@ -274,7 +284,8 @@ export async function listPendingRecurringTransactions(
 ): Promise<PendingRecurringRow[]> {
   const { rows } = await tx.query<PendingRecurringRow>(
     `SELECT t.id, c.start_date AS cycle_start_date, c.end_date AS cycle_end_date,
-            t.occurred_on, t.due_date, t.custom_dates
+            t.occurred_on, t.due_date, t.custom_dates, t.type::text AS type,
+            t.amount_cents::int8 AS amount_cents, t.split_rule_id, t.custom_amount
        FROM transactions t
        JOIN cycles c ON c.workspace_id = t.workspace_id AND c.id = t.cycle_id
        LEFT JOIN accounts a ON a.workspace_id = t.workspace_id AND a.id = t.account_id
@@ -303,6 +314,7 @@ export interface RecurringTxUpdate {
   occurred_on: IsoDate;
   due_date: IsoDate | null;
   custom_dates: boolean;
+  custom_amount: boolean;
 }
 
 export async function updateRecurringTransaction(
@@ -315,7 +327,7 @@ export async function updateRecurringTransaction(
     `UPDATE transactions
         SET type = $3::entry_type, description = $4, amount_cents = $5, account_id = $6,
             category_id = $7, counterparty_person_id = $8, split_rule_id = $9,
-            occurred_on = $10, due_date = $11, custom_dates = $12
+            occurred_on = $10, due_date = $11, custom_dates = $12, custom_amount = $13
       WHERE workspace_id = $1 AND id = $2`,
     [
       workspaceId,
@@ -330,6 +342,7 @@ export async function updateRecurringTransaction(
       f.occurred_on,
       f.due_date,
       f.custom_dates,
+      f.custom_amount,
     ],
   );
 }

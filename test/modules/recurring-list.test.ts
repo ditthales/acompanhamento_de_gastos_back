@@ -115,6 +115,7 @@ describe('GET {ws}/recurring-templates (BE-090)', () => {
       category_id: null,
       counterparty_person_id: null,
       split_rule_id: null,
+      shares: [],
       day_of_month: 10,
       starts_on_month: '2026-01-01',
       ends_on_month: null,

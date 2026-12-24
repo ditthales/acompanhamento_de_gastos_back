@@ -1,6 +1,7 @@
 // Schemas Zod de entrada e saída: fonte única para validação, tipos e OpenAPI.
 import { z } from 'zod';
 import { boolQuery, date, month, positiveCents, uuid } from '../../lib/schemas.js';
+import { noRepeatedPerson, Share, ShareInput } from '../transactions/schemas.js';
 
 const int = z.number().int();
 const timestamp = z.iso.datetime({ offset: true });
@@ -18,6 +19,9 @@ export const RecurringTemplate = z
       .nullable()
       .describe('Quem me paga a receita ou recebe a despesa; o valor entra na conta dela.'),
     split_rule_id: uuid.nullable(),
+    shares: z
+      .array(Share)
+      .describe('Partes manuais das outras pessoas, por nome. Vazio com regra ou 100% meu.'),
     day_of_month: int.nullable().describe('Dia de vencimento ou de recebimento (1 a 31).'),
     starts_on_month: date.describe('Primeiro mês (dia 1).'),
     ends_on_month: date.nullable().describe('Último mês (dia 1); `null` = sem fim.'),
@@ -41,6 +45,7 @@ export const RecurringTemplate = z
         category_id: 'd3000000-0000-4000-8000-000000000002',
         counterparty_person_id: null,
         split_rule_id: null,
+        shares: [],
         day_of_month: 10,
         starts_on_month: '2026-01-01',
         ends_on_month: null,
@@ -75,6 +80,14 @@ const fields = {
     .nullable()
     .optional()
     .describe('Regra ativa. Receita não é dividida (`422 income_cannot_be_split`).'),
+  shares: z
+    .array(ShareInput)
+    .max(10, 'must have at most 10 items')
+    .optional()
+    .describe(
+      'Partes manuais das outras pessoas em cada lançamento (o resto é meu). Exclusivo com ' +
+        '`split_rule_id`. No `PATCH`, substituem a regra e as partes atuais; `[]`: 100% meu.',
+    ),
   day_of_month: z
     .number({ error: () => 'must be an integer between 1 and 31' })
     .int('must be an integer between 1 and 31')
@@ -120,6 +133,7 @@ export const CreateRecurringTemplateBody = z
       ),
   })
   .superRefine(endsAfterStart)
+  .superRefine((t, ctx) => noRepeatedPerson(t.shares, ctx))
   .meta({
     examples: [
       {
@@ -196,6 +210,7 @@ export const UpdateRecurringTemplateBody = z
     category_id: fields.category_id,
     counterparty_person_id: fields.counterparty_person_id,
     split_rule_id: fields.split_rule_id,
+    shares: fields.shares,
     day_of_month: fields.day_of_month,
     starts_on_month: fields.starts_on_month.optional(),
     ends_on_month: fields.ends_on_month,
@@ -212,12 +227,14 @@ export const UpdateRecurringTemplateBody = z
       ),
   })
   .superRefine(endsAfterStart)
+  .superRefine((t, ctx) => noRepeatedPerson(t.shares, ctx))
   .meta({
     id: 'UpdateRecurringTemplate',
     description: 'Edita um modelo recorrente. Só os campos enviados mudam.',
     examples: [
       { amount_cents: 70000 },
       { amount_cents: 70000, apply_to_pending: true },
+      { shares: [{ person_id: 'a1000000-0000-4000-8000-000000000002', amount_cents: 8000 }] },
       { archived: false },
     ],
   });

@@ -58,7 +58,7 @@ export const recurringRoutes: FastifyPluginCallback = (instance, _opts, done) =>
           'cartão). Referências como em `POST {ws}/transactions`. `ends_on_month` antes do ' +
           'início dá `400`. Erros de negócio em `422 BUSINESS_RULE`: `income_cannot_be_split`, ' +
           '`archived_reference`, `category_scope_mismatch`, `income_on_credit_card` (receita não ' +
-          'fica em cartão).',
+          'fica em cartão) e os da divisão manual (`shares`), como no lançamento.',
         tags: ['recurring'],
         params: WsParams,
         body: CreateRecurringTemplateBody,
@@ -94,7 +94,8 @@ export const recurringRoutes: FastifyPluginCallback = (instance, _opts, done) =>
           '(`updated_transactions`). `archived: false` desarquiva. Validações como na criação, ' +
           'sobre o resultado: `ends_on_month` antes do início dá `400`; erros de negócio em ' +
           '`422 BUSINESS_RULE`: `income_cannot_be_split`, `archived_reference` (só nas ' +
-          'referências alteradas), `category_scope_mismatch`, `income_on_credit_card`.',
+          'referências alteradas), `category_scope_mismatch`, `income_on_credit_card` e ' +
+          '`shares_exceed_amount` (valor novo menor que as partes: reenvie `shares`).',
         tags: ['recurring'],
         params: WsIdParams,
         body: UpdateRecurringTemplateBody,

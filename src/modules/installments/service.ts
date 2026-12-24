@@ -3,6 +3,7 @@ import type { Tx } from '../../db/tx.js';
 import { addMonths, monthsBetween, type IsoDate } from '../../lib/dates.js';
 import { businessRule, notFound } from '../../lib/errors.js';
 import { currentReferenceMonth } from '../cycles/repository.js';
+import { resolveManualSplit, saveManualShares } from '../split-rules/manual-shares.js';
 import { validateRefs } from '../transactions/refs.js';
 import {
   cancelPlan as cancelPlanRow,
@@ -49,6 +50,7 @@ export function toPlanBody(row: PlanRow, referenceMonth: IsoDate): InstallmentPl
     account_name: row.account_name,
     category_id: row.category_id,
     split_rule_id: row.split_rule_id,
+    shares: row.shares,
     installment_amount_cents: row.installment_amount_cents,
     first_installment_amount_cents: row.first_installment_amount_cents,
     installments_count: row.installments_count,
@@ -93,13 +95,15 @@ export async function createPlan(
   });
   const firstMonth = resolveFirstMonth(input);
 
+  const split = await resolveManualSplit(tx, workspaceId, amounts.installment_amount_cents, input);
+
   // A conta arquivada tem um `issue` próprio; as demais referências seguem BE-071.
   const refs = {
     type: 'expense' as const,
     account_id: input.account_id,
     category_id: input.category_id ?? null,
     counterparty_person_id: null,
-    split_rule_id: input.split_rule_id ?? null,
+    split_rule_id: split.split_rule_id,
   };
   const account = await validateRefs(
     tx,
@@ -120,6 +124,7 @@ export async function createPlan(
     first_reference_month: firstMonth,
     purchase_date: input.purchase_date ?? null,
   });
+  await saveManualShares(tx, 'installment_plan_shares', workspaceId, id, split.shares);
   const { created } = await syncInstallments(tx, { wsId: workspaceId, planId: id });
 
   const row = (await findPlan(tx, workspaceId, id))!;
@@ -276,6 +281,13 @@ function resolvePatchAmounts(
   };
 }
 
+/** Partes manuais como texto, sem depender da ordem, para saber se mudaram. */
+const sharesKey = (shares: readonly { person_id: string; amount_cents: number }[]) =>
+  shares
+    .map((s) => `${s.person_id}:${s.amount_cents}`)
+    .sort()
+    .join();
+
 /**
  * Corrige o plano (BE-083) e sincroniza as parcelas dos ciclos abertos e planejados (BE-087, modo
  * `sync`): as que continuam no intervalo mudam, as que saíram são excluídas (suave) e as que
@@ -294,6 +306,15 @@ export async function updatePlan(
   const count = input.installments_count ?? current.installments_count;
   const amounts = resolvePatchAmounts(current, input, count);
 
+  const split = await resolveManualSplit(
+    tx,
+    workspaceId,
+    amounts.installment_amount_cents ?? current.installment_amount_cents,
+    input,
+    current,
+  );
+  const sharesChanged = sharesKey(split.shares) !== sharesKey(current.shares);
+
   const sent = new Set(Object.keys(input));
   const accountId = input.account_id ?? current.account_id;
   const refs = {
@@ -301,7 +322,7 @@ export async function updatePlan(
     account_id: accountId,
     category_id: input.category_id !== undefined ? input.category_id : current.category_id,
     counterparty_person_id: null,
-    split_rule_id: input.split_rule_id !== undefined ? input.split_rule_id : current.split_rule_id,
+    split_rule_id: split.split_rule_id,
   };
   // Referência arquivada que não mudou não impede a edição; conta nova arquivada tem `issue` próprio.
   const changed = new Set(['category_id', 'split_rule_id'].filter((f) => sent.has(f)));
@@ -330,18 +351,23 @@ export async function updatePlan(
     description: input.description,
     account_id: input.account_id,
     category_id: input.category_id,
-    split_rule_id: input.split_rule_id,
+    split_rule_id: split.split_rule_id,
     ...amounts,
     installments_count: input.installments_count,
     first_reference_month: input.first_reference_month,
     purchase_date: input.purchase_date,
   });
 
+  if (sharesChanged) {
+    await saveManualShares(tx, 'installment_plan_shares', workspaceId, planId, split.shares);
+  }
+
   const result = await syncInstallments(tx, {
     wsId: workspaceId,
     planId,
     mode: 'sync',
     previousPurchaseDate: current.purchase_date,
+    sharesChanged,
   });
 
   const row = (await findPlan(tx, workspaceId, planId))!;

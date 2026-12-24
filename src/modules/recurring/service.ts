@@ -4,6 +4,12 @@ import type { IsoDate } from '../../lib/dates.js';
 import { dayInCycle } from '../../lib/dates.js';
 import { ApiError, businessRule, notFound } from '../../lib/errors.js';
 import { currentReferenceMonth } from '../cycles/repository.js';
+import {
+  manualSharesOf,
+  resolveManualSplit,
+  saveManualShares,
+  type ResolvedSplit,
+} from '../split-rules/manual-shares.js';
 import { replaceShares } from '../split-rules/shares.js';
 import type { AccountRefRow } from '../transactions/repository.js';
 import { rejectIncomeOnCard, validateRefs } from '../transactions/refs.js';
@@ -40,6 +46,7 @@ export function toTemplateBody(row: TemplateRow, month: IsoDate): RecurringTempl
     category_id: row.category_id,
     counterparty_person_id: row.counterparty_person_id,
     split_rule_id: row.split_rule_id,
+    shares: row.shares,
     day_of_month: row.day_of_month,
     starts_on_month: row.starts_on_month,
     ends_on_month: row.ends_on_month,
@@ -64,14 +71,15 @@ export async function validateTemplateRefs(
     account_id: string | null;
     category_id: string | null;
     counterparty_person_id: string | null;
-    split_rule_id: string | null;
-  },
+  } & ResolvedSplit,
   changed?: ReadonlySet<string>,
 ): Promise<AccountRefRow | undefined> {
   const account = await validateRefs(tx, workspaceId, t, changed);
   rejectIncomeOnCard(t.type, account);
-  if (t.type === 'income' && t.split_rule_id) {
-    throw businessRule('income_cannot_be_split', { field: 'split_rule_id' });
+  if (t.type === 'income' && (t.split_rule_id || t.shares.length > 0)) {
+    throw businessRule('income_cannot_be_split', {
+      field: t.split_rule_id ? 'split_rule_id' : 'shares',
+    });
   }
   return account;
 }
@@ -90,19 +98,21 @@ export async function createTemplate(
     account_id: input.account_id ?? null,
     category_id: input.category_id ?? null,
     counterparty_person_id: input.counterparty_person_id ?? null,
-    split_rule_id: input.split_rule_id ?? null,
   };
-  await validateTemplateRefs(tx, workspaceId, fields);
+  const split = await resolveManualSplit(tx, workspaceId, input.amount_cents, input);
+  await validateTemplateRefs(tx, workspaceId, { ...fields, ...split });
 
   const id = await insertTemplate(tx, workspaceId, {
     id: input.id,
     ...fields,
+    split_rule_id: split.split_rule_id,
     description: input.description,
     amount_cents: input.amount_cents,
     day_of_month: input.day_of_month ?? null,
     starts_on_month: input.starts_on_month,
     ends_on_month: input.ends_on_month ?? null,
   });
+  await saveManualShares(tx, 'recurring_template_shares', workspaceId, id, split.shares);
 
   let generated = 0;
   if (input.apply_to_open_cycles) {
@@ -144,7 +154,8 @@ export async function listTemplates(
  * ciclos. Com `apply_to_pending`, reescreve pelos dados finais do modelo os lançamentos dele ainda
  * pendentes em ciclos não fechados: tipo, descrição, valor, referências, vencimento (pelo
  * `day_of_month`; sem vencimento no cartão), `occurred_on = vencimento ?? início do ciclo` e
- * partes pela regra (BE-045). Os pagos não mudam, nem o vencimento ajustado à mão (BE-158).
+ * partes pela regra (BE-045) ou pela divisão manual (BE-169). Os pagos não mudam, nem o
+ * vencimento (BE-158) ou o valor e a divisão (BE-173) ajustados à mão.
  */
 export async function updateTemplate(
   tx: Tx,
@@ -154,12 +165,26 @@ export async function updateTemplate(
 ): Promise<UpdateRecurringTemplateResultBody> {
   const cur = await findTemplate(tx, workspaceId, templateId, { forUpdate: true });
   if (!cur) throw notFound();
-  const { archived, apply_to_pending: applyToPending, ...fields } = input;
+  const {
+    archived,
+    apply_to_pending: applyToPending,
+    split_rule_id: ruleInput,
+    shares: sharesInput,
+    ...fields
+  } = input;
 
-  const next = { ...cur };
+  const nextFields = { ...cur };
   for (const [key, value] of Object.entries(fields)) {
-    if (value !== undefined) (next as Record<string, unknown>)[key] = value;
+    if (value !== undefined) (nextFields as Record<string, unknown>)[key] = value;
   }
+  const split = await resolveManualSplit(
+    tx,
+    workspaceId,
+    nextFields.amount_cents,
+    { split_rule_id: ruleInput, shares: sharesInput },
+    cur,
+  );
+  const next = { ...nextFields, ...split };
   if (next.ends_on_month != null && next.ends_on_month < next.starts_on_month) {
     throw new ApiError(400, 'VALIDATION_ERROR', undefined, [
       { field: 'ends_on_month', issue: 'must not be before starts_on_month' },
@@ -167,7 +192,7 @@ export async function updateTemplate(
   }
 
   const changed = new Set(
-    Object.entries(fields)
+    Object.entries(input)
       .filter(([, value]) => value !== undefined)
       .map(([key]) => key),
   );
@@ -175,8 +200,10 @@ export async function updateTemplate(
 
   await updateTemplateRow(tx, workspaceId, templateId, {
     ...fields,
+    split_rule_id: split.split_rule_id,
     archived_at: archived === false ? null : undefined,
   });
+  await saveManualShares(tx, 'recurring_template_shares', workspaceId, templateId, split.shares);
 
   let updated = 0;
   if (applyToPending) {
@@ -190,19 +217,31 @@ export async function updateTemplate(
       // A data que o usuário ajustou neste ciclo fica (BE-158).
       const custom = row.custom_dates && account?.kind !== 'credit_card';
       const dueDate = custom ? row.due_date : generated;
+      // O valor e a divisão ajustados neste ciclo também (BE-173), a não ser que o tipo mude.
+      const customAmount = row.custom_amount && row.type === next.type;
       await updateRecurringTransaction(tx, workspaceId, row.id, {
         type: next.type,
         description: next.description,
-        amount_cents: next.amount_cents,
+        amount_cents: customAmount ? row.amount_cents : next.amount_cents,
         account_id: next.account_id,
         category_id: next.category_id,
         counterparty_person_id: next.counterparty_person_id,
-        split_rule_id: next.split_rule_id,
+        split_rule_id: customAmount ? row.split_rule_id : next.split_rule_id,
         occurred_on: custom ? row.occurred_on : (dueDate ?? cycle.start_date),
         due_date: dueDate,
         custom_dates: custom,
+        custom_amount: customAmount,
       });
-      await replaceShares(tx, workspaceId, row.id, next.amount_cents, next.split_rule_id);
+      if (!customAmount) {
+        await replaceShares(
+          tx,
+          workspaceId,
+          row.id,
+          next.amount_cents,
+          next.split_rule_id,
+          manualSharesOf(next.shares, next.amount_cents),
+        );
+      }
       updated++;
     }
   }

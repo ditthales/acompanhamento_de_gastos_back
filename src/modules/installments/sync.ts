@@ -3,6 +3,7 @@
 // chamam. Cancelar plano (BE-084) faz a própria exclusão.
 import type { Tx } from '../../db/tx.js';
 import { dayInCycle, monthsBetween, type IsoDate } from '../../lib/dates.js';
+import { manualSharesOf } from '../split-rules/manual-shares.js';
 import { replaceShares } from '../split-rules/shares.js';
 import { amountOf } from './amounts.js';
 import {
@@ -40,6 +41,8 @@ export interface SyncArgs {
    * geração tinha gravado e não confundi-lo com uma edição do usuário.
    */
   previousPurchaseDate?: IsoDate | null;
+  /** As partes manuais do plano mudaram (BE-169): refaz as de todas as parcelas do escopo. */
+  sharesChanged?: boolean;
 }
 
 /** Número da parcela que cai no ciclo: 1 no mês da primeira. */
@@ -98,8 +101,8 @@ const differs = (cur: InstallmentTxRow, want: InstallmentFields) =>
  *   índice único `(plano, número)`. Conta como `updated`.
  *
  * Idempotente (o índice `transactions_installment_once` também barra duplicata) e nunca toca
- * ciclo `closed`. O `occurred_on` e o vencimento (BE-158) que o usuário editou são preservados. As partes vêm da regra do
- * plano (`replaceShares`, BE-045).
+ * ciclo `closed`. O `occurred_on` e o vencimento (BE-158) que o usuário editou são preservados. As partes vêm da regra
+ * ou da divisão manual do plano (`replaceShares`, BE-045 e BE-169).
  */
 export async function syncInstallments(tx: Tx, args: SyncArgs): Promise<SyncResult> {
   const { wsId } = args;
@@ -158,11 +161,21 @@ export async function syncInstallments(tx: Tx, args: SyncArgs): Promise<SyncResu
       if (cur.installment_number !== n) {
         toDelete.push(cur.id);
         toInsert.push({ fields: want, plan, recreated: true });
-      } else if (differs(cur, want)) {
+      } else if (args.sharesChanged || differs(cur, want)) {
         toUpdate.push({ id: cur.id, fields: want, plan });
       }
     }
   }
+
+  const replacePlanShares = (id: string, fields: InstallmentFields, plan: PlanToSyncRow) =>
+    replaceShares(
+      tx,
+      wsId,
+      id,
+      fields.amount_cents,
+      plan.split_rule_id,
+      manualSharesOf(plan.shares, plan.installment_amount_cents, fields.amount_cents),
+    );
 
   // Exclui antes de inserir: um número liberado aqui pode ser o de uma parcela recriada abaixo.
   await softDeleteTransactions(tx, wsId, toDelete);
@@ -170,14 +183,14 @@ export async function syncInstallments(tx: Tx, args: SyncArgs): Promise<SyncResu
   for (const { fields, plan, recreated } of toInsert) {
     const id = await insertInstallment(tx, wsId, fields);
     if (!id) continue;
-    await replaceShares(tx, wsId, id, fields.amount_cents, plan.split_rule_id);
+    await replacePlanShares(id, fields, plan);
     if (recreated) result.updated++;
     else result.created++;
   }
 
   for (const { id, fields, plan } of toUpdate) {
     await updateInstallment(tx, wsId, id, fields);
-    await replaceShares(tx, wsId, id, fields.amount_cents, plan.split_rule_id);
+    await replacePlanShares(id, fields, plan);
     result.updated++;
   }
 

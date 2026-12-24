@@ -8,6 +8,7 @@ import { assertCycleWritable } from '../cycles/guard.js';
 import { findCycleWithNeighbors, insertStatement } from '../cycles/repository.js';
 import { suggestCycle } from '../cycles/service.js';
 import { findInstallmentPlanSummary } from '../installments/repository.js';
+import { findTemplate } from '../recurring/repository.js';
 import { loadTransactions } from './load.js';
 import {
   manualSharePeople,
@@ -334,6 +335,59 @@ async function generatedDates(
 }
 
 /**
+ * `custom_amount: false` (BE-173): o corpo passa a pedir o valor e a divisão atuais do recorrente.
+ * Em lançamento de outra origem não há ajuste para desfazer.
+ */
+async function withTemplateAmount(
+  tx: Tx,
+  workspaceId: string,
+  cur: TransactionForUpdateRow,
+  input: UpdateTransactionInput,
+): Promise<UpdateTransactionInput> {
+  if (input.custom_amount !== false || !cur.recurring_template_id) return input;
+  const template = (await findTemplate(tx, workspaceId, cur.recurring_template_id))!;
+  return {
+    ...input,
+    amount_cents: template.amount_cents,
+    split_rule_id: template.split_rule_id,
+    shares: template.shares.map(({ person_id, amount_cents }) => ({ person_id, amount_cents })),
+  };
+}
+
+/** As partes do corpo são as que o lançamento já tem? */
+const sameShares = (
+  a: readonly { person_id: string; amount_cents: number }[],
+  b: readonly { person_id: string; amount_cents: number }[],
+) =>
+  a.length === b.length &&
+  a.every((s) => b.some((x) => x.person_id === s.person_id && x.amount_cents === s.amount_cents));
+
+/**
+ * O valor ou a divisão de um lançamento de recorrente é do usuário depois do `PATCH` (BE-173)?
+ * Reenviar o mesmo valor ou as mesmas partes não conta como ajuste.
+ */
+async function customAmount(
+  tx: Tx,
+  cur: TransactionForUpdateRow,
+  input: UpdateTransactionInput,
+  next: { amount_cents: number; split_rule_id: string | null },
+): Promise<boolean> {
+  if (!cur.recurring_template_id || input.custom_amount === false) return false;
+  if (
+    cur.custom_amount ||
+    next.amount_cents !== cur.amount_cents ||
+    next.split_rule_id !== cur.split_rule_id
+  ) {
+    return true;
+  }
+  return (
+    input.shares !== undefined &&
+    next.split_rule_id === null &&
+    !sameShares(input.shares, await listShareInputs(tx, cur.id))
+  );
+}
+
+/**
  * `PATCH {ws}/transactions/{id}` (BE-073): corrige um lançamento, inclusive o ciclo.
  *
  * 1. Parcela: só `notes`, `occurred_on` e, fora do cartão, `due_date` e `custom_dates`
@@ -350,17 +404,22 @@ async function generatedDates(
  *    (BE-111): sempre pago; ao voltar para "eu", com `due_date` fica pendente.
  * 7. Vencimento de um lançamento gerado (BE-158, `generatedDates`): ajustado, deixa de seguir os
  *    recálculos; `custom_dates: false` volta ao dia do cadastro.
- * 8. Grava, refaz as partes quando valor, tipo, regra ou partes mudaram, e garante a fatura.
+ * 8. Valor e divisão de um lançamento de recorrente (BE-173, `customAmount`): ajustados, a edição do
+ *    recorrente os mantém; `custom_amount: false` volta aos do cadastro.
+ * 9. Grava, refaz as partes quando valor, tipo, regra ou partes mudaram, e garante a fatura.
  */
 export async function updateTransaction(
   tx: Tx,
   workspaceId: string,
   transactionId: string,
-  input: UpdateTransactionInput,
+  body: UpdateTransactionInput,
 ): Promise<TransactionBody> {
   const cur = await findTransactionForUpdate(tx, workspaceId, transactionId);
   if (!cur) throw notFound();
-  const changed = new Set(Object.keys(input));
+  // Só o que veio no corpo: a regra do cadastro pode estar arquivada, e voltar a ela é permitido.
+  const changed = new Set(Object.keys(body));
+  const input = await withTemplateAmount(tx, workspaceId, cur, body);
+  const restoresAmount = input !== body;
 
   if (cur.installment_plan_id) {
     const { account } = await findTransactionRefs(tx, workspaceId, {
@@ -437,7 +496,9 @@ export async function updateTransaction(
       field: next.split_rule_id ? 'split_rule_id' : 'shares',
     });
   }
-  if (input.shares?.length) {
+  if (restoresAmount) {
+    // Já conferidas ao gravar o recorrente; uma pessoa arquivada depois não impede a volta.
+  } else if (input.shares?.length) {
     await validateManualShares(tx, workspaceId, next.amount_cents, input.shares);
   } else if (keptManual.length > 0) {
     await validateManualShares(tx, workspaceId, next.amount_cents, keptManual);
@@ -445,7 +506,10 @@ export async function updateTransaction(
 
   const recomputesRule =
     next.split_rule_id !== null &&
-    (changed.has('amount_cents') || changed.has('split_rule_id') || changed.has('type'));
+    (restoresAmount ||
+      changed.has('amount_cents') ||
+      changed.has('split_rule_id') ||
+      changed.has('type'));
   if (next.paid_by_person_id) {
     // As partes que o lançamento vai ter: as da regra, as novas ou as que já estão gravadas.
     let sharePeople: { field: string; person_id: string }[];
@@ -501,6 +565,7 @@ export async function updateTransaction(
   await updateTransactionRow(tx, workspaceId, transactionId, {
     ...next,
     ...(await generatedDates(tx, workspaceId, cur, input, { ...next, cycle_id: cycleId }, account)),
+    custom_amount: await customAmount(tx, cur, input, next),
     cycle_id: cycleId,
     settled_at: settledAt,
   });

@@ -16,6 +16,7 @@ export interface TransactionRow {
   occurred_on: IsoDate;
   due_date: IsoDate | null;
   custom_dates: boolean;
+  custom_amount: boolean;
   settled_at: Date | null;
   is_settled: boolean;
   counterparty_person_id: string | null;
@@ -137,7 +138,8 @@ function buildWhere(workspaceId: string, f: TransactionFilters) {
 const COLUMNS = `
   t.id, t.cycle_id, t.type::text AS type, t.account_id, t.category_id, t.description,
   t.amount_cents::int8 AS amount_cents, t.occurred_on, t.due_date,
-  (SELECT x.custom_dates FROM transactions x WHERE x.id = t.id) AS custom_dates, t.settled_at,
+  (SELECT x.custom_dates FROM transactions x WHERE x.id = t.id) AS custom_dates,
+  (SELECT x.custom_amount FROM transactions x WHERE x.id = t.id) AS custom_amount, t.settled_at,
   ${IS_SETTLED} AS is_settled, t.counterparty_person_id, t.paid_by_person_id,
   t.split_rule_id,
   t.my_amount_cents::int8 AS my_amount_cents, t.installment_plan_id, t.installment_number,
@@ -407,6 +409,7 @@ export interface TransactionForUpdateRow {
   occurred_on: IsoDate;
   due_date: IsoDate | null;
   custom_dates: boolean;
+  custom_amount: boolean;
   settled_at: Date | null;
   counterparty_person_id: string | null;
   paid_by_person_id: string | null;
@@ -424,8 +427,8 @@ export async function findTransactionForUpdate(
 ): Promise<TransactionForUpdateRow | undefined> {
   const { rows } = await tx.query<TransactionForUpdateRow>(
     `SELECT id, cycle_id, type::text AS type, account_id, category_id, description,
-            amount_cents::int8 AS amount_cents, occurred_on, due_date, custom_dates, settled_at,
-            counterparty_person_id, paid_by_person_id, split_rule_id, installment_plan_id,
+            amount_cents::int8 AS amount_cents, occurred_on, due_date, custom_dates, custom_amount,
+            settled_at, counterparty_person_id, paid_by_person_id, split_rule_id, installment_plan_id,
             recurring_template_id, notes
        FROM transactions
       WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL
@@ -440,14 +443,14 @@ export async function updateTransaction(
   tx: Tx,
   workspaceId: string,
   transactionId: string,
-  f: Omit<InsertTransactionFields, 'id'> & { custom_dates: boolean },
+  f: Omit<InsertTransactionFields, 'id'> & { custom_dates: boolean; custom_amount: boolean },
 ): Promise<void> {
   await tx.query(
     `UPDATE transactions
         SET cycle_id = $3, type = $4::entry_type, account_id = $5, category_id = $6,
             description = $7, amount_cents = $8, occurred_on = $9, due_date = $10,
             settled_at = $11, counterparty_person_id = $12, split_rule_id = $13, notes = $14,
-            paid_by_person_id = $15, custom_dates = $16
+            paid_by_person_id = $15, custom_dates = $16, custom_amount = $17
       WHERE workspace_id = $1 AND id = $2`,
     [
       workspaceId,
@@ -466,6 +469,7 @@ export async function updateTransaction(
       f.notes,
       f.paid_by_person_id,
       f.custom_dates,
+      f.custom_amount,
     ],
   );
 }

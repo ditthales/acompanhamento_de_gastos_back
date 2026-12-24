@@ -124,6 +124,8 @@ const expectedColumns: Record<string, string[]> = {
     'cancelled_at',
     'first_installment_amount_cents',
   ],
+  installment_plan_shares: ['workspace_id', 'installment_plan_id', 'person_id', 'amount_cents'],
+  recurring_template_shares: ['workspace_id', 'recurring_template_id', 'person_id', 'amount_cents'],
   recurring_templates: [
     'id',
     'workspace_id',
@@ -164,6 +166,7 @@ const expectedColumns: Record<string, string[]> = {
     'deleted_at',
     'paid_by_person_id',
     'custom_dates',
+    'custom_amount',
   ],
   transaction_shares: ['workspace_id', 'transaction_id', 'person_id', 'amount_cents'],
   settlements: [
@@ -260,6 +263,7 @@ const expectedFunctions = [
   'guard_cycle_closed',
   'installment_status',
   'is_member',
+  'plan_self_ratio',
   'purge_workspace',
   'self_ratio',
   'set_updated_at',
