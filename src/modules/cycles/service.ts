@@ -165,6 +165,13 @@ function toChecklistItem(row: ChecklistItemRow): ChecklistItemBody {
       };
     case 'goal_withdrawal':
       return { item_kind: 'goal_withdrawal', ...base };
+    case 'budget':
+      return {
+        item_kind: 'budget',
+        ...base,
+        limit_cents: row.limit_cents ?? 0,
+        spent_cents: row.spent_cents ?? 0,
+      };
   }
 }
 
@@ -228,6 +235,7 @@ export async function getCategoryTotals(
     items,
     total_cents: total,
     positive_balance_cents: Math.max(summary.projected_balance_cents, 0),
+    budget_reserved_cents: summary.budget_reserved_cents,
   };
 }
 

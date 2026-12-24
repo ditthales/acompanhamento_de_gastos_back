@@ -90,6 +90,7 @@ describe('GET {ws}/cycles/{id}/summary (BE-058)', () => {
       projected_balance_cents: 0,
       total_income_cents: 0,
       total_expense_cents: 0,
+      budget_reserved_cents: 0,
       pending_count: 0,
       items_count: 0,
     });
@@ -108,6 +109,7 @@ describe('GET {ws}/cycles/{id}/summary (BE-058)', () => {
       projected_balance_cents: 858765,
       total_income_cents: 900000,
       total_expense_cents: 106235,
+      budget_reserved_cents: 0,
       pending_count: 2,
       items_count: 3,
     });
@@ -125,6 +127,7 @@ describe('GET {ws}/cycles/{id}/summary (BE-058)', () => {
       pending_expense_cents: 0,
       projected_balance_cents: 900000,
       total_expense_cents: 106235,
+      budget_reserved_cents: 0,
       pending_count: 1,
       items_count: 3,
     });

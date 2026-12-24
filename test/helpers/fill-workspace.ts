@@ -70,6 +70,10 @@ export async function fillWorkspace(ws: { id: string }) {
     `INSERT INTO budgets (workspace_id, category_id, amount_cents) VALUES ($1, $2, 100)`,
     [...w, food.id],
   );
+  await asOwnerUnguarded(
+    `INSERT INTO budget_closures (workspace_id, category_id, cycle_id) VALUES ($1, $2, $3)`,
+    [...w, food.id, jan.id],
+  );
   const goal = await asOwner<{ id: string }>(
     `INSERT INTO goals (workspace_id, name, target_cents) VALUES ($1, 'Viagem', 1000) RETURNING id`,
     w,

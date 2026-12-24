@@ -352,7 +352,7 @@ describe('{ws}/budgets (BE-121)', () => {
 
       expect(await ofCycle(s, s.nov)).toEqual({
         limits: {},
-        totals: { limit_cents: 0, spent_cents: 0, remaining_cents: 0 },
+        totals: { limit_cents: 0, spent_cents: 0, remaining_cents: 0, reserved_cents: 0 },
       });
       expect((await ofCycle(s, s.dec)).limits).toEqual({ 'Comer fora': 50000 });
     });

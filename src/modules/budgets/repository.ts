@@ -55,7 +55,7 @@ export async function listCycleBudgets(
 ): Promise<CycleBudgetRow[]> {
   const { rows } = await tx.query<CycleBudgetRow>(
     `SELECT b.category_id, c.name, c.code, COALESCE(c.color, p.color) AS color, c.parent_id,
-            b.limit_cents, b.is_override, b.spent_cents
+            b.limit_cents, b.is_override, b.spent_cents, b.reserved_cents, b.is_closed
        FROM cycle_budgets b
        JOIN categories c ON c.workspace_id = b.workspace_id AND c.id = b.category_id
        LEFT JOIN categories p ON p.workspace_id = c.workspace_id AND p.id = c.parent_id
@@ -82,6 +82,49 @@ export async function upsertBudget(
   return rows[0]!;
 }
 
+/** Fecha o orçamento da categoria no ciclo (BE-167). Já fechado: nada muda. */
+export async function insertBudgetClosure(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+  categoryId: string,
+): Promise<void> {
+  await tx.query(
+    `INSERT INTO budget_closures (workspace_id, cycle_id, category_id) VALUES ($1, $2, $3)
+     ON CONFLICT DO NOTHING`,
+    [workspaceId, cycleId, categoryId],
+  );
+}
+
+/** Reabre o orçamento da categoria no ciclo (BE-167). */
+export async function deleteBudgetClosure(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+  categoryId: string,
+): Promise<void> {
+  await tx.query(
+    `DELETE FROM budget_closures WHERE workspace_id = $1 AND cycle_id = $2 AND category_id = $3`,
+    [workspaceId, cycleId, categoryId],
+  );
+}
+
+/**
+ * Apaga os fechamentos que ficaram sem limite, para um limite novo não nascer fechado (BE-167).
+ * Chamar depois de apagar limites. Ciclo fechado não muda.
+ */
+async function deleteOrphanClosures(tx: Tx, workspaceId: string): Promise<void> {
+  await tx.query(
+    `DELETE FROM budget_closures x
+      USING cycles c
+      WHERE x.workspace_id = $1 AND c.id = x.cycle_id AND c.status <> 'closed'
+        AND NOT EXISTS (SELECT 1 FROM budgets b
+                         WHERE b.workspace_id = x.workspace_id AND b.category_id = x.category_id
+                           AND (b.cycle_id = x.cycle_id OR b.cycle_id IS NULL))`,
+    [workspaceId],
+  );
+}
+
 /** Apaga o limite da categoria naquele escopo, se houver. */
 export async function deleteBudget(
   tx: Tx,
@@ -94,6 +137,7 @@ export async function deleteBudget(
       WHERE workspace_id = $1 AND category_id = $2 AND cycle_id IS NOT DISTINCT FROM $3::uuid`,
     [workspaceId, categoryId, cycleId],
   );
+  await deleteOrphanClosures(tx, workspaceId);
 }
 
 /**
@@ -112,6 +156,7 @@ export async function deleteDefaultBudgetsOfTree(
                              WHERE workspace_id = $1 AND (id = $2 OR parent_id = $2))`,
     [workspaceId, categoryId],
   );
+  await deleteOrphanClosures(tx, workspaceId);
 }
 
 /**
