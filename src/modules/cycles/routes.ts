@@ -298,8 +298,10 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
           'devolve o ciclo como está. `reference_month` e `status` não mudam por aqui (`400`). ' +
           'Ciclo fechado aceita só `label` e `notes`: datas dão `409 CYCLE_CLOSED`. Datas que ' +
           'cruzam outro ciclo dão `409 CYCLE_OVERLAP`. Mudar datas recalcula fechamento e ' +
-          'vencimento das faturas não pagas; lançamentos que ficam fora do novo intervalo não são ' +
-          'movidos, e `transactions_outside_range` diz quantos são.',
+          'vencimento das faturas não pagas e dos lançamentos pendentes que vieram de recorrente ou ' +
+          'de parcelamento (`due_dates_updated` diz quantos). O que já foi pago, o que foi lançado ' +
+          'à mão e as datas ajustadas pelo usuário não mudam. Lançamentos que ficam fora do novo ' +
+          'intervalo não são movidos, e `transactions_outside_range` diz quantos são.',
         tags: ['cycles'],
         params: WsIdParams,
         body: UpdateCycleBody,
