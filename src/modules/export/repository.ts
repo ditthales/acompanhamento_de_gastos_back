@@ -24,6 +24,7 @@ export const EXPORTED_TABLES = [
   'balance_carryovers',
   'person_cycle_agreements',
   'budgets',
+  'budget_closures',
   'goals',
   'goal_cycle_plans',
   'goal_movements',

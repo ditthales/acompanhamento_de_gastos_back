@@ -28,6 +28,7 @@ const CYCLE_GUARDED = [
   'balance_carryovers',
   'person_cycle_agreements',
   'budgets',
+  'budget_closures',
   'goal_cycle_plans',
   'goal_movements',
 ];

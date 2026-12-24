@@ -1,9 +1,12 @@
 // Schemas Zod de entrada e saída: fonte única para validação, tipos e OpenAPI.
 import { z } from 'zod';
-import { cents as centsInput, uuid, WsParams } from '../../lib/schemas.js';
+import { cents as centsInput, uuid, WsIdParams, WsParams } from '../../lib/schemas.js';
 
 /** Parâmetros de `{ws}/budgets/{categoryId}`. */
 export const BudgetParams = WsParams.extend({ categoryId: uuid });
+
+/** Parâmetros de `{ws}/cycles/{id}/budgets/{categoryId}/close` e `/reopen` (BE-167). */
+export const CycleBudgetParams = WsIdParams.extend({ categoryId: uuid });
 
 /** Query de `GET {ws}/budgets` e de `DELETE {ws}/budgets/{categoryId}`: qual dos limites. */
 export const BudgetScopeQuery = z.strictObject({
@@ -110,6 +113,13 @@ const usageFields = {
     .int()
     .describe('A minha parte das despesas do ciclo. Negativo se houver mais estornos que gastos.'),
   remaining_cents: z.number().int().describe('Limite − gasto. Negativo quando passou do limite.'),
+  reserved_cents: z
+    .number()
+    .int()
+    .describe(
+      'Quanto ainda entra nas despesas do ciclo além do gasto: o que falta gastar do limite. 0 com ' +
+        'o orçamento fechado, esgotado ou em ciclo fechado. No pai, já sem o reservado das filhas.',
+    ),
 };
 
 /** Resposta de `GET {ws}/cycles/{id}/budgets` (BE-122). */
@@ -122,6 +132,9 @@ export const CycleBudgets = z
           ...budgetCategoryFields,
           ...usageFields,
           is_override: z.boolean().describe('`true` se o limite é próprio deste ciclo.'),
+          is_closed: z
+            .boolean()
+            .describe('Orçamento fechado neste ciclo: só o gasto entra nas despesas.'),
           percent: z
             .number()
             .describe(
@@ -134,7 +147,10 @@ export const CycleBudgets = z
       .describe('`over`, depois `near`, depois `ok`; em cada um, maior `percent` primeiro.'),
     totals: z
       .object(usageFields)
-      .describe('Soma sem repetição: subcategoria cujo pai também tem limite não entra.'),
+      .describe(
+        'Soma sem repetição: subcategoria cujo pai também tem limite não entra. `reserved_cents` ' +
+          'soma todos, porque o do pai já desconta o das filhas.',
+      ),
   })
   .meta({
     id: 'CycleBudgets',
@@ -152,11 +168,18 @@ export const CycleBudgets = z
             is_override: false,
             spent_cents: 52000,
             remaining_cents: 8000,
+            reserved_cents: 8000,
+            is_closed: false,
             percent: 0.867,
             status: 'near',
           },
         ],
-        totals: { limit_cents: 60000, spent_cents: 52000, remaining_cents: 8000 },
+        totals: {
+          limit_cents: 60000,
+          spent_cents: 52000,
+          remaining_cents: 8000,
+          reserved_cents: 8000,
+        },
       },
     ],
   });

@@ -577,11 +577,14 @@ export const CycleSummary = z
       'Receitas ainda não recebidas (inclui valores a receber de pessoas).',
     ),
     pending_expense_cents: cents(
-      'Despesas ainda não pagas (faturas, contas e o que eu devo a pessoas).',
+      'Despesas ainda não pagas (faturas, contas, o que eu devo a pessoas e o reservado nos orçamentos).',
     ),
     projected_balance_cents: cents('`pending_income_cents − pending_expense_cents`.'),
     total_income_cents: cents('Todas as receitas do ciclo, recebidas ou não.'),
     total_expense_cents: cents('Todas as despesas do ciclo, pagas ou não.'),
+    budget_reserved_cents: cents(
+      'O que falta gastar dos orçamentos abertos. Já está nas despesas acima.',
+    ),
     pending_count: z.number().int().describe('Itens do checklist ainda não quitados.'),
     items_count: z.number().int().describe('Total de itens do checklist.'),
   })
@@ -598,6 +601,7 @@ export const CycleSummary = z
         projected_balance_cents: 270000,
         total_income_cents: 1400000,
         total_expense_cents: 1210000,
+        budget_reserved_cents: 8000,
         pending_count: 9,
         items_count: 17,
       },
@@ -633,7 +637,7 @@ const checklistBase = {
   item_id: uuid,
   label: z
     .string()
-    .describe('Nome do cartão, da pessoa ou da reserva, ou descrição do lançamento.'),
+    .describe('Nome do cartão, da pessoa, da reserva ou da categoria, ou descrição do lançamento.'),
   type: z.enum(['expense', 'income']).describe('`expense` (a pagar) ou `income` (a receber).'),
   due_date: date.nullable().describe('Vencimento, quando houver.'),
   amount_cents: z.number().int().describe('Valor em centavos.'),
@@ -777,6 +781,26 @@ export const ChecklistGoalWithdrawalItem = z
       'Total retirado de uma reserva no ciclo. Vem sempre quitado e não muda o saldo projetado.',
   });
 
+/** O que falta gastar de um orçamento aberto (BE-167). Sai da lista ao fechar o orçamento. */
+export const ChecklistBudgetItem = z
+  .object({
+    item_kind: z.literal('budget'),
+    ...checklistBase,
+    item_id: uuid.describe('Id da categoria (`categories.id`).'),
+    limit_cents: z.number().int().describe('Limite que vale no ciclo.'),
+    spent_cents: z
+      .number()
+      .int()
+      .describe('A minha parte do que já foi gasto. Já está nos outros itens.'),
+  })
+  .meta({
+    id: 'ChecklistBudgetItem',
+    description:
+      'Reserva de um orçamento aberto: `amount_cents` é o que falta gastar do limite. Não se marca ' +
+      'como paga: diminui com os gastos e sai com ' +
+      '`POST {ws}/cycles/{id}/budgets/{categoryId}/close`.',
+  });
+
 export const ChecklistItem = z.discriminatedUnion('item_kind', [
   ChecklistStatementItem,
   ChecklistTransactionItem,
@@ -784,6 +808,7 @@ export const ChecklistItem = z.discriminatedUnion('item_kind', [
   ChecklistPayableItem,
   ChecklistGoalContributionItem,
   ChecklistGoalWithdrawalItem,
+  ChecklistBudgetItem,
 ]);
 
 export type ChecklistItemBody = z.output<typeof ChecklistItem>;
@@ -937,6 +962,13 @@ export const CategoryTotals = z
         'A fatia "Saldo positivo" da pizza: `max(projected_balance_cents, 0)` do resumo. Não é ' +
           'categoria e não entra em `total_cents`.',
       ),
+    budget_reserved_cents: z
+      .number()
+      .int()
+      .describe(
+        'O que falta gastar dos orçamentos abertos, o mesmo do resumo. Os itens são só gastos ' +
+          'reais, então não entra em `total_cents`.',
+      ),
   })
   .meta({
     id: 'CategoryTotals',
@@ -977,6 +1009,7 @@ export const CategoryTotals = z
         ],
         total_cents: 788000,
         positive_balance_cents: 270000,
+        budget_reserved_cents: 8000,
       },
     ],
   });

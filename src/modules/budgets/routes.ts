@@ -9,12 +9,13 @@ import {
   BudgetList,
   BudgetParams,
   BudgetScopeQuery,
+  CycleBudgetParams,
   CycleBudgets,
   PutBudgetBody,
 } from './schemas.js';
 import * as service from './service.js';
 
-/** Rotas de `{ws}/budgets` (BE-121) e `{ws}/cycles/{id}/budgets` (BE-122). */
+/** Rotas de `{ws}/budgets` (BE-121) e `{ws}/cycles/{id}/budgets` (BE-122, BE-167). */
 export const budgetRoutes: FastifyPluginCallback = (instance, _opts, done) => {
   const app = instance.withTypeProvider<ZodTypeProvider>();
 
@@ -49,8 +50,8 @@ export const budgetRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         description:
           'Cria ou troca o limite de gasto da categoria: o padrão ou, com `cycle_id`, o de um ' +
           'ciclo só. O limite da categoria principal conta também as subcategorias; o da ' +
-          'subcategoria conta só ela. O orçamento só avisa: não bloqueia lançamento nem entra no ' +
-          'saldo projetado. Mudar o padrão não altera ciclos já fechados: ao fechar, o ciclo ' +
+          'subcategoria conta só ela. Não bloqueia lançamento. Nas despesas do ciclo conta ' +
+          'o maior entre o limite e o gasto, até o orçamento ser fechado nele. Mudar o padrão não altera ciclos já fechados: ao fechar, o ciclo ' +
           'guarda os limites que valiam. Categoria só de receita dá `422 category_scope_mismatch`; ' +
           'arquivada, `422 archived_reference`; ciclo que não existe, `422 INVALID_REFERENCE`; ' +
           'ciclo fechado, `409 CYCLE_CLOSED`.',
@@ -108,8 +109,8 @@ export const budgetRoutes: FastifyPluginCallback = (instance, _opts, done) => {
           'principal soma as subcategorias. Pai e filha podem ter limite ao mesmo tempo, e aí só ' +
           'o pai entra em `totals`. Sem limites, `items` vem vazio e os totais, 0. Ciclo fechado ' +
           'só mostra os limites guardados nele ao fechar: limite padrão criado depois não entra. ' +
-          'O orçamento só avisa: não bloqueia lançamento nem entra no saldo projetado. Ciclo que ' +
-          'não existe no workspace dá `404 NOT_FOUND`.',
+          'O que falta gastar de cada um (`reserved_cents`) entra nas despesas do ciclo, até o ' +
+          'orçamento ser fechado. Ciclo que não existe no workspace dá `404 NOT_FOUND`.',
         tags: ['budgets'],
         params: WsIdParams,
         response: {
@@ -119,6 +120,54 @@ export const budgetRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       },
     },
     (req) => withWorkspace(req, ({ tx, ws }) => service.getCycleBudgets(tx, ws.id, req.params.id)),
+  );
+
+  app.post(
+    '/v1/workspaces/:workspaceId/cycles/:id/budgets/:categoryId/close',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Fechar um orçamento no ciclo',
+        description:
+          'A partir daqui só o gasto real da categoria entra nas despesas deste ciclo, e o que ' +
+          'sobrou do limite deixa de ser reservado. Os outros ciclos não mudam. Já fechado: nada ' +
+          'muda. Devolve os orçamentos do ciclo. Ciclo que não existe ou categoria sem limite ' +
+          'nele dá `404 NOT_FOUND`; ciclo fechado, `409 CYCLE_CLOSED`.',
+        tags: ['budgets'],
+        params: CycleBudgetParams,
+        response: {
+          200: CycleBudgets,
+          ...errorResponses(400, 401, 403, 404, 409, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) =>
+        service.setBudgetClosed(tx, ws.id, req.params.id, req.params.categoryId, true),
+      ),
+  );
+
+  app.post(
+    '/v1/workspaces/:workspaceId/cycles/:id/budgets/:categoryId/reopen',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Reabrir um orçamento no ciclo',
+        description:
+          'Desfaz o fechamento: volta a valer o maior entre o limite e o gasto. Já aberto: nada ' +
+          'muda. Devolve os orçamentos do ciclo. Erros iguais aos de fechar.',
+        tags: ['budgets'],
+        params: CycleBudgetParams,
+        response: {
+          200: CycleBudgets,
+          ...errorResponses(400, 401, 403, 404, 409, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) =>
+        service.setBudgetClosed(tx, ws.id, req.params.id, req.params.categoryId, false),
+      ),
   );
 
   done();

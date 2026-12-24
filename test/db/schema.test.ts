@@ -213,6 +213,7 @@ const expectedColumns: Record<string, string[]> = {
     'created_at',
   ],
   budgets: ['id', 'workspace_id', 'category_id', 'cycle_id', 'amount_cents', 'updated_at'],
+  budget_closures: ['workspace_id', 'cycle_id', 'category_id', 'closed_at'],
   email_outbox: [
     'id',
     'to_email',

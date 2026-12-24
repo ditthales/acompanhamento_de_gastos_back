@@ -137,6 +137,7 @@ export interface CycleSummaryRow {
   projected_balance_cents: number;
   total_income_cents: number;
   total_expense_cents: number;
+  budget_reserved_cents: number;
   pending_count: number;
   items_count: number;
 }
@@ -154,12 +155,13 @@ export async function findCycleSummary(
     `SELECT COALESCE(s.pending_income_cents, 0)::int8    AS pending_income_cents,
             COALESCE(s.pending_expense_cents, 0)::int8   AS pending_expense_cents,
             COALESCE(s.projected_balance_cents, 0)::int8 AS projected_balance_cents,
-            k.total_income_cents, k.total_expense_cents, k.pending_count, k.items_count
+            k.total_income_cents, k.total_expense_cents, k.budget_reserved_cents, k.pending_count, k.items_count
        FROM cycles c
        LEFT JOIN cycle_summary s ON s.workspace_id = c.workspace_id AND s.cycle_id = c.id
        CROSS JOIN LATERAL (
          SELECT COALESCE(SUM(amount_cents) FILTER (WHERE type = 'income'), 0)::int8  AS total_income_cents,
                 COALESCE(SUM(amount_cents) FILTER (WHERE type = 'expense'), 0)::int8 AS total_expense_cents,
+                COALESCE(SUM(amount_cents) FILTER (WHERE item_kind = 'budget'), 0)::int8 AS budget_reserved_cents,
                 (count(*) FILTER (WHERE NOT is_settled))::int                         AS pending_count,
                 count(*)::int                                                         AS items_count
            FROM cycle_checklist
@@ -220,7 +222,8 @@ export interface ChecklistItemRow extends Omit<PendingItemRow, 'item_kind'> {
     | 'receivable'
     | 'payable'
     | 'goal_contribution'
-    | 'goal_withdrawal';
+    | 'goal_withdrawal'
+    | 'budget';
   is_settled: boolean;
   account_id: string | null;
   /** Data ajustada neste ciclo (BE-157, BE-158). */
@@ -236,13 +239,15 @@ export interface ChecklistItemRow extends Omit<PendingItemRow, 'item_kind'> {
   forecast_in_cents: number | null;
   planned_cents: number | null;
   deposited_cents: number | null;
+  limit_cents: number | null;
+  spent_cents: number | null;
 }
 
 /**
  * Checklist do ciclo (BE-059): a view `cycle_checklist` com os filtros e, por `item_kind`, os
  * campos para marcar como pago. Os extras vêm em `LEFT JOIN`s na mesma consulta (sem N+1): fatura
  * → `statement_totals`, lançamento → `transactions`, pessoa → `person_cycle_expected`,
- * reserva → `goal_cycle_totals`.
+ * reserva → `goal_cycle_totals`, orçamento → `cycle_budgets`.
  */
 export async function listChecklistItems(
   tx: Tx,
@@ -262,7 +267,7 @@ export async function listChecklistItems(
             e.agreed_cents, COALESCE(s.carried_in_cents, e.carried_in_cents)::int8 AS carried_in_cents,
             s.carried_out_cents,
             e.forecast_in_cents::int8 AS forecast_in_cents,
-            g.planned_cents, g.deposited_cents
+            g.planned_cents, g.deposited_cents, b.limit_cents, b.spent_cents
        FROM cycle_checklist k
        LEFT JOIN statement_totals s ON k.item_kind = 'statement' AND s.id = k.item_id
        LEFT JOIN account_statements d ON k.item_kind = 'statement' AND d.id = k.item_id
@@ -273,6 +278,9 @@ export async function listChecklistItems(
        LEFT JOIN goal_cycle_totals g
               ON k.item_kind = 'goal_contribution' AND g.workspace_id = k.workspace_id
              AND g.cycle_id = k.cycle_id AND g.goal_id = k.item_id
+       LEFT JOIN cycle_budgets b
+              ON k.item_kind = 'budget' AND b.workspace_id = k.workspace_id
+             AND b.cycle_id = k.cycle_id AND b.category_id = k.item_id
       WHERE k.workspace_id = $1 AND k.cycle_id = $2
         AND ($3::entry_type IS NULL OR k.type = $3::entry_type)
         AND (NOT $4 OR NOT k.is_settled)

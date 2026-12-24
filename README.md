@@ -270,6 +270,14 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   gravadas em ciclos não fechados ficam sem conta (migração `026`), menos as de recorrente arquivado.
   Muda BE-033, BE-071, BE-073, BE-091 e BE-092. Código: `rejectIncomeOnCard` em
   `src/modules/transactions/refs.ts`.
+- **D-019 · O orçamento entra nas despesas do ciclo (BE-167).** Antes ele só avisava. Agora pesa pelo
+  maior valor entre o limite e a minha parte do gasto, como na planilha de origem, até ser fechado
+  naquele ciclo; daí em diante, vale só o gasto. O gasto já entra pelos lançamentos e pelas faturas,
+  então o que se soma é o que falta gastar (`reserved_cents`), num item `budget` do checklist. Quando pai
+  e filha têm limite, o reservado da filha sai do reservado do pai. Fechar o ciclo encerra as reservas,
+  que não são pendência nem passam para o seguinte, e reabrir as devolve. Os totais por categoria
+  continuam reais. Muda BE-058, BE-059, BE-060, BE-120, BE-121 e BE-122. Código: view `cycle_budgets`,
+  tabela `budget_closures` (migração `027`) e `src/modules/budgets/`.
 
 ## Produção
 

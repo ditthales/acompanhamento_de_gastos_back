@@ -296,6 +296,7 @@ describe('GET {ws}/cycles/{id}/category-totals (BE-060)', () => {
       items: [],
       total_cents: 0,
       positive_balance_cents: 0,
+      budget_reserved_cents: 0,
     });
   });
 

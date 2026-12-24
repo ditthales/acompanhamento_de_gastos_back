@@ -5,7 +5,9 @@ import { assertCycleWritable } from '../cycles/guard.js';
 import { findCycleWithNeighbors } from '../cycles/repository.js';
 import {
   deleteBudget as deleteBudgetRow,
+  deleteBudgetClosure,
   findBudgetCategory,
+  insertBudgetClosure,
   listBudgets as listBudgetRows,
   listCycleBudgets,
   upsertBudget,
@@ -84,12 +86,34 @@ export async function getCycleBudgets(
     .sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || b.percent - a.percent);
 
   const limited = new Set(rows.map((r) => r.category_id));
-  const totals = { limit_cents: 0, spent_cents: 0, remaining_cents: 0 };
+  const totals = { limit_cents: 0, spent_cents: 0, remaining_cents: 0, reserved_cents: 0 };
   for (const item of items) {
+    // O reservado do pai já desconta o das filhas: aqui entram todos.
+    totals.reserved_cents += item.reserved_cents;
     if (item.parent_id && limited.has(item.parent_id)) continue;
     totals.limit_cents += item.limit_cents;
     totals.spent_cents += item.spent_cents;
     totals.remaining_cents += item.remaining_cents;
   }
   return { items, totals };
+}
+
+/**
+ * `POST {ws}/cycles/{id}/budgets/{categoryId}/close` e `/reopen` (BE-167): fecha ou reabre o
+ * orçamento só neste ciclo. Fechado, só o gasto entra nas despesas (D-019). Ciclo inexistente ou
+ * categoria sem limite nele: `404`; ciclo fechado: `409 CYCLE_CLOSED`.
+ */
+export async function setBudgetClosed(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+  categoryId: string,
+  closed: boolean,
+): Promise<CycleBudgetsBody> {
+  if (!(await findCycleWithNeighbors(tx, workspaceId, cycleId))) throw notFound();
+  await assertCycleWritable(tx, workspaceId, cycleId);
+  const limits = await listCycleBudgets(tx, workspaceId, cycleId);
+  if (!limits.some((b) => b.category_id === categoryId)) throw notFound();
+  await (closed ? insertBudgetClosure : deleteBudgetClosure)(tx, workspaceId, cycleId, categoryId);
+  return getCycleBudgets(tx, workspaceId, cycleId);
 }
