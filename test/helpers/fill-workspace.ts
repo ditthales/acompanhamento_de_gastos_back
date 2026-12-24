@@ -26,7 +26,20 @@ export async function fillWorkspace(ws: { id: string }) {
     account_id: card.id,
     first_reference_month: '2027-01-01',
   });
-  await makeRecurringTemplate(ws, { account_id: checking.id, starts_on_month: '2027-01-01' });
+  const recurring = await makeRecurringTemplate(ws, {
+    account_id: checking.id,
+    starts_on_month: '2027-01-01',
+  });
+  for (const [owner, id] of [
+    ['installment_plan', plan.id],
+    ['recurring_template', recurring.id],
+  ]) {
+    await asOwner(
+      `INSERT INTO ${owner}_shares (workspace_id, ${owner}_id, person_id, amount_cents)
+       VALUES ($1, $2, $3, 100)`,
+      [ws.id, id, bia.id],
+    );
+  }
   const market = await makeTransaction(ws, {
     cycle: jan,
     account_id: checking.id,

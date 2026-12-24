@@ -5,6 +5,7 @@ import { buildPatch } from '../../db/patch.js';
 import type { Tx } from '../../db/tx.js';
 import type { IsoDate } from '../../lib/dates.js';
 import { statementPaid } from '../shared/statements.js';
+import { manualSharesColumn, type ManualShareRow } from '../split-rules/manual-shares.js';
 
 /** Plano não cancelado com o que a geração de parcelas precisa da conta (BE-087). */
 export interface PlanToSyncRow {
@@ -14,6 +15,7 @@ export interface PlanToSyncRow {
   account_due_day: number | null;
   category_id: string | null;
   split_rule_id: string | null;
+  shares: ManualShareRow[];
   description: string;
   installment_amount_cents: number;
   /** Nulo = igual às outras (BE-130). */
@@ -32,7 +34,8 @@ export async function listPlansToSync(
   const { rows } = await tx.query<PlanToSyncRow>(
     `SELECT p.id, p.account_id, a.kind::text AS account_kind, a.due_day AS account_due_day,
             p.category_id, p.split_rule_id, p.description, p.installment_amount_cents,
-            p.first_installment_amount_cents, p.installments_count, p.first_reference_month, p.purchase_date
+            p.first_installment_amount_cents, p.installments_count, p.first_reference_month, p.purchase_date,
+            ${manualSharesColumn('installment_plan_shares', 'p.id')}
        FROM installment_plans p
        JOIN accounts a ON a.workspace_id = p.workspace_id AND a.id = p.account_id
       WHERE p.workspace_id = $1 AND p.cancelled_at IS NULL
@@ -224,7 +227,7 @@ export async function findInstallmentPlanSummary(
   return rows[0];
 }
 
-/** Plano gravado, com o nome da conta e a minha proporção pela regra (`self_ratio`). */
+/** Plano gravado, com o nome da conta e a minha proporção na divisão (`plan_self_ratio`). */
 export interface PlanRow {
   id: string;
   description: string;
@@ -232,6 +235,7 @@ export interface PlanRow {
   account_name: string;
   category_id: string | null;
   split_rule_id: string | null;
+  shares: ManualShareRow[];
   installment_amount_cents: number;
   /** Nulo = igual às outras (BE-130). */
   first_installment_amount_cents: number | null;
@@ -249,7 +253,8 @@ const PLAN_COLUMNS = `p.id, p.description, p.account_id, a.name AS account_name,
        p.first_installment_amount_cents::int8 AS first_installment_amount_cents,
        p.installments_count::int AS installments_count, p.first_reference_month,
        p.total_amount_cents::int8 AS total_amount_cents, p.purchase_date, p.cancelled_at,
-       self_ratio(p.split_rule_id)::text AS my_ratio`;
+       plan_self_ratio(p.id)::text AS my_ratio,
+       ${manualSharesColumn('installment_plan_shares', 'p.id')}`;
 
 /**
  * Um plano do workspace (cancelado ou não), com a conta e a minha proporção. `forUpdate` trava a
@@ -477,7 +482,7 @@ export interface ProjectionRow {
 
 /**
  * Projeção de término: para cada um dos `months` meses a partir de `from`, a soma das parcelas
- * que caem no mês e das que terminam nele, no total e na minha parte (`self_ratio`). Planos
+ * que caem no mês e das que terminam nele, no total e na minha parte (`plan_self_ratio`). Planos
  * cancelados ficam de fora. Mês sem plano vem com zeros.
  */
 export async function projection(
@@ -496,7 +501,7 @@ export async function projection(
               p.first_reference_month AS first_m,
               (p.first_reference_month + (p.installments_count - 1) * interval '1 month')::date
                 AS last_m,
-              self_ratio(p.split_rule_id) AS my_ratio
+              plan_self_ratio(p.id) AS my_ratio
          FROM installment_plans p
         WHERE p.workspace_id = $1 AND p.cancelled_at IS NULL
      ), due AS (

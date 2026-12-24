@@ -277,7 +277,7 @@ export const ShareInput = z.strictObject({
 export type ShareInputValue = z.output<typeof ShareInput>;
 
 /** Repetir a pessoa nas partes manuais dá `400`. */
-function noRepeatedPerson(shares: ShareInputValue[] | undefined, ctx: z.RefinementCtx) {
+export function noRepeatedPerson(shares: ShareInputValue[] | undefined, ctx: z.RefinementCtx) {
   const seen = new Set<string>();
   shares?.forEach((s, i) => {
     if (seen.has(s.person_id)) {

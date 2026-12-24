@@ -288,6 +288,15 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   foi pago passa para o ciclo seguinte no saldo dela. Muda BE-056, BE-058, BE-059, BE-070, BE-075,
   BE-076, BE-103, BE-104 e BE-114. Código: view `person_entries` (migração `028`).
 
+- **D-021 · Partes manuais de um parcelamento valem por parcela (BE-169).** Parcelamentos e recorrentes
+  aceitam `shares`, como o lançamento, e cada lançamento gerado nasce com elas. No parcelamento, o valor
+  de cada pessoa é o de uma parcela. Se a primeira é diferente (D-010), cada um paga a mesma proporção,
+  com o arredondamento da D-011: R$ 100,00 em 3x tudo de outra pessoa continua tudo dela, inclusive o
+  centavo a mais. `my_ratio` passa a considerar as partes manuais. Mudar o valor para menos que a soma
+  das partes dá `422 shares_exceed_amount`. Muda BE-080 a BE-087, BE-090 a BE-092 e BE-094. Código:
+  tabelas `installment_plan_shares` e `recurring_template_shares` (migração `029`) e
+  `src/modules/split-rules/manual-shares.ts`.
+
 ## Produção
 
 O passo a passo do servidor está em [`deploy/README.md`](deploy/README.md) (M10).

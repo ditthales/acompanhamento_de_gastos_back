@@ -4,6 +4,7 @@ import {
   divRoundHalfAwayFromZero,
   splitAmount,
   weightsFromRule,
+  weightsFromShares,
   type RuleParticipant,
   type SplitMethodName,
   type Weight,
@@ -277,5 +278,26 @@ describe('lib/money: quando "eu" fica com 0 (BE-131)', () => {
     expect(result.others.map((o) => o.amountCents)).toEqual([
       33_333_333_334, 33_333_333_333, 33_333_333_333,
     ]);
+  });
+});
+
+describe('weightsFromShares (BE-169)', () => {
+  const split = (amount: number, base: number, ...cents: number[]) => {
+    const shares = cents.map((amount_cents, i) => ({ person_id: `p${i}`, amount_cents }));
+    const r = splitAmount(amount, weightsFromShares(base, shares));
+    return [r.myAmountCents, ...r.others.map((o) => o.amountCents)];
+  };
+
+  it('no próprio valor, devolve as partes exatas', () => {
+    expect(split(3333, 3333, 1000, 7)).toEqual([2326, 1000, 7]);
+    expect(split(3333, 3333, 3333)).toEqual([0, 3333]);
+    // Um centavo meu num valor alto continua meu.
+    expect(split(50_000_000, 50_000_000, 49_999_999)).toEqual([1, 49_999_999]);
+  });
+
+  it('em outro valor, mantém a proporção', () => {
+    expect(split(15000, 10000, 4000)).toEqual([9000, 6000]);
+    expect(split(3334, 3333, 3333)).toEqual([0, 3334]);
+    expect(split(1, 10000, 5000, 5000)).toEqual([0, 1]);
   });
 });

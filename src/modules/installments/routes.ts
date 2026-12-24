@@ -133,6 +133,7 @@ export const installmentRoutes: FastifyPluginCallback = (instance, _opts, done) 
           '12 para 10, são excluídas (`deleted`); as que entraram são criadas (`created`). Mudar ' +
           '`first_reference_month` renumera as parcelas (recriadas, contam em `updated`). Ciclo ' +
           'fechado não muda. O `occurred_on` que o usuário editou numa parcela é mantido. ' +
+          'Valor novo menor que as partes manuais dá `422 shares_exceed_amount` (reenvie `shares`). ' +
           '`total_amount_cents` divide de novo, como no `POST`; mudar só a parcela ou só a ' +
           'quantidade ajusta o total do plano para a soma. Erros de negócio em ' +
           '`422 BUSINESS_RULE`: `plan_cancelled`, `account_archived`, `total_too_small`, ' +
