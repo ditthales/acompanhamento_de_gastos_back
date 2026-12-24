@@ -32,6 +32,12 @@ export const Transaction = z
         'O vencimento de um lançamento gerado (recorrente ou parcela) foi ajustado à mão neste ' +
           'ciclo: nenhum recálculo mexe nele.',
       ),
+    custom_amount: z
+      .boolean()
+      .describe(
+        'O valor ou a divisão de um lançamento de recorrente foi ajustado à mão neste ciclo: a ' +
+          'edição do recorrente não mexe neles.',
+      ),
     settled_at: timestamp.nullable().describe('Quando foi marcado como pago (fora do cartão).'),
     is_settled: z
       .boolean()
@@ -74,6 +80,7 @@ export const Transaction = z
         occurred_on: '2026-12-12',
         due_date: null,
         custom_dates: false,
+        custom_amount: false,
         settled_at: null,
         is_settled: false,
         counterparty_person_id: null,
@@ -134,6 +141,7 @@ export const TransactionDetail = Transaction.extend({
       occurred_on: '2026-12-05',
       due_date: null,
       custom_dates: false,
+      custom_amount: false,
       settled_at: null,
       is_settled: false,
       counterparty_person_id: null,
@@ -456,11 +464,27 @@ export const UpdateTransactionBody = z
         '`false`, sem `due_date`: descarta o ajuste do vencimento e volta ao dia do cadastro ' +
           '(recorrente ou conta do parcelamento).',
       ),
+    custom_amount: z
+      .literal(false, { error: () => 'must be false' })
+      .optional()
+      .describe(
+        '`false`, sem valor nem divisão: descarta o ajuste e volta ao valor e à divisão atuais do ' +
+          'recorrente.',
+      ),
   })
   .refine((b) => b.custom_dates === undefined || b.due_date === undefined, {
     path: ['custom_dates'],
     error: 'must not be sent with due_date',
   })
+  .refine(
+    (b) =>
+      b.custom_amount === undefined ||
+      (b.amount_cents === undefined && b.split_rule_id === undefined && b.shares === undefined),
+    {
+      path: ['custom_amount'],
+      error: 'must not be sent with amount_cents, split_rule_id or shares',
+    },
+  )
   .superRefine((t, ctx) => noRepeatedPerson(t.shares, ctx))
   .meta({
     id: 'UpdateTransaction',
@@ -474,6 +498,7 @@ export const UpdateTransactionBody = z
       { notes: 'Pago pela Parceira no Pix' },
       { due_date: '2026-12-28' },
       { custom_dates: false },
+      { custom_amount: false },
     ],
   });
 

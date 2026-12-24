@@ -679,6 +679,12 @@ export const ChecklistTransactionItem = z
     account_id: uuid.nullable().describe('A conta, se houver.'),
     category_id: uuid.nullable().describe('A categoria, se houver.'),
     custom_dates: customDates,
+    recurring_template_id: uuid
+      .nullable()
+      .describe('O recorrente que gerou o lançamento, se houver.'),
+    custom_amount: z
+      .boolean()
+      .describe('O valor do recorrente foi ajustado à mão neste ciclo: a edição dele não o muda.'),
   })
   .meta({
     id: 'ChecklistTransactionItem',
@@ -866,6 +872,8 @@ export const CycleChecklist = z
             account_id: 'c2000000-0000-4000-8000-000000000003',
             category_id: 'd3000000-0000-4000-8000-000000000002',
             custom_dates: false,
+            recurring_template_id: '90000000-0000-4000-8000-000000000001',
+            custom_amount: false,
           },
           {
             item_kind: 'payable',
@@ -896,6 +904,8 @@ export const CycleChecklist = z
             account_id: 'c2000000-0000-4000-8000-000000000003',
             category_id: 'd3000000-0000-4000-8000-000000000013',
             custom_dates: false,
+            recurring_template_id: '90000000-0000-4000-8000-000000000001',
+            custom_amount: false,
           },
           {
             item_kind: 'receivable',

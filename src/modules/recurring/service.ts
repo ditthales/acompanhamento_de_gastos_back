@@ -154,7 +154,8 @@ export async function listTemplates(
  * ciclos. Com `apply_to_pending`, reescreve pelos dados finais do modelo os lançamentos dele ainda
  * pendentes em ciclos não fechados: tipo, descrição, valor, referências, vencimento (pelo
  * `day_of_month`; sem vencimento no cartão), `occurred_on = vencimento ?? início do ciclo` e
- * partes pela regra (BE-045) ou pela divisão manual (BE-169). Os pagos não mudam, nem o vencimento ajustado à mão (BE-158).
+ * partes pela regra (BE-045) ou pela divisão manual (BE-169). Os pagos não mudam, nem o
+ * vencimento (BE-158) ou o valor e a divisão (BE-173) ajustados à mão.
  */
 export async function updateTemplate(
   tx: Tx,
@@ -216,26 +217,31 @@ export async function updateTemplate(
       // A data que o usuário ajustou neste ciclo fica (BE-158).
       const custom = row.custom_dates && account?.kind !== 'credit_card';
       const dueDate = custom ? row.due_date : generated;
+      // O valor e a divisão ajustados neste ciclo também (BE-173), a não ser que o tipo mude.
+      const customAmount = row.custom_amount && row.type === next.type;
       await updateRecurringTransaction(tx, workspaceId, row.id, {
         type: next.type,
         description: next.description,
-        amount_cents: next.amount_cents,
+        amount_cents: customAmount ? row.amount_cents : next.amount_cents,
         account_id: next.account_id,
         category_id: next.category_id,
         counterparty_person_id: next.counterparty_person_id,
-        split_rule_id: next.split_rule_id,
+        split_rule_id: customAmount ? row.split_rule_id : next.split_rule_id,
         occurred_on: custom ? row.occurred_on : (dueDate ?? cycle.start_date),
         due_date: dueDate,
         custom_dates: custom,
+        custom_amount: customAmount,
       });
-      await replaceShares(
-        tx,
-        workspaceId,
-        row.id,
-        next.amount_cents,
-        next.split_rule_id,
-        manualSharesOf(next.shares, next.amount_cents),
-      );
+      if (!customAmount) {
+        await replaceShares(
+          tx,
+          workspaceId,
+          row.id,
+          next.amount_cents,
+          next.split_rule_id,
+          manualSharesOf(next.shares, next.amount_cents),
+        );
+      }
       updated++;
     }
   }
