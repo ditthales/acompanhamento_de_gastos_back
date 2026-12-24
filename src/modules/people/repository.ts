@@ -158,6 +158,8 @@ export interface PersonCycleBalanceRow {
   owed_cents: number;
   i_owe_cents: number;
   settled_cents: number;
+  received_cents: number;
+  paid_cents: number;
   carried_in_cents: number;
   carried_out_cents: number;
   balance_cents: number;
@@ -168,7 +170,7 @@ export interface PersonCycleBalanceRow {
 
 /**
  * Extrato da pessoa (BE-103, BE-115): `person_cycle_expected` ciclo a ciclo, do mais recente para
- * o mais antigo. Sem `includeZero`, ficam de fora os ciclos com saldo 0, menos os que têm
+ * o mais antigo. Sem `includeZero`, ficam de fora os ciclos com saldo 0, menos o aberto e os que têm
  * transferência ou previsão, para o caminho do dinheiro continuar visível.
  */
 export async function listPersonCycleBalances(
@@ -180,7 +182,8 @@ export async function listPersonCycleBalances(
   const { rows } = await tx.query<PersonCycleBalanceRow>(
     `SELECT c.id AS cycle_id, c.label, c.reference_month, c.status::text AS status,
             b.owed_cents::int8 AS owed_cents, b.i_owe_cents::int8 AS i_owe_cents,
-            b.settled_cents::int8 AS settled_cents, b.carried_in_cents::int8 AS carried_in_cents,
+            b.settled_cents::int8 AS settled_cents, b.received_cents::int8 AS received_cents,
+            b.paid_cents::int8 AS paid_cents, b.carried_in_cents::int8 AS carried_in_cents,
             b.carried_out_cents::int8 AS carried_out_cents, b.balance_cents::int8 AS balance_cents,
             b.agreed_cents, b.forecast_in_cents::int8 AS forecast_in_cents,
             b.pending_cents::int8 AS pending_cents
@@ -188,7 +191,7 @@ export async function listPersonCycleBalances(
        JOIN cycles c ON c.workspace_id = b.workspace_id AND c.id = b.cycle_id
       WHERE b.workspace_id = $1 AND b.person_id = $2
         AND ($3 OR b.balance_cents <> 0 OR b.carried_in_cents <> 0 OR b.carried_out_cents <> 0
-             OR b.forecast_in_cents <> 0)
+             OR b.forecast_in_cents <> 0 OR c.status = 'open')
       ORDER BY c.reference_month DESC`,
     [workspaceId, personId, includeZero],
   );
@@ -248,6 +251,40 @@ export async function listPersonPaidTransactions(
       WHERE t.workspace_id = $1 AND t.paid_by_person_id = $2 AND t.cycle_id = $3
         AND t.deleted_at IS NULL
       ORDER BY t.occurred_on, t.created_at, t.id`,
+    [workspaceId, personId, cycleId],
+  );
+  return rows;
+}
+
+/** Receita que a pessoa me paga ou despesa que eu pago a ela, no ciclo (BE-168). */
+export interface PersonEntryRow {
+  transaction_id: string;
+  type: 'income' | 'expense';
+  description: string;
+  occurred_on: IsoDate;
+  due_date: IsoDate | null;
+  amount_cents: number;
+  is_settled: boolean;
+}
+
+/** `person_entries` da pessoa no ciclo. `is_settled`: marcada, ou a conta do ciclo está zerada. */
+export async function listPersonEntries(
+  tx: Tx,
+  workspaceId: string,
+  personId: string,
+  cycleId: string,
+): Promise<PersonEntryRow[]> {
+  const { rows } = await tx.query<PersonEntryRow>(
+    `SELECT e.id AS transaction_id, e.type::text AS type, e.description, e.occurred_on, e.due_date,
+            e.amount_cents::int8 AS amount_cents,
+            e.settled_at IS NOT NULL OR EXISTS (
+              SELECT 1 FROM person_cycle_balances b
+               WHERE b.workspace_id = e.workspace_id AND b.person_id = e.person_id
+                 AND b.cycle_id = e.cycle_id AND b.balance_cents = 0 AND b.carried_out_cents = 0
+            ) AS is_settled
+       FROM person_entries e
+      WHERE e.workspace_id = $1 AND e.person_id = $2 AND e.cycle_id = $3
+      ORDER BY e.occurred_on, e.created_at, e.id`,
     [workspaceId, personId, cycleId],
   );
   return rows;

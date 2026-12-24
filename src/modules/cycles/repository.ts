@@ -693,6 +693,8 @@ export interface CyclePersonBalanceRow {
   owed_cents: number;
   i_owe_cents: number;
   settled_cents: number;
+  received_cents: number;
+  paid_cents: number;
   carried_in_cents: number;
   carried_out_cents: number;
   balance_cents: number;
@@ -728,6 +730,8 @@ export async function listCyclePeopleBalances(
             COALESCE(cur.owed_cents, 0)::int8 AS owed_cents,
             COALESCE(cur.i_owe_cents, 0)::int8 AS i_owe_cents,
             COALESCE(cur.settled_cents, 0)::int8 AS settled_cents,
+            COALESCE(cur.received_cents, 0)::int8 AS received_cents,
+            COALESCE(cur.paid_cents, 0)::int8 AS paid_cents,
             COALESCE(cur.carried_in_cents, 0)::int8 AS carried_in_cents,
             COALESCE(cur.carried_out_cents, 0)::int8 AS carried_out_cents,
             COALESCE(cur.balance_cents, 0)::int8 AS balance_cents,

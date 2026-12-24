@@ -210,6 +210,7 @@ export const transactionRoutes: FastifyPluginCallback = (instance, _opts, done) 
           'checklist e no resumo. Já pendente devolve `200` sem mudança. **Cartão:** `422 ' +
           'settle_statement_instead` com o `statement_id` (use `DELETE ' +
           '{ws}/statements/{id}/settle`). Pago por outra pessoa: `422 paid_by_always_settled`. ' +
+          'Quitado por um acerto com a pessoa: `422 settled_with_person` (exclua o acerto). ' +
           'Ciclo fechado dá `409 CYCLE_CLOSED`.',
         tags: ['transactions'],
         params: WsIdParams,

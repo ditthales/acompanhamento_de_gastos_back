@@ -278,6 +278,15 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   que não são pendência nem passam para o seguinte, e reabrir as devolve. Os totais por categoria
   continuam reais. Muda BE-058, BE-059, BE-060, BE-120, BE-121 e BE-122. Código: view `cycle_budgets`,
   tabela `budget_closures` (migração `027`) e `src/modules/budgets/`.
+- **D-020 · Receitas e despesas com uma pessoa entram na conta dela (BE-168).**
+  `counterparty_person_id` era só informativo: a mesada paga pelo pai aparecia ao lado do saldo dele.
+  Agora a receita soma no que a pessoa me paga, e a despesa fora do cartão, no que eu pago a ela, pelo
+  valor inteiro. O lançamento deixa de ser item do checklist e faz parte do item da pessoa, então nada
+  conta duas vezes. `settled_at` dele vale como acerto, e um acerto que zera a conta quita o lançamento.
+  O item da pessoa passa a valer o saldo mais o que já foi acertado, e quem teve dinheiro nos dois
+  sentidos tem um item em cada lista. O combinado (BE-114) desconta só o que a pessoa pagou. O que não
+  foi pago passa para o ciclo seguinte no saldo dela. Muda BE-056, BE-058, BE-059, BE-070, BE-075,
+  BE-076, BE-103, BE-104 e BE-114. Código: view `person_entries` (migração `028`).
 
 ## Produção
 
