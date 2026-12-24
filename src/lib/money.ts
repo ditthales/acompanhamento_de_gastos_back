@@ -114,6 +114,25 @@ export function splitAmount(amountCents: number, weights: Weight[]): SplitResult
 }
 
 /**
+ * Pesos de uma divisão manual (BE-169): cada pessoa tem `parte / baseCents`, e "eu", o que sobra.
+ * Aplicados ao próprio `baseCents`, devolvem as partes exatas.
+ */
+export function weightsFromShares(
+  baseCents: number,
+  shares: readonly { person_id: string; amount_cents: number }[],
+): Weight[] {
+  const den = BigInt(baseCents);
+  const others = shares.map((s) => ({
+    personId: s.person_id,
+    isSelf: false,
+    num: BigInt(s.amount_cents),
+    den,
+  }));
+  const num = others.reduce((rest, w) => rest - w.num, den);
+  return [{ personId: 'self', isSelf: true, num, den }, ...others];
+}
+
+/**
  * Pesos de cada participante segundo o método:
  *
  * | Método | Peso |

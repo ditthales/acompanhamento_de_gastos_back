@@ -1,6 +1,7 @@
 // Schemas Zod de entrada e saída: fonte única para validação, tipos e OpenAPI.
 import { z } from 'zod';
 import { date, month, positiveCents, uuid } from '../../lib/schemas.js';
+import { noRepeatedPerson, Share, ShareInput } from '../transactions/schemas.js';
 
 const int = z.number().int();
 const timestamp = z.iso.datetime({ offset: true });
@@ -22,7 +23,10 @@ export const InstallmentPlanStatus = z
     ),
     my_ratio: z
       .number()
-      .describe('Minha proporção pela regra: 1 sem regra, 0 numa regra sem "eu" ("100% Mãe").'),
+      .describe(
+        'Minha proporção, pela regra ou pelas partes manuais: 1 sem divisão, 0 numa regra sem "eu" ' +
+          '("100% Mãe").',
+      ),
     my_installment_cents: int.describe(
       'Minha parte da parcela do mês: `round(parcela × my_ratio)`. Fora do intervalo, usa ' +
         '`installment_amount_cents`.',
@@ -42,7 +46,12 @@ export const InstallmentPlan = z
     account_id: uuid,
     account_name: z.string(),
     category_id: uuid.nullable(),
-    split_rule_id: uuid.nullable().describe('`null` = 100% meu.'),
+    split_rule_id: uuid.nullable().describe('`null` = divisão manual (`shares`) ou 100% meu.'),
+    shares: z
+      .array(Share)
+      .describe(
+        'Partes manuais das outras pessoas em cada parcela, por nome. Vazio com regra ou 100% meu.',
+      ),
     installment_amount_cents: int.describe('Valor de cada parcela, em centavos.'),
     first_installment_amount_cents: int
       .nullable()
@@ -68,6 +77,7 @@ export const InstallmentPlan = z
         account_name: 'Inter',
         category_id: 'd3000000-0000-4000-8000-000000000004',
         split_rule_id: null,
+        shares: [],
         installment_amount_cents: 28062,
         first_installment_amount_cents: 28069,
         installments_count: 12,
@@ -109,7 +119,16 @@ export const CreateInstallmentPlanBody = z
       .describe('1 a 140 caracteres, **sem** o `X/Y` ("Notebook", não "Notebook 6/12").'),
     account_id: uuid.describe('Conta ativa: cartão, loja, empréstimo ou conta.'),
     category_id: uuid.nullable().optional().describe('Categoria ativa de despesa.'),
-    split_rule_id: uuid.nullable().optional().describe('Regra ativa. Sem regra = 100% meu.'),
+    split_rule_id: uuid.nullable().optional().describe('Regra ativa. Exclusivo com `shares`.'),
+    shares: z
+      .array(ShareInput)
+      .max(10, 'must have at most 10 items')
+      .optional()
+      .describe(
+        'Partes manuais das outras pessoas em **cada parcela** (o resto é meu). A primeira ' +
+          'diferente é dividida na mesma proporção. Exclusivo com `split_rule_id`. No `PATCH`, ' +
+          'substituem a regra e as partes atuais; `[]`: 100% meu.',
+      ),
     installments_count: z
       .number({ error: () => 'must be an integer between 1 and 480' })
       .int('must be an integer between 1 and 480')
@@ -147,6 +166,7 @@ export const CreateInstallmentPlanBody = z
       .describe('Compra antiga: o mês (dia 1) em que está na `current_installment`.'),
     purchase_date: date.nullable().optional().describe('Data da compra.'),
   })
+  .superRefine((p, ctx) => noRepeatedPerson(p.shares, ctx))
   .meta({
     examples: [
       {
@@ -288,6 +308,7 @@ export const InstallmentPlanDetail = InstallmentPlan.extend({
       account_name: 'Inter',
       category_id: 'd3000000-0000-4000-8000-000000000004',
       split_rule_id: null,
+      shares: [],
       installment_amount_cents: 28063,
       first_installment_amount_cents: null,
       installments_count: 4,
@@ -352,6 +373,7 @@ export const UpdateInstallmentPlanBody = z
     account_id: CreateInstallmentPlanBody.shape.account_id,
     category_id: CreateInstallmentPlanBody.shape.category_id,
     split_rule_id: CreateInstallmentPlanBody.shape.split_rule_id,
+    shares: CreateInstallmentPlanBody.shape.shares,
     installments_count: CreateInstallmentPlanBody.shape.installments_count,
     installment_amount_cents: positiveCents.describe(
       'Valor de cada parcela. Sem `first_installment_amount_cents`, todas ficam iguais.',
@@ -371,6 +393,7 @@ export const UpdateInstallmentPlanBody = z
     purchase_date: CreateInstallmentPlanBody.shape.purchase_date,
   })
   .partial()
+  .superRefine((p, ctx) => noRepeatedPerson(p.shares, ctx))
   .meta({ examples: [{ installment_amount_cents: 30000 }, { installments_count: 10 }] });
 
 export type UpdateInstallmentPlanInput = z.output<typeof UpdateInstallmentPlanBody>;

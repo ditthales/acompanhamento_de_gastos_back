@@ -113,6 +113,7 @@ describe('GET {ws}/installment-plans (BE-080)', () => {
         account_name: 'Inter',
         category_id: null,
         split_rule_id: null,
+        shares: [],
         installment_amount_cents: 28063,
         first_installment_amount_cents: null,
         installments_count: 10,

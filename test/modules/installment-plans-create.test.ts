@@ -200,6 +200,7 @@ describe('POST {ws}/installment-plans (BE-081)', () => {
         account_name: 'Inter',
         category_id: s.eletronicos.id,
         split_rule_id: null,
+        shares: [],
         installment_amount_cents: 28062,
         first_installment_amount_cents: 28069,
         installments_count: 12,

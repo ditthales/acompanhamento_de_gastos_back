@@ -171,6 +171,7 @@ describe('POST {ws}/recurring-templates (BE-091)', () => {
         category_id: s.salario.id,
         counterparty_person_id: s.pai.id,
         split_rule_id: null,
+        shares: [],
         day_of_month: 5,
         starts_on_month: '2026-11-01',
         ends_on_month: null,

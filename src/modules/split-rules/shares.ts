@@ -31,8 +31,8 @@ export async function computeShares(
 }
 
 /**
- * Apaga as partes do lançamento e grava as novas: as de `manual`, quando vierem, senão as de
- * `computeShares` pela regra; sem regra e sem `manual`, o lançamento fica 100% de "eu" (sem
+ * Apaga as partes do lançamento e grava as novas: com regra, as de `computeShares`; sem ela, as de
+ * `manual`; sem regra e sem `manual`, o lançamento fica 100% de "eu" (sem
  * partes). Só as partes dos outros são gravadas, e as de valor 0 não.
  */
 export async function replaceShares(
@@ -47,8 +47,9 @@ export async function replaceShares(
     workspaceId,
     transactionId,
   ]);
-  const others =
-    manual ?? (ruleId ? (await computeShares(tx, workspaceId, amountCents, ruleId)).others : []);
+  const others = ruleId
+    ? (await computeShares(tx, workspaceId, amountCents, ruleId)).others
+    : (manual ?? []);
   const rows = others
     .filter((o) => o.amountCents !== 0)
     .map((o) => ({ person_id: o.personId, amount_cents: o.amountCents }));

@@ -2,6 +2,7 @@
 // recorrente: abrir ciclo (BE-052) e criar modelo (BE-091) a chamam.
 import type { Tx } from '../../db/tx.js';
 import { dayInCycle } from '../../lib/dates.js';
+import { manualSharesOf } from '../split-rules/manual-shares.js';
 import { replaceShares } from '../split-rules/shares.js';
 import {
   insertRecurringTransaction,
@@ -51,7 +52,7 @@ export function recurringTransaction(
  *   volta). O índice `transactions_recurring_once` garante isso também em chamadas simultâneas.
  * - `due_date = dayInCycle(ciclo, day_of_month)`, nulo sem dia ou em conta cartão;
  *   `occurred_on = due_date ?? início do ciclo`; nasce pendente.
- * - Partes pela regra do modelo (`replaceShares`, BE-045).
+ * - Partes pela regra ou pela divisão manual do modelo (`replaceShares`, BE-045 e BE-169).
  * - Ciclo `closed` nunca é tocado.
  */
 export async function applyRecurring(tx: Tx, args: ApplyRecurringArgs): Promise<number> {
@@ -61,7 +62,14 @@ export async function applyRecurring(tx: Tx, args: ApplyRecurringArgs): Promise<
     const fields = recurringTransaction(template, args.cycleId);
     const id = await insertRecurringTransaction(tx, args.wsId, fields);
     if (!id) continue;
-    await replaceShares(tx, args.wsId, id, fields.amount_cents, fields.split_rule_id);
+    await replaceShares(
+      tx,
+      args.wsId,
+      id,
+      fields.amount_cents,
+      fields.split_rule_id,
+      manualSharesOf(template.shares, template.amount_cents),
+    );
     created++;
   }
   return created;
