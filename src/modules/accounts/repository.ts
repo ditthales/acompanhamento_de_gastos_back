@@ -140,6 +140,21 @@ export async function hasTransactions(
   return rows[0]!.exists;
 }
 
+/** Recorrentes de receita não arquivados da conta: ela não pode virar cartão (BE-159). */
+export async function recurringIncomeTemplateIds(
+  tx: Tx,
+  workspaceId: string,
+  accountId: string,
+): Promise<string[]> {
+  const { rows } = await tx.query<{ id: string }>(
+    `SELECT id FROM recurring_templates
+      WHERE workspace_id = $1 AND account_id = $2 AND type = 'income' AND archived_at IS NULL
+      ORDER BY created_at, id`,
+    [workspaceId, accountId],
+  );
+  return rows.map((r) => r.id);
+}
+
 /**
  * Parcelamentos **não cancelados** da conta com parcela no mês `month` ou depois (último mês =
  * `first_reference_month + installments_count - 1`). Bloqueiam o arquivamento (BE-034).

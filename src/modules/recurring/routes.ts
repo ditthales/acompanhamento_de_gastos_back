@@ -57,7 +57,8 @@ export const recurringRoutes: FastifyPluginCallback = (instance, _opts, done) =>
           'lançamento nasce pendente, com vencimento no `day_of_month` (sem vencimento no ' +
           'cartão). Referências como em `POST {ws}/transactions`. `ends_on_month` antes do ' +
           'início dá `400`. Erros de negócio em `422 BUSINESS_RULE`: `income_cannot_be_split`, ' +
-          '`archived_reference`, `category_scope_mismatch`.',
+          '`archived_reference`, `category_scope_mismatch`, `income_on_credit_card` (receita não ' +
+          'fica em cartão).',
         tags: ['recurring'],
         params: WsParams,
         body: CreateRecurringTemplateBody,
@@ -93,7 +94,7 @@ export const recurringRoutes: FastifyPluginCallback = (instance, _opts, done) =>
           '(`updated_transactions`). `archived: false` desarquiva. Validações como na criação, ' +
           'sobre o resultado: `ends_on_month` antes do início dá `400`; erros de negócio em ' +
           '`422 BUSINESS_RULE`: `income_cannot_be_split`, `archived_reference` (só nas ' +
-          'referências alteradas), `category_scope_mismatch`.',
+          'referências alteradas), `category_scope_mismatch`, `income_on_credit_card`.',
         tags: ['recurring'],
         params: WsIdParams,
         body: UpdateRecurringTemplateBody,

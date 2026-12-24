@@ -107,7 +107,8 @@ export const accountRoutes: FastifyPluginCallback = (instance, _opts, done) => {
           'enviados mudam (`null` apaga um opcional); `{}` devolve a conta como está. Cartão ' +
           'precisa de `due_day` no resultado (`400 VALIDATION_ERROR`). Trocar `kind` de ou para ' +
           '`credit_card` só é permitido se a conta não tiver lançamentos (`422 BUSINESS_RULE`, ' +
-          '`issue: "account_has_transactions"`); a conta que vira cartão ganha fatura nos ciclos ' +
+          '`issue: "account_has_transactions"`), e a conta de um recorrente de receita não pode ' +
+          'virar cartão (`account_has_recurring_income`, com `recurring_template_ids`); a conta que vira cartão ganha fatura nos ciclos ' +
           '`open`/`planned`, e a que deixa de ser perde as faturas dos ciclos não fechados. ' +
           'Mudar `closing_day`/`due_day` de um cartão recalcula `closing_date`/`due_date` das ' +
           'faturas não pagas de ciclos não fechados. Nome repetido entre as ativas, ao renomear ' +

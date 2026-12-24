@@ -1,7 +1,7 @@
 // Validação das referências e das partes de um lançamento (BE-071), reaproveitada por BE-073
 // (editar) e BE-091 (recorrentes).
 import type { Tx } from '../../db/tx.js';
-import { ApiError, type ErrorDetail } from '../../lib/errors.js';
+import { ApiError, businessRule, type ErrorDetail } from '../../lib/errors.js';
 import { findPeople, findRule } from '../split-rules/repository.js';
 import { findTransactionRefs, type AccountRefRow } from './repository.js';
 import type { ShareInputValue } from './schemas.js';
@@ -61,6 +61,19 @@ export async function validateRefs(
   }
   if (problems.length > 0) throw new ApiError(422, 'BUSINESS_RULE', undefined, problems);
   return refs.account;
+}
+
+/**
+ * Receita não entra em cartão (BE-159): o checklist deixa de fora o que é de cartão, e a fatura soma
+ * só despesas, então ela sumiria do ciclo. Estorno é despesa negativa.
+ */
+export function rejectIncomeOnCard(
+  type: 'expense' | 'income',
+  account: AccountRefRow | undefined,
+): void {
+  if (type === 'income' && account?.kind === 'credit_card') {
+    throw businessRule('income_on_credit_card', { field: 'account_id' });
+  }
 }
 
 /**

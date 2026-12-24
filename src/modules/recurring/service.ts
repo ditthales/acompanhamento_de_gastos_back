@@ -6,7 +6,7 @@ import { ApiError, businessRule, notFound } from '../../lib/errors.js';
 import { currentReferenceMonth } from '../cycles/repository.js';
 import { replaceShares } from '../split-rules/shares.js';
 import type { AccountRefRow } from '../transactions/repository.js';
-import { validateRefs } from '../transactions/refs.js';
+import { rejectIncomeOnCard, validateRefs } from '../transactions/refs.js';
 import { applyRecurring } from './apply.js';
 import {
   archiveTemplate as archiveTemplateRow,
@@ -52,7 +52,8 @@ export function toTemplateBody(row: TemplateRow, month: IsoDate): RecurringTempl
 }
 
 /**
- * Confere as referências como num lançamento (BE-071) e que receita não se divide. `changed`
+ * Confere as referências como num lançamento (BE-071), que receita não se divide e que não
+ * fica em cartão (BE-159). `changed`
  * (BE-092) limita o `archived_reference` aos campos alterados.
  */
 export async function validateTemplateRefs(
@@ -68,6 +69,7 @@ export async function validateTemplateRefs(
   changed?: ReadonlySet<string>,
 ): Promise<AccountRefRow | undefined> {
   const account = await validateRefs(tx, workspaceId, t, changed);
+  rejectIncomeOnCard(t.type, account);
   if (t.type === 'income' && t.split_rule_id) {
     throw businessRule('income_cannot_be_split', { field: 'split_rule_id' });
   }
