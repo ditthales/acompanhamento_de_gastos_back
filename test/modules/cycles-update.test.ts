@@ -155,8 +155,7 @@ describe('PATCH {ws}/cycles/{id} (BE-054)', () => {
       [ws.id, inter.id, nubank.id, dec.id],
     );
 
-    // Encurtado para 05/12 a 02/01, o dia 3 não cabe mais: a fatura não paga fecha no fim do
-    // ciclo (02/01) e vence em 10/01. A paga continua com 03/01.
+    // A fatura não paga é refeita pelo ciclo (vence em 10/12, dentro dele). A paga não muda.
     const res = await patch(ana, ana.workspaceId, dec.id, { end_date: '2027-01-02' });
 
     expect(res.statusCode).toBe(200);
@@ -167,7 +166,7 @@ describe('PATCH {ws}/cycles/{id} (BE-054)', () => {
     );
     expect(rows).toEqual(
       expect.arrayContaining([
-        { account_id: inter.id, closing_date: '2027-01-02', due_date: '2027-01-10' },
+        { account_id: inter.id, closing_date: '2026-12-03', due_date: '2026-12-10' },
         { account_id: nubank.id, closing_date: '2027-01-03', due_date: '2027-01-10' },
       ]),
     );

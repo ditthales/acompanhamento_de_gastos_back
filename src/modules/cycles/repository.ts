@@ -6,7 +6,7 @@
 // o módulo de ciclos (M4, BE-050 em diante) completa o resto.
 import { buildPatch } from '../../db/patch.js';
 import type { Tx } from '../../db/tx.js';
-import type { IsoDate } from '../../lib/dates.js';
+import type { IsoDate, StatementDates } from '../../lib/dates.js';
 import type { CycleStatusValue, StatementStatusValue } from './schemas.js';
 
 /** Linha de `cycles` como a API devolve (BE-050 em diante). */
@@ -492,32 +492,33 @@ export async function findCycleContaining(
   return rows[0];
 }
 
-/** O ciclo do workspace com esse mês de referência, se houver (BE-051). */
-export async function findCycleByReferenceMonth(
-  tx: Tx,
-  workspaceId: string,
-  referenceMonth: IsoDate,
-): Promise<CycleRow | undefined> {
-  const { rows } = await tx.query<CycleRow>(
-    `SELECT ${CYCLE_COLUMNS} FROM cycles WHERE workspace_id = $1 AND reference_month = $2::date`,
-    [workspaceId, referenceMonth],
-  );
-  return rows[0];
+/** Ciclo com o fechamento gravado na fatura de um cartão; `null` sem fatura ou sem fechamento. */
+export interface CycleWithClosingRow extends CycleRow {
+  closing_date: IsoDate | null;
 }
 
-/** Data de fechamento gravada na fatura do cartão no ciclo, se a fatura existir (BE-051). */
-export async function findStatementClosingDate(
+/**
+ * Ciclos que terminam em `from` ou depois, em ordem, com o fechamento da fatura do cartão em cada
+ * um (BE-155). Bastam os primeiros: a fatura de uma compra vence em até dois ciclos.
+ */
+export async function listCyclesWithClosing(
   tx: Tx,
   workspaceId: string,
   accountId: string,
-  cycleId: string,
-): Promise<IsoDate | undefined> {
-  const { rows } = await tx.query<{ closing_date: IsoDate }>(
-    `SELECT closing_date FROM account_statements
-      WHERE workspace_id = $1 AND account_id = $2 AND cycle_id = $3`,
-    [workspaceId, accountId, cycleId],
+  from: IsoDate,
+): Promise<CycleWithClosingRow[]> {
+  const { rows } = await tx.query<CycleWithClosingRow>(
+    `SELECT c.id, c.label, c.reference_month, c.start_date, c.end_date, c.status, c.notes,
+            c.created_at, c.closed_at, s.closing_date
+       FROM cycles c
+       LEFT JOIN account_statements s
+              ON s.workspace_id = c.workspace_id AND s.cycle_id = c.id AND s.account_id = $2
+      WHERE c.workspace_id = $1 AND c.end_date >= $3::date
+      ORDER BY c.start_date
+      LIMIT 12`,
+    [workspaceId, accountId, from],
   );
-  return rows[0]?.closing_date;
+  return rows;
 }
 
 /**
@@ -538,7 +539,7 @@ export async function listWritableCycles(tx: Tx, workspaceId: string): Promise<C
 export interface InsertStatementInput {
   accountId: string;
   cycleId: string;
-  closingDate: IsoDate;
+  closingDate: IsoDate | null;
   dueDate: IsoDate | null;
 }
 
@@ -594,7 +595,7 @@ export async function updateStatementDates(
   tx: Tx,
   workspaceId: string,
   statementId: string,
-  dates: { closingDate: IsoDate; dueDate: IsoDate | null },
+  dates: StatementDates,
 ): Promise<void> {
   await tx.query(
     `UPDATE account_statements SET closing_date = $3, due_date = $4

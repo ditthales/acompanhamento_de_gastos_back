@@ -134,8 +134,8 @@ export const SuggestCycleQuery = z.strictObject({
   account_id: uuid
     .optional()
     .describe(
-      'Conta do lançamento (opcional). Se for cartão de crédito, uma compra depois do ' +
-        'fechamento da fatura cai no ciclo seguinte. Conta de outro workspace dá ' +
+      'Conta do lançamento (opcional). Se for cartão de crédito, a compra vai para o ciclo em ' +
+        'que a fatura dela vence. Conta de outro workspace dá ' +
         '`422 INVALID_REFERENCE`.',
     ),
 });
@@ -156,8 +156,8 @@ export type CycleRefBody = z.output<typeof CycleRef>;
 export const SuggestReason = z
   .enum(['date_in_cycle', 'after_card_closing', 'no_cycle_for_date'])
   .describe(
-    '`date_in_cycle`: o ciclo que contém a data. `after_card_closing`: compra no cartão depois ' +
-      'do fechamento da fatura, vai para o ciclo seguinte (`cycle` pode ser `null` se ele ainda ' +
+    '`date_in_cycle`: o ciclo que contém a data. `after_card_closing`: compra no cartão cuja ' +
+      'fatura vence em outro ciclo, em geral o seguinte (`cycle` pode ser `null` se ele ainda ' +
       'não existe). `no_cycle_for_date`: nenhum ciclo contém a data.',
   );
 
@@ -972,8 +972,10 @@ export const Statement = z
     id: uuid,
     account_id: uuid.describe('O cartão.'),
     account_name: z.string().describe('Nome do cartão.'),
-    closing_date: date.nullable().describe('Fechamento da fatura.'),
-    due_date: date.nullable().describe('Vencimento da fatura.'),
+    closing_date: date
+      .nullable()
+      .describe('Fechamento da fatura; `null` se o cartão não tem dia de fechamento.'),
+    due_date: date.nullable().describe('Vencimento da fatura, dentro do ciclo.'),
     amount_cents: z
       .number()
       .int()

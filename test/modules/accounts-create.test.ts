@@ -206,8 +206,8 @@ describe('POST {ws}/accounts (BE-031)', () => {
     expect(res.statusCode).toBe(201);
     const statements = await statementsOf(res.json<AccountBody>().id);
     expect(statements).toEqual([
-      { cycle_id: open.id, closing_date: '2027-01-03', due_date: '2027-01-10' },
-      { cycle_id: planned.id, closing_date: '2027-02-03', due_date: '2027-02-10' },
+      { cycle_id: open.id, closing_date: '2026-12-03', due_date: '2026-12-10' },
+      { cycle_id: planned.id, closing_date: '2027-01-03', due_date: '2027-01-10' },
     ]);
     expect(statements.map((s) => s.cycle_id)).not.toContain(closed.id);
   });
@@ -226,10 +226,10 @@ describe('POST {ws}/accounts (BE-031)', () => {
         WHERE cycle_id = $1 AND item_kind = 'statement'`,
       [open.id],
     );
-    expect(rows).toEqual([{ label: 'Inter', amount_cents: 0, due_date: '2027-01-10' }]);
+    expect(rows).toEqual([{ label: 'Inter', amount_cents: 0, due_date: '2026-12-10' }]);
   });
 
-  it('cartão sem closing_day: fechamento no fim do ciclo, vencimento no mês seguinte se preciso', async () => {
+  it('cartão sem closing_day: fatura sem fechamento, vencimento dentro do ciclo', async () => {
     const ana = await makeRegisteredUser();
     const cycle = await makeCycle(
       { id: ana.workspaceId },
@@ -243,7 +243,7 @@ describe('POST {ws}/accounts (BE-031)', () => {
     });
 
     expect(await statementsOf(res.json<AccountBody>().id)).toEqual([
-      { cycle_id: cycle.id, closing_date: '2027-01-04', due_date: '2027-02-02' },
+      { cycle_id: cycle.id, closing_date: null, due_date: '2027-01-02' },
     ]);
   });
 

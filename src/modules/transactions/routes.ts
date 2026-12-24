@@ -77,7 +77,7 @@ export const transactionRoutes: FastifyPluginCallback = (instance, _opts, done) 
         summary: 'Lançar despesa, receita ou estorno',
         description:
           'Lança um item. Sem `cycle_id`, vai para o ciclo sugerido pela data e pela conta (compra ' +
-          'no cartão depois do fechamento cai no ciclo seguinte); sem ciclo para a data dá ' +
+          'no cartão vai para o ciclo em que a fatura vence); sem ciclo para a data dá ' +
           '`422 no_cycle_for_date`. **Pagamento:** no cartão, quem é paga é a fatura (`settled: ' +
           'true` dá `422 settle_statement_instead`); fora dele, sem `due_date` nasce pago (débito, ' +
           'Pix) e com `due_date` nasce pendente; `settled` informado é respeitado. **Divisão:** ' +
