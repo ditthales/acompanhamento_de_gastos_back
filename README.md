@@ -353,8 +353,7 @@ O passo a passo do servidor está em [`deploy/README.md`](deploy/README.md) (M10
 executa os testes contra ele. Só precisa do Docker rodando.
 
 As imagens (PostgreSQL e Node) vêm de `public.ecr.aws/docker/library`, o espelho das imagens oficiais
-no Amazon ECR Public, que não tem o limite de downloads do Docker Hub (BE-133). Se ele
-recusar por limite de dados (`429`), o deploy e o teste dos scripts usam `mirror.gcr.io/library` (BE-185). Para usar outra nos
+no Amazon ECR Public, que não tem o limite de downloads do Docker Hub (BE-133). No GitHub, se ele recusar por limite de dados (`429`), `deploy/test/pull-images.sh` baixa do espelho do Google (BE-185). Para usar outra nos
 testes: `POSTGRES_IMAGE=postgres:16 npm test`. A única exceção é o Ryuk, que o Testcontainers usa
 para limpar containers e só existe no Docker Hub: roda na sua máquina, e no CI fica desligado
 (`TESTCONTAINERS_RYUK_DISABLED`), porque o runner é descartado no fim.

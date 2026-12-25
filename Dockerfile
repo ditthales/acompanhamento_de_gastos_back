@@ -1,8 +1,7 @@
 # Imagens do espelho oficial no Amazon ECR Public, sem o limite de downloads do Docker Hub (BE-133).
 
 # ---- build: compila o TypeScript ----
-ARG REGISTRY=public.ecr.aws/docker/library
-FROM ${REGISTRY}/node:26-alpine AS build
+FROM public.ecr.aws/docker/library/node:26-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
@@ -11,13 +10,13 @@ COPY src ./src
 RUN npm run build
 
 # ---- deps: só dependências de produção ----
-FROM ${REGISTRY}/node:26-alpine AS deps
+FROM public.ecr.aws/docker/library/node:26-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
 # ---- runtime ----
-FROM ${REGISTRY}/node:26-alpine AS runtime
+FROM public.ecr.aws/docker/library/node:26-alpine AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
 COPY --chown=node:node package.json ./
