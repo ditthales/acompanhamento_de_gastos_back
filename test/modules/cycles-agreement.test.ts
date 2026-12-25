@@ -251,7 +251,7 @@ describe('PUT e DELETE {ws}/cycles/{id}/people/{personId}/agreement (BE-114)', (
     expect(await item(s, s.nov)).toMatchObject({ pending_cents: 140000 });
   });
 
-  it('a previsão pula ciclo fechado e anda um ciclo por vez', async () => {
+  it('a previsão pula ciclo fechado e segue adiante (BE-184)', async () => {
     const s = await setup();
     const jan = await makeCycle(s.ws, { start_date: '2027-01-05', end_date: '2027-02-04' });
     const feb = await makeCycle(s.ws, { start_date: '2027-02-05', end_date: '2027-03-04' });
@@ -259,16 +259,70 @@ describe('PUT e DELETE {ws}/cycles/{id}/people/{personId}/agreement (BE-114)', (
     await close(s, s.dec);
     await agree(s, s.nov, 140000);
 
-    // Combinado em janeiro: só o saldo do próprio janeiro (50000 − 20000) vai para fevereiro.
+    // Combinado em janeiro: o que veio (90000) e o próprio (50000) menos 20000 vão para fevereiro.
     expect(await agree(s, jan, 20000)).toMatchObject({
       balance_cents: 50000,
       forecast_in_cents: 90000,
       pending_cents: 20000,
-      deferred_cents: 30000,
+      deferred_cents: 120000,
     });
     expect(await item(s, s.dec)).toBeUndefined();
     expect(await item(s, jan)).toMatchObject({ amount_cents: 140000, pending_cents: 20000 });
-    expect(await item(s, feb)).toMatchObject({ pending_cents: 30000, forecast_in_cents: 30000 });
+    expect(await item(s, feb)).toMatchObject({ pending_cents: 120000, forecast_in_cents: 120000 });
+  });
+
+  it('o resto segue pelos ciclos planejados enquanto houver combinado (BE-184)', async () => {
+    const s = await setup();
+    const cycles = [s.dec];
+    for (const [start_date, end_date] of [
+      ['2027-01-05', '2027-02-04'],
+      ['2027-02-05', '2027-03-04'],
+      ['2027-03-05', '2027-04-04'],
+    ] as const) {
+      cycles.push(await makeCycle(s.ws, { start_date, end_date }));
+    }
+    const [dec, jan, feb, mar] = cycles as [TestCycle, TestCycle, TestCycle, TestCycle];
+    await owe(s.ws, s.nov, s.lais.id, 270000); // 5.000,00 em novembro
+    await owe(s.ws, dec, s.lais.id, 10000);
+    await owe(s.ws, jan, s.lais.id, 20000);
+
+    await agree(s, s.nov, 140000);
+    await agree(s, dec, 140000);
+    // Já pago em dezembro: o saldo do próprio ciclo fica negativo, e o resto segue igual.
+    await receive(s, dec, 140000);
+    expect(await item(s, dec)).toMatchObject({ pending_cents: 0, forecast_in_cents: 360000 });
+    expect(await item(s, jan)).toMatchObject({ pending_cents: 250000, forecast_in_cents: 230000 });
+    // Sem combinado em janeiro, espera-se tudo lá e nada segue.
+    expect(await item(s, feb)).toBeUndefined();
+
+    // Fevereiro não tem saldo próprio: o combinado dele vale sobre o que chega.
+    await agree(s, feb, 50000);
+    expect(await agree(s, jan, 140000)).toMatchObject({ deferred_cents: 110000 });
+    expect(await item(s, feb)).toMatchObject({ pending_cents: 50000, forecast_in_cents: 110000 });
+    expect(await item(s, mar)).toMatchObject({ pending_cents: 60000, forecast_in_cents: 60000 });
+
+    // Um combinado que cobre tudo zera a sequência, e a sobra dele não abate o ciclo seguinte.
+    await agree(s, jan, 900000);
+    await owe(s.ws, feb, s.lais.id, 70000);
+    expect(await item(s, feb)).toMatchObject({ forecast_in_cents: 0, pending_cents: 50000 });
+    expect(await item(s, mar)).toMatchObject({ pending_cents: 20000 });
+  });
+
+  it('fechar os ciclos em ordem não muda o que os seguintes mostram (BE-184)', async () => {
+    const s = await setup();
+    const jan = await makeCycle(s.ws, { start_date: '2027-01-05', end_date: '2027-02-04' });
+    await owe(s.ws, s.dec, s.lais.id, 10000);
+    await agree(s, s.nov, 100000);
+    await agree(s, s.dec, 100000);
+    expect(await item(s, jan)).toMatchObject({ pending_cents: 40000, forecast_in_cents: 40000 });
+
+    await receive(s, s.nov, 100000);
+    await close(s, s.nov);
+    expect(await item(s, jan)).toMatchObject({ pending_cents: 40000, forecast_in_cents: 40000 });
+
+    await receive(s, s.dec, 100000);
+    await close(s, s.dec);
+    expect(await item(s, jan)).toMatchObject({ pending_cents: 40000, carried_in_cents: 40000 });
   });
 
   it('combinado num ciclo em que a pessoa só tem previsão vale, e sem saldo nenhum é guardado', async () => {
