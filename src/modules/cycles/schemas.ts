@@ -1360,3 +1360,43 @@ export const Agreement = z
   });
 
 export type AgreementBody = z.output<typeof Agreement>;
+
+const count = (what: string) => z.number().int().nonnegative().describe(what);
+
+/** Resposta de `GET {ws}/cycles/{id}/deletion-preview` (BE-179). */
+export const CycleDeletionPreview = z
+  .object({
+    manual_transactions_count: count(
+      'Lançamentos feitos à mão, isto é, que não vieram de recorrente nem de parcelamento.',
+    ),
+    manual_expense_cents: z.number().int().describe('Soma das despesas feitas à mão.'),
+    manual_income_cents: z.number().int().describe('Soma das receitas feitas à mão.'),
+    settled_count: count(
+      'Recorrentes, parcelas e faturas marcados como pagos. Os feitos à mão não contam aqui.',
+    ),
+    settlements_count: count('Acertos com pessoas registrados no ciclo.'),
+    goal_movements_count: count('Aportes e retiradas de reservas feitos no ciclo.'),
+    adjustments_count: count(
+      'Ajustes que valem só neste ciclo: combinados com pessoas, orçamentos próprios ou encerrados ' +
+        'e datas ou valores mudados.',
+    ),
+  })
+  .meta({
+    id: 'CycleDeletionPreview',
+    description:
+      'O que o usuário fez no ciclo e que não volta se ele for excluído. Tudo 0: só há itens ' +
+      'automáticos, gerados de novo se o ciclo for recriado.',
+    examples: [
+      {
+        manual_transactions_count: 3,
+        manual_expense_cents: 45000,
+        manual_income_cents: 0,
+        settled_count: 1,
+        settlements_count: 0,
+        goal_movements_count: 0,
+        adjustments_count: 2,
+      },
+    ],
+  });
+
+export type CycleDeletionPreviewBody = z.output<typeof CycleDeletionPreview>;
