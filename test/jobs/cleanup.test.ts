@@ -9,6 +9,7 @@ import {
   makeCycle,
   makeGoal,
   makeGoalPlan,
+  makeInstallmentPlan,
   makePerson,
   makeRecurringTemplate,
   makeRegisteredUser,
@@ -36,6 +37,7 @@ const NOTHING = {
   signup_invites: 0,
   email_outbox: 0,
   transactions: 0,
+  installment_plans: 0,
 };
 
 const count = async (table: string, where = 'true', params: unknown[] = []) =>
@@ -186,6 +188,33 @@ describe('limpeza diária (BE-151)', () => {
     await apply();
     expect(await count('transactions')).toBe(1);
     expect(await count('transactions', 'deleted_at IS NULL')).toBe(0);
+  });
+
+  it('parcelamento excluído há mais de 90 dias sai junto com as parcelas (BE-178)', async () => {
+    const cycle = await makeCycle(ws, { start_date: '2026-01-01', end_date: '2026-01-31' });
+    const card = await makeAccount(ws, { name: 'Inter', kind: 'credit_card' });
+    const plan = { account_id: card.id, first_reference_month: '2026-01-01' };
+    const gone = await makeInstallmentPlan(ws, plan);
+    const cancelled = await makeInstallmentPlan(ws, { ...plan, cancelled: true });
+    await asOwner(
+      `INSERT INTO transactions (workspace_id, cycle_id, type, account_id, description, amount_cents,
+                                 occurred_on, installment_plan_id, installment_number, deleted_at)
+       SELECT $1, $2, 'expense', $3, 'Notebook', 100, '2026-01-01', $4, n, now() - make_interval(days => d)
+         FROM (VALUES (1, 91), (2, 89)) v(n, d)`,
+      [ws.id, cycle.id, card.id, gone.id],
+    );
+    await asOwner(
+      `UPDATE installment_plans SET deleted_at = now() - interval '91 days', cancelled_at = now()
+        WHERE id = $1`,
+      [gone.id],
+    );
+
+    // Ainda há uma parcela dentro do prazo, que aponta para o plano.
+    expect(await cleanup(owner)).toEqual({ ...NOTHING, transactions: 1 });
+
+    await asOwner(`UPDATE transactions SET deleted_at = now() - interval '91 days'`);
+    expect(await cleanup(owner)).toEqual({ ...NOTHING, transactions: 1, installment_plans: 1 });
+    expect(await count('installment_plans', 'id = $1', [cancelled.id])).toBe(1);
   });
 
   it('apaga tudo em lotes', async () => {

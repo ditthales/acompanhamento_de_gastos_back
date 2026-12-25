@@ -1,6 +1,7 @@
 // Registra as rotas no Fastify: papel mínimo, schemas e chamada ao serviço. Sem SQL.
 import type { FastifyPluginCallback } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { z } from 'zod';
 import { created } from '../../lib/http.js';
 import { errorResponses, WsIdParams, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
@@ -190,6 +191,34 @@ export const installmentRoutes: FastifyPluginCallback = (instance, _opts, done) 
     },
     (req) =>
       withWorkspace(req, ({ tx, ws }) => service.cancelPlan(tx, ws.id, req.params.id, req.body)),
+  );
+
+  app.delete(
+    '/v1/workspaces/:workspaceId/installment-plans/:id',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Excluir parcelamento',
+        description:
+          'Apaga o parcelamento e **todas** as parcelas dele, pagas ou não: somem da lista, da ' +
+          'projeção, dos lançamentos, das faturas, do checklist e da conta das pessoas, e nenhum ' +
+          'ciclo novo recebe parcela. Vale para plano ativo, terminado ou cancelado, e não dá para ' +
+          'desfazer. Os acertos já registrados com a pessoa ficam. Ciclo fechado não muda: com ' +
+          'parcela em algum deles, nada é excluído e vem `422 BUSINESS_RULE` ' +
+          '`installments_in_closed_cycles`, com `cycles` (`id` e `label` de cada um). Reabra os ' +
+          'ciclos, ou use `cancel`, que mantém o histórico. Já excluído dá `404`.',
+        tags: ['installments'],
+        params: WsIdParams,
+        response: {
+          204: z.null().describe('Parcelamento excluído.'),
+          ...errorResponses(400, 401, 403, 404, 422, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      await withWorkspace(req, ({ tx, ws }) => service.deletePlan(tx, ws.id, req.params.id));
+      return reply.code(204).send(null);
+    },
   );
 
   app.get(

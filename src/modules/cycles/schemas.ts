@@ -685,6 +685,7 @@ export const ChecklistTransactionItem = z
     custom_amount: z
       .boolean()
       .describe('O valor do recorrente foi ajustado à mão neste ciclo: a edição dele não o muda.'),
+    installment_plan_id: uuid.nullable().describe('O parcelamento de que é parcela, se for.'),
   })
   .meta({
     id: 'ChecklistTransactionItem',
@@ -874,6 +875,7 @@ export const CycleChecklist = z
             custom_dates: false,
             recurring_template_id: '90000000-0000-4000-8000-000000000001',
             custom_amount: false,
+            installment_plan_id: null,
           },
           {
             item_kind: 'payable',
@@ -906,6 +908,7 @@ export const CycleChecklist = z
             custom_dates: false,
             recurring_template_id: '90000000-0000-4000-8000-000000000001',
             custom_amount: false,
+            installment_plan_id: null,
           },
           {
             item_kind: 'receivable',

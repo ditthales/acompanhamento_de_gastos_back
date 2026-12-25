@@ -283,8 +283,8 @@ const PLAN_FROM = `FROM installment_plans p
        LEFT JOIN people cp ON cp.workspace_id = p.workspace_id AND cp.id = p.counterparty_person_id`;
 
 /**
- * Um plano do workspace (cancelado ou não), com a conta e a minha proporção. `forUpdate` trava a
- * linha do plano até o fim da transação (BE-083).
+ * Um plano do workspace (cancelado ou não, mas não excluído), com a conta e a minha proporção.
+ * `forUpdate` trava a linha do plano até o fim da transação (BE-083).
  */
 export async function findPlan(
   tx: Tx,
@@ -295,14 +295,14 @@ export async function findPlan(
   const { rows } = await tx.query<PlanRow>(
     `SELECT ${PLAN_COLUMNS}
      ${PLAN_FROM}
-      WHERE p.workspace_id = $1 AND p.id = $2${opts.forUpdate ? '\n        FOR UPDATE OF p' : ''}`,
+      WHERE p.workspace_id = $1 AND p.id = $2 AND p.deleted_at IS NULL${opts.forUpdate ? '\n        FOR UPDATE OF p' : ''}`,
     [workspaceId, planId],
   );
   return rows[0];
 }
 
 /**
- * Planos de um tipo (todos os estados), opcionalmente de uma conta, na ordem da tabela de
+ * Planos de um tipo (todos os estados, menos os excluídos), opcionalmente de uma conta, na ordem da tabela de
  * Prestações: os que terminam antes primeiro, depois pela descrição.
  */
 export async function listPlans(
@@ -314,7 +314,8 @@ export async function listPlans(
   const { rows } = await tx.query<PlanRow>(
     `SELECT ${PLAN_COLUMNS}
      ${PLAN_FROM}
-      WHERE p.workspace_id = $1 AND p.type = $3 AND ($2::uuid IS NULL OR p.account_id = $2::uuid)
+      WHERE p.workspace_id = $1 AND p.type = $3 AND p.deleted_at IS NULL
+        AND ($2::uuid IS NULL OR p.account_id = $2::uuid)
       ORDER BY p.first_reference_month + (p.installments_count - 1) * interval '1 month',
                p.description, p.id`,
     [workspaceId, accountId ?? null, type],
@@ -503,6 +504,48 @@ export async function softDeleteInstallmentsFrom(
     [workspaceId, planId, from],
   );
   return rowCount ?? 0;
+}
+
+/**
+ * Ciclos em que o plano tem parcela, do mais antigo ao mais novo (BE-178). Trava os ciclos, como
+ * `assertCycleWritable`: um fechamento ao mesmo tempo espera a exclusão terminar.
+ */
+export async function lockPlanCycles(
+  tx: Tx,
+  workspaceId: string,
+  planId: string,
+): Promise<{ id: string; label: string; status: 'planned' | 'open' | 'closed' }[]> {
+  const { rows } = await tx.query<{
+    id: string;
+    label: string;
+    status: 'planned' | 'open' | 'closed';
+  }>(
+    `SELECT c.id, c.label, c.status::text AS status
+       FROM cycles c
+      WHERE c.workspace_id = $1
+        AND EXISTS (SELECT 1 FROM transactions t
+                     WHERE t.workspace_id = $1 AND t.cycle_id = c.id
+                       AND t.installment_plan_id = $2 AND t.deleted_at IS NULL)
+      ORDER BY c.reference_month
+        FOR SHARE OF c`,
+    [workspaceId, planId],
+  );
+  return rows;
+}
+
+/** Exclui (suave) o plano e todas as parcelas dele (BE-178). O excluído é também cancelado. */
+export async function softDeletePlan(tx: Tx, workspaceId: string, planId: string): Promise<void> {
+  await tx.query(
+    `UPDATE transactions SET deleted_at = now()
+      WHERE workspace_id = $1 AND installment_plan_id = $2 AND deleted_at IS NULL`,
+    [workspaceId, planId],
+  );
+  await tx.query(
+    `UPDATE installment_plans
+        SET deleted_at = now(), cancelled_at = COALESCE(cancelled_at, now())
+      WHERE workspace_id = $1 AND id = $2`,
+    [workspaceId, planId],
+  );
 }
 
 /** Um mês da projeção de término (BE-085). */
