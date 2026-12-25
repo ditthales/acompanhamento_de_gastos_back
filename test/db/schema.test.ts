@@ -260,6 +260,7 @@ const expectedViews = [
   'goal_cycle_totals',
   'goal_status',
   'person_cycle_balances',
+  'person_cycle_deferred',
   'person_cycle_expected',
   'person_entries',
   'statement_totals',

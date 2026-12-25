@@ -335,6 +335,14 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   esperam o próximo ciclo criado. Muda BE-050 a BE-057, BE-113 e BE-117. Sem migração. A D-027 é do
   frontend.
 
+- **D-029 · O que passa do combinado segue de ciclo em ciclo (BE-184).** A previsão andava um ciclo só:
+  com R$ 1.400,00 combinados em dois ciclos seguidos, o terceiro mostrava só o que era dele, e o resto da
+  dívida sumia até um ciclo fechar. Agora o que chega previsto num ciclo conta também no que passa dele:
+  previsto + saldo − o que falta do combinado, nunca menor que 0. Num ciclo sem combinado, espera-se o
+  valor inteiro nele, e nada segue. `deferred_cents` passa a incluir o previsto que veio. O saldo real e
+  a passagem ao fechar não mudam. Muda BE-103, BE-104 e BE-114. Código: view `person_cycle_deferred`
+  (migração `034`).
+
 ## Produção
 
 O passo a passo do servidor está em [`deploy/README.md`](deploy/README.md) (M10).
