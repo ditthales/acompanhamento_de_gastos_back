@@ -56,6 +56,8 @@ jobs:
           if docker manifest inspect "$IMAGE:$SHA" >/dev/null 2>&1; then
             echo 'A imagem já existe.'
           else
+            # Um commit antigo, publicado à mão, pode não ter este script (BE-185).
+            if [[ -x deploy/test/pull-images.sh ]]; then deploy/test/pull-images.sh Dockerfile; fi
             docker build --build-arg "GIT_SHA=$SHA" -t "$IMAGE:$SHA" .
             docker push -q "$IMAGE:$SHA"
           fi

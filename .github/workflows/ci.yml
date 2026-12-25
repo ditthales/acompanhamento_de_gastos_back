@@ -16,22 +16,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
-    services:
-      postgres:
-        # Espelho das imagens oficiais, sem o limite de downloads do Docker Hub (BE-133).
-        # O GitHub não aceita `env` aqui: manter igual a test/postgres-image.ts.
-        image: public.ecr.aws/docker/library/postgres:16
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 30
-
     env:
       # O Ryuk (limpeza de containers do Testcontainers) só existe no Docker Hub. O runner é
       # descartado no fim do job, então aqui ele não faz falta.
@@ -53,6 +37,14 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run build
+
+      # Passo, e não `services`, para poder usar outro registro quando o da Amazon recusar (BE-185).
+      - name: Subir o PostgreSQL
+        run: |
+          deploy/test/pull-images.sh test/postgres-image.ts
+          docker run --detach --name postgres --env POSTGRES_PASSWORD=postgres --publish 5432:5432 \
+            public.ecr.aws/docker/library/postgres:16
+          timeout 60 sh -c 'until docker exec postgres pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done'
 
       - name: Criar papéis e banco (docker/init.sql)
         run: psql -v ON_ERROR_STOP=1 -d postgres -f docker/init.sql
@@ -78,6 +70,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: shellcheck deploy/*.sh deploy/test/*.sh
+      - run: deploy/test/pull-images.sh deploy/test/Dockerfile
       - run: deploy/test/setup-server.sh
 
   # BE-141: a produção inteira (proxy com HTTPS, API e banco), com certificado interno.
@@ -87,6 +80,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq age rclone
+      - run: deploy/test/pull-images.sh Dockerfile deploy/compose.yml
       - run: deploy/test/stack.sh
       # BE-143: usa a pilha que o passo anterior deixou no ar.
       - run: deploy/test/backup.sh
