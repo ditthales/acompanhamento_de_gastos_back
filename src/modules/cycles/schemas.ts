@@ -709,8 +709,8 @@ const expectedFields = {
     .number()
     .int()
     .describe(
-      'Previsto do ciclo anterior ainda não fechado: o que passa do combinado lá. Já está em ' +
-        '`amount_cents`.',
+      'Previsto do ciclo anterior ainda não fechado: o que passa do combinado lá, inclusive o ' +
+        'que já tinha chegado previsto nele. Já está em `amount_cents`.',
     ),
 };
 
@@ -1218,8 +1218,8 @@ export const personCycleFields = {
     .number()
     .int()
     .describe(
-      'Previsto do ciclo anterior ainda não fechado: o que passa do combinado lá. Não está em ' +
-        '`balance_cents`, porque ainda pode mudar.',
+      'Previsto do ciclo anterior ainda não fechado: o que passa do combinado lá, inclusive o ' +
+        'que já tinha chegado previsto nele. Não está em `balance_cents`, porque ainda pode mudar.',
     ),
   pending_cents: z
     .number()
@@ -1339,8 +1339,8 @@ export const Agreement = z
       .number()
       .int()
       .describe(
-        'Quanto do saldo deste ciclo passa do combinado e fica previsto no próximo ciclo não ' +
-          'fechado (se houver).',
+        'Quanto passa do combinado, contando o previsto que veio de antes, e fica previsto no ' +
+          'próximo ciclo não fechado (se houver).',
       ),
   })
   .meta({
