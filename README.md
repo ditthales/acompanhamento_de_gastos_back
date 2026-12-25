@@ -319,6 +319,14 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   na lista, nos totais e na projeção, e em "por credor" o credor é a pessoa. Muda a D-024 e BE-080 a
   BE-087. Migração `032`.
 
+- **D-026 · Excluir um parcelamento apaga tudo, menos em ciclo fechado (BE-178).** Quitar ou cancelar
+  mantém o histórico; excluir é para o que não devia existir. O plano e todas as parcelas somem, pagas ou
+  não, sem desfazer. Se alguma parcela está num ciclo fechado, nada é excluído
+  (`422 installments_in_closed_cycles`, com os ciclos): reabra-os antes, para a exclusão ser inteira e o
+  ciclo fechado continuar sem mudança. Os acertos já registrados com a pessoa ficam. A exclusão é suave
+  (`deleted_at`, que exige `cancelled_at`), e a limpeza diária apaga de vez depois de 90 dias. Muda
+  BE-059, BE-080 a BE-087 e BE-151. Migração `033`.
+
 ## Produção
 
 O passo a passo do servidor está em [`deploy/README.md`](deploy/README.md) (M10).

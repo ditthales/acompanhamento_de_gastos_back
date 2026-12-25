@@ -15,9 +15,11 @@ import {
   listCyclesToSync,
   listPlanInstallments,
   listPlans as listPlanRows,
+  lockPlanCycles,
   outstandingByAccount,
   projection as projectionRows,
   softDeleteInstallmentsFrom,
+  softDeletePlan,
   updatePlan as updatePlanRow,
   type PlanRow,
   type PlanType,
@@ -472,6 +474,19 @@ export async function cancelPlan(
 
   const row = (await findPlan(tx, workspaceId, planId))!;
   return { plan: toPlanBody(row, month), deleted };
+}
+
+/**
+ * Exclusão (BE-178, D-026): o plano e todas as parcelas dele somem, pagas ou não. Ciclo fechado não
+ * muda, então com parcela em algum deles nada é excluído, e o erro diz quais reabrir.
+ */
+export async function deletePlan(tx: Tx, workspaceId: string, planId: string): Promise<void> {
+  if (!(await findPlan(tx, workspaceId, planId, { forUpdate: true }))) throw notFound();
+  const closed = (await lockPlanCycles(tx, workspaceId, planId))
+    .filter((c) => c.status === 'closed')
+    .map(({ id, label }) => ({ id, label }));
+  if (closed.length > 0) throw businessRule('installments_in_closed_cycles', { cycles: closed });
+  await softDeletePlan(tx, workspaceId, planId);
 }
 
 /**
