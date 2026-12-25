@@ -186,6 +186,7 @@ describe('GET {ws}/cycles/{id}/checklist (BE-059)', () => {
           custom_dates: false,
           recurring_template_id: null,
           custom_amount: false,
+          installment_plan_id: null,
         },
       ],
       incomes: [
@@ -218,6 +219,7 @@ describe('GET {ws}/cycles/{id}/checklist (BE-059)', () => {
           custom_dates: false,
           recurring_template_id: null,
           custom_amount: false,
+          installment_plan_id: null,
         },
       ],
     });

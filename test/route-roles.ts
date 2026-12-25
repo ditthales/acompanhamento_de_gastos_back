@@ -66,6 +66,7 @@ export const ROUTE_ROLES: Record<string, Role> = {
   'GET {ws}/installment-plans/:id': 'viewer',
   'PATCH {ws}/installment-plans/:id': 'editor',
   'POST {ws}/installment-plans/:id/cancel': 'editor',
+  'DELETE {ws}/installment-plans/:id': 'editor',
   'GET {ws}/installments/projection': 'viewer',
   'GET {ws}/installments/by-account': 'viewer',
   'GET {ws}/recurring-templates': 'viewer',

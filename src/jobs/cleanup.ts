@@ -49,6 +49,12 @@ const TARGETS: Target[] = [
     'transactions',
     `deleted_at <= now() - interval '90 days' AND recurring_template_id IS NULL`,
   ),
+  // O parcelamento excluído sai depois das parcelas, que apontam para ele (BE-178).
+  rows(
+    'installment_plans',
+    `deleted_at <= now() - interval '90 days'
+       AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.installment_plan_id = installment_plans.id)`,
+  ),
 ];
 
 /**

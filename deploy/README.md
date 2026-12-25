@@ -354,6 +354,7 @@ Todo dia às 4h30, se o backup do dia terminou bem, o servidor apaga de vez:
 | Contas excluídas, com os espaços que eram só delas        | 30 dias   |
 | Convites vencidos ou usados                               | 90 dias   |
 | Lançamentos excluídos, menos os gerados por um recorrente | 90 dias   |
+| Parcelamentos excluídos, com as parcelas                  | 90 dias   |
 
 As cópias do backup ainda guardam esses dados até elas mesmas vencerem (seção 4).
 

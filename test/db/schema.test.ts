@@ -133,6 +133,7 @@ const expectedColumns: Record<string, string[]> = {
     'type',
     'counterparty_person_id',
     'due_day',
+    'deleted_at',
   ],
   installment_plan_shares: ['workspace_id', 'installment_plan_id', 'person_id', 'amount_cents'],
   recurring_template_shares: ['workspace_id', 'recurring_template_id', 'person_id', 'amount_cents'],

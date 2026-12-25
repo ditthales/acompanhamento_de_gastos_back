@@ -146,6 +146,7 @@ function toChecklistItem(row: ChecklistItemRow): ChecklistItemBody {
         custom_dates: row.custom_dates,
         recurring_template_id: row.recurring_template_id,
         custom_amount: row.custom_amount,
+        installment_plan_id: row.installment_plan_id,
       };
     case 'receivable':
     case 'payable':
