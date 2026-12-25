@@ -48,13 +48,17 @@ export const InstallmentPlan = z
     id: uuid,
     type: PlanTypeEnum.describe('`expense`: eu pago. `income`: uma pessoa me paga.'),
     description: z.string().describe('Sem o `X/Y`: o número da parcela é calculado.'),
-    account_id: uuid.nullable().describe('`null` em `income`.'),
+    account_id: uuid
+      .nullable()
+      .describe('`null` em `income` e no que pago a uma pessoa sem dizer de onde sai.'),
     account_name: z.string().nullable(),
-    counterparty_person_id: uuid.nullable().describe('Quem me paga; `null` em `expense`.'),
+    counterparty_person_id: uuid
+      .nullable()
+      .describe('Quem me paga ou, em `expense`, para quem vai o dinheiro.'),
     counterparty_person_name: z.string().nullable(),
     due_day: int
       .nullable()
-      .describe('Dia do pagamento em `income`; em `expense`, vale o vencimento da conta.'),
+      .describe('Dia combinado com a pessoa. Sem ele, vale o vencimento da conta.'),
     category_id: uuid.nullable(),
     split_rule_id: uuid.nullable().describe('`null` = divisão manual (`shares`) ou 100% meu.'),
     shares: z
@@ -139,13 +143,16 @@ export const CreateInstallmentPlanBody = z
       .nullable()
       .optional()
       .describe(
-        'Conta ativa: cartão, loja, empréstimo ou conta. Obrigatória em `expense`; não existe em ' +
-          '`income`.',
+        'Conta ativa: cartão, loja, empréstimo ou conta. Obrigatória em `expense` sem ' +
+          '`counterparty_person_id`; não existe em `income`.',
       ),
     counterparty_person_id: uuid
       .nullable()
       .optional()
-      .describe('Quem me paga: pessoa ativa, menos "eu". Obrigatória e exclusiva de `income`.'),
+      .describe(
+        'Pessoa ativa, menos "eu". Em `income`, quem me paga (obrigatória). Em `expense`, para quem ' +
+          'vai o dinheiro (opcional, e nunca num cartão): cada parcela entra na conta dela.',
+      ),
     due_day: z
       .number({ error: () => 'must be an integer between 1 and 31' })
       .int('must be an integer between 1 and 31')
@@ -154,7 +161,8 @@ export const CreateInstallmentPlanBody = z
       .nullable()
       .optional()
       .describe(
-        'Dia em que a pessoa paga, dentro de cada ciclo. Só em `income`; sem ele, sem vencimento.',
+        'Dia combinado com a pessoa, dentro de cada ciclo. Só com `counterparty_person_id`; sem ' +
+          'ele, vale o dia da conta, se houver.',
       ),
     category_id: uuid.nullable().optional().describe('Categoria ativa, do mesmo tipo do plano.'),
     split_rule_id: uuid
@@ -229,6 +237,14 @@ export const CreateInstallmentPlanBody = z
         installment_amount_cents: 10000,
         current_installment: 4,
         current_reference_month: '2026-12-01',
+      },
+      {
+        description: 'iPhone',
+        counterparty_person_id: 'a1000000-0000-4000-8000-000000000002',
+        due_day: 10,
+        installments_count: 24,
+        installment_amount_cents: 30000,
+        first_reference_month: '2026-12-01',
       },
     ],
   });
@@ -428,8 +444,13 @@ export type InstallmentPlanDetailBody = z.output<typeof InstallmentPlanDetail>;
 export const UpdateInstallmentPlanBody = z
   .strictObject({
     description: CreateInstallmentPlanBody.shape.description,
-    account_id: uuid.describe('Conta ativa. Só em `expense`.'),
-    counterparty_person_id: CreateInstallmentPlanBody.shape.counterparty_person_id,
+    account_id: uuid
+      .nullable()
+      .describe('Conta ativa. Só em `expense`; `null` só com `counterparty_person_id`.'),
+    counterparty_person_id: CreateInstallmentPlanBody.shape.counterparty_person_id.describe(
+      'Quem me paga (`income`) ou para quem vai o dinheiro (`expense`). `null`, só em `expense`, tira ' +
+        'a pessoa e o `due_day`.',
+    ),
     due_day: CreateInstallmentPlanBody.shape.due_day,
     category_id: CreateInstallmentPlanBody.shape.category_id,
     split_rule_id: CreateInstallmentPlanBody.shape.split_rule_id,
@@ -594,20 +615,26 @@ export const ByAccount = z
     items: z
       .array(
         z.object({
-          account_id: uuid,
-          account_name: z.string(),
-          kind: z.string().describe('Tipo da conta: `credit_card`, `loan`, `checking`…'),
-          plans_count: int.describe('Planos ativos no mês nesta conta.'),
+          account_id: uuid.nullable().describe('A conta credora; `null` se o credor é uma pessoa.'),
+          account_name: z.string().nullable(),
+          kind: z.string().nullable().describe('Tipo da conta: `credit_card`, `loan`, `checking`…'),
+          person_id: uuid
+            .nullable()
+            .describe('A pessoa para quem vai o dinheiro; `null` se o credor é uma conta.'),
+          person_name: z.string().nullable(),
+          plans_count: int.describe('Planos ativos no mês com este credor.'),
           outstanding_cents: int.describe('"Pra quitar": saldo devedor depois da parcela atual.'),
           monthly_cents: int.describe('"Por mês": soma das parcelas do mês.'),
           my_outstanding_cents: int.describe('A minha parte do saldo devedor.'),
         }),
       )
-      .describe('Uma linha por conta com plano ativo no mês, do maior saldo devedor ao menor.'),
+      .describe(
+        'Uma linha por conta ou pessoa com plano ativo no mês, do maior saldo devedor ao menor.',
+      ),
   })
   .meta({
     id: 'InstallmentsByAccount',
-    description: 'Saldo devedor das prestações por credor (cartão, loja ou empréstimo).',
+    description: 'Saldo devedor das prestações por credor (cartão, loja, empréstimo ou pessoa).',
     examples: [
       {
         reference_month: '2026-12-01',
@@ -616,6 +643,8 @@ export const ByAccount = z
             account_id: 'c2000000-0000-4000-8000-000000000001',
             account_name: 'Inter',
             kind: 'credit_card',
+            person_id: null,
+            person_name: null,
             plans_count: 7,
             outstanding_cents: 640000,
             monthly_cents: 92000,
@@ -625,6 +654,8 @@ export const ByAccount = z
             account_id: 'c2000000-0000-4000-8000-000000000004',
             account_name: 'Nu empréstimo',
             kind: 'loan',
+            person_id: null,
+            person_name: null,
             plans_count: 1,
             outstanding_cents: 420000,
             monthly_cents: 35000,
