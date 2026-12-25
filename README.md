@@ -304,6 +304,13 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   entre despesa e receita desfaz o ajuste. `custom_amount: false` volta ao valor e à divisão atuais do
   cadastro. Muda BE-059, BE-073 e BE-092. Migração `030`.
 
+- **D-024 · Parcelamento que uma pessoa me paga (BE-175).** Emprestei R$ 1.000 e recebo em 10x: um
+  parcelamento agora pode ser `income`, com `counterparty_person_id` e `due_day` (opcional) no lugar da
+  conta, sem divisão. Cada parcela é uma receita com a pessoa, então entra na conta dela pela D-020. A
+  lista e os totais de Prestações trazem só o que eu pago, a não ser com `type=income`, e a projeção e o
+  saldo por credor nunca contam o que me pagam. O tipo não muda depois de criado. A D-023 é do frontend.
+  Muda BE-080 a BE-087, BE-103, BE-156 e BE-158. Migração `031`.
+
 ## Produção
 
 O passo a passo do servidor está em [`deploy/README.md`](deploy/README.md) (M10).

@@ -62,7 +62,9 @@ export function desiredInstallment(
     plan.purchase_date <= cycle.end_date;
   return {
     cycle_id: cycle.id,
+    type: plan.type,
     account_id: plan.account_id,
+    counterparty_person_id: plan.counterparty_person_id,
     category_id: plan.category_id,
     split_rule_id: plan.split_rule_id,
     description: plan.description,
@@ -70,17 +72,18 @@ export function desiredInstallment(
     installment_plan_id: plan.id,
     installment_number: n,
     occurred_on: n === 1 && purchaseInCycle ? plan.purchase_date! : cycle.start_date,
-    // Cartão é pago pela fatura; empréstimo e boleto vencem num dia do ciclo.
+    // Cartão é pago pela fatura; empréstimo, boleto e o que recebo vencem num dia do ciclo.
     due_date:
-      plan.account_kind !== 'credit_card' && plan.account_due_day != null
-        ? dayInCycle(cycle, plan.account_due_day)
+      plan.account_kind !== 'credit_card' && plan.due_day != null
+        ? dayInCycle(cycle, plan.due_day)
         : null,
     custom_dates: false,
   };
 }
 
 const differs = (cur: InstallmentTxRow, want: InstallmentFields) =>
-  cur.type !== 'expense' ||
+  cur.type !== want.type ||
+  cur.counterparty_person_id !== want.counterparty_person_id ||
   cur.account_id !== want.account_id ||
   cur.category_id !== want.category_id ||
   cur.split_rule_id !== want.split_rule_id ||
