@@ -20,7 +20,9 @@ ssh_as() {
     -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "$user@127.0.0.1" "$@"
 }
 
-docker build -q -t "$name" test >/dev/null
+# O registro da Amazon às vezes recusa o download por limite de dados (429): aí vale o espelho do Google.
+docker build -q -t "$name" test >/dev/null ||
+  docker build -q --build-arg REGISTRY=mirror.gcr.io/library -t "$name" test >/dev/null
 docker run -d --name "$name" --privileged --cgroupns=private --tmpfs /run --tmpfs /tmp \
   -v /var/lib/docker -p 127.0.0.1:2222:22 "$name" >/dev/null
 for _ in $(seq 30); do
