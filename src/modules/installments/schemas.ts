@@ -6,6 +6,10 @@ import { noRepeatedPerson, Share, ShareInput } from '../transactions/schemas.js'
 const int = z.number().int();
 const timestamp = z.iso.datetime({ offset: true });
 
+const PlanTypeEnum = z.enum(['expense', 'income'], {
+  error: () => "must be one of 'expense', 'income'",
+});
+
 /** Situação do plano num mês de referência (BE-080 a BE-082). */
 export const InstallmentPlanStatus = z
   .object({
@@ -42,9 +46,15 @@ export const InstallmentPlanStatus = z
 export const InstallmentPlan = z
   .object({
     id: uuid,
+    type: PlanTypeEnum.describe('`expense`: eu pago. `income`: uma pessoa me paga.'),
     description: z.string().describe('Sem o `X/Y`: o número da parcela é calculado.'),
-    account_id: uuid,
-    account_name: z.string(),
+    account_id: uuid.nullable().describe('`null` em `income`.'),
+    account_name: z.string().nullable(),
+    counterparty_person_id: uuid.nullable().describe('Quem me paga; `null` em `expense`.'),
+    counterparty_person_name: z.string().nullable(),
+    due_day: int
+      .nullable()
+      .describe('Dia do pagamento em `income`; em `expense`, vale o vencimento da conta.'),
     category_id: uuid.nullable(),
     split_rule_id: uuid.nullable().describe('`null` = divisão manual (`shares`) ou 100% meu.'),
     shares: z
@@ -72,9 +82,13 @@ export const InstallmentPlan = z
     examples: [
       {
         id: '80000000-0000-4000-8000-000000000001',
+        type: 'expense',
         description: 'Notebook',
         account_id: 'c2000000-0000-4000-8000-000000000001',
         account_name: 'Inter',
+        counterparty_person_id: null,
+        counterparty_person_name: null,
+        due_day: null,
         category_id: 'd3000000-0000-4000-8000-000000000004',
         split_rule_id: null,
         shares: [],
@@ -117,9 +131,36 @@ export const CreateInstallmentPlanBody = z
       .max(140, 'must be at most 140 characters')
       .refine((s) => !COUNTER.test(s), 'must not contain the installment counter (X/Y)')
       .describe('1 a 140 caracteres, **sem** o `X/Y` ("Notebook", não "Notebook 6/12").'),
-    account_id: uuid.describe('Conta ativa: cartão, loja, empréstimo ou conta.'),
-    category_id: uuid.nullable().optional().describe('Categoria ativa de despesa.'),
-    split_rule_id: uuid.nullable().optional().describe('Regra ativa. Exclusivo com `shares`.'),
+    type: PlanTypeEnum.default('expense').describe(
+      '`expense` (padrão): uma compra ou empréstimo que eu pago. `income`: o que uma pessoa me ' +
+        'paga em parcelas. Não muda depois.',
+    ),
+    account_id: uuid
+      .nullable()
+      .optional()
+      .describe(
+        'Conta ativa: cartão, loja, empréstimo ou conta. Obrigatória em `expense`; não existe em ' +
+          '`income`.',
+      ),
+    counterparty_person_id: uuid
+      .nullable()
+      .optional()
+      .describe('Quem me paga: pessoa ativa, menos "eu". Obrigatória e exclusiva de `income`.'),
+    due_day: z
+      .number({ error: () => 'must be an integer between 1 and 31' })
+      .int('must be an integer between 1 and 31')
+      .min(1, 'must be an integer between 1 and 31')
+      .max(31, 'must be an integer between 1 and 31')
+      .nullable()
+      .optional()
+      .describe(
+        'Dia em que a pessoa paga, dentro de cada ciclo. Só em `income`; sem ele, sem vencimento.',
+      ),
+    category_id: uuid.nullable().optional().describe('Categoria ativa, do mesmo tipo do plano.'),
+    split_rule_id: uuid
+      .nullable()
+      .optional()
+      .describe('Regra ativa. Exclusivo com `shares`. Receita não se divide.'),
     shares: z
       .array(ShareInput)
       .max(10, 'must have at most 10 items')
@@ -179,6 +220,16 @@ export const CreateInstallmentPlanBody = z
         current_reference_month: '2026-12-01',
         purchase_date: '2026-07-02',
       },
+      {
+        type: 'income',
+        description: 'Empréstimo',
+        counterparty_person_id: 'a1000000-0000-4000-8000-000000000002',
+        due_day: 10,
+        installments_count: 10,
+        installment_amount_cents: 10000,
+        current_installment: 4,
+        current_reference_month: '2026-12-01',
+      },
     ],
   });
 
@@ -210,6 +261,9 @@ export const ListInstallmentPlansQuery = z.strictObject({
     })
     .default('active')
     .describe('Situação no mês. Padrão `active`; `all` traz todos.'),
+  type: PlanTypeEnum.default('expense').describe(
+    '`expense` (padrão): o que eu pago. `income`: o que me pagam. Os totais seguem o filtro.',
+  ),
   account_id: uuid.optional().describe('Só os planos desta conta (o "local" da planilha).'),
 });
 
@@ -303,9 +357,13 @@ export const InstallmentPlanDetail = InstallmentPlan.extend({
   examples: [
     {
       id: '80000000-0000-4000-8000-000000000001',
+      type: 'expense',
       description: 'Notebook',
       account_id: 'c2000000-0000-4000-8000-000000000001',
       account_name: 'Inter',
+      counterparty_person_id: null,
+      counterparty_person_name: null,
+      due_day: null,
       category_id: 'd3000000-0000-4000-8000-000000000004',
       split_rule_id: null,
       shares: [],
@@ -370,7 +428,9 @@ export type InstallmentPlanDetailBody = z.output<typeof InstallmentPlanDetail>;
 export const UpdateInstallmentPlanBody = z
   .strictObject({
     description: CreateInstallmentPlanBody.shape.description,
-    account_id: CreateInstallmentPlanBody.shape.account_id,
+    account_id: uuid.describe('Conta ativa. Só em `expense`.'),
+    counterparty_person_id: CreateInstallmentPlanBody.shape.counterparty_person_id,
+    due_day: CreateInstallmentPlanBody.shape.due_day,
     category_id: CreateInstallmentPlanBody.shape.category_id,
     split_rule_id: CreateInstallmentPlanBody.shape.split_rule_id,
     shares: CreateInstallmentPlanBody.shape.shares,

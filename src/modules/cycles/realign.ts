@@ -11,7 +11,7 @@ interface GeneratedRow {
   id: string;
   occurred_on: IsoDate;
   due_date: IsoDate | null;
-  /** Dia do vencimento: o do recorrente ou o da conta da parcela. `null` no cartão ou sem dia. */
+  /** Dia do vencimento: o do recorrente ou, na parcela, o do plano ou o da conta. `null` no cartão ou sem dia. */
   day: number | null;
   /** Primeira parcela lançada na data da compra: essa data não acompanha o ciclo. */
   on_purchase_date: boolean;
@@ -29,7 +29,7 @@ async function listPendingGenerated(
     `SELECT t.id, t.occurred_on, t.due_date, t.custom_dates,
             CASE WHEN a.kind = 'credit_card' THEN NULL
                  WHEN t.recurring_template_id IS NOT NULL THEN r.day_of_month
-                 ELSE a.due_day END AS day,
+                 ELSE COALESCE(p.due_day, a.due_day) END AS day,
             COALESCE(t.installment_number = 1 AND t.occurred_on = p.purchase_date, false)
               AS on_purchase_date
        FROM transactions t

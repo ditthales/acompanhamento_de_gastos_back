@@ -195,9 +195,13 @@ describe('POST {ws}/installment-plans (BE-081)', () => {
     expect(body).toEqual({
       plan: {
         id: expect.any(String) as string,
+        type: 'expense',
         description: 'Notebook',
         account_id: s.inter.id,
         account_name: 'Inter',
+        counterparty_person_id: null,
+        counterparty_person_name: null,
+        due_day: null,
         category_id: s.eletronicos.id,
         split_rule_id: null,
         shares: [],

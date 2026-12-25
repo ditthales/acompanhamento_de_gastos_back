@@ -270,6 +270,9 @@ export interface PersonEntryRow {
   due_date: IsoDate | null;
   amount_cents: number;
   is_settled: boolean;
+  /** Parcela e total do plano (BE-175); nulos quando não é prestação. */
+  installment_number: number | null;
+  installments_count: number | null;
 }
 
 /** `person_entries` da pessoa no ciclo. `is_settled`: marcada, ou a conta do ciclo está zerada. */
@@ -286,8 +289,11 @@ export async function listPersonEntries(
               SELECT 1 FROM person_cycle_balances b
                WHERE b.workspace_id = e.workspace_id AND b.person_id = e.person_id
                  AND b.cycle_id = e.cycle_id AND b.balance_cents = 0 AND b.carried_out_cents = 0
-            ) AS is_settled
+            ) AS is_settled,
+            t.installment_number, p.installments_count::int AS installments_count
        FROM person_entries e
+       JOIN transactions t ON t.id = e.id
+       LEFT JOIN installment_plans p ON p.id = t.installment_plan_id
       WHERE e.workspace_id = $1 AND e.person_id = $2 AND e.cycle_id = $3
       ORDER BY e.occurred_on, e.created_at, e.id`,
     [workspaceId, personId, cycleId],

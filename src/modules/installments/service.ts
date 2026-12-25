@@ -5,6 +5,7 @@ import { businessRule, notFound } from '../../lib/errors.js';
 import { currentReferenceMonth } from '../cycles/repository.js';
 import { resolveManualSplit, saveManualShares } from '../split-rules/manual-shares.js';
 import { validateRefs } from '../transactions/refs.js';
+import { findSelfId } from '../transactions/repository.js';
 import {
   cancelPlan as cancelPlanRow,
   findPlan,
@@ -19,6 +20,7 @@ import {
   softDeleteInstallmentsFrom,
   updatePlan as updatePlanRow,
   type PlanRow,
+  type PlanType,
 } from './repository.js';
 import { amountOf, resolveAmounts, sumOf, type ResolvedAmounts } from './amounts.js';
 import type {
@@ -45,9 +47,13 @@ import { syncInstallments } from './sync.js';
 export function toPlanBody(row: PlanRow, referenceMonth: IsoDate): InstallmentPlanBody {
   return {
     id: row.id,
+    type: row.type,
     description: row.description,
     account_id: row.account_id,
     account_name: row.account_name,
+    counterparty_person_id: row.counterparty_person_id,
+    counterparty_person_name: row.counterparty_person_name,
+    due_day: row.due_day,
     category_id: row.category_id,
     split_rule_id: row.split_rule_id,
     shares: row.shares,
@@ -79,6 +85,44 @@ function resolveFirstMonth(input: CreateInstallmentPlanInput): IsoDate {
 }
 
 /**
+ * O que cada tipo de plano aceita (BE-175): o que eu pago tem conta e pode ser dividido; o que uma
+ * pessoa me paga tem a pessoa e, se combinado, o dia. Recebe o estado final do plano.
+ */
+async function validateTypeFields(
+  tx: Tx,
+  workspaceId: string,
+  type: PlanType,
+  f: {
+    account_id?: string | null | undefined;
+    counterparty_person_id?: string | null | undefined;
+    due_day?: number | null | undefined;
+    split_rule_id?: string | null | undefined;
+    shares?: readonly unknown[] | undefined;
+  },
+): Promise<void> {
+  if (type === 'expense') {
+    if (!f.account_id) throw businessRule('account_required', { field: 'account_id' });
+    if (f.counterparty_person_id) {
+      throw businessRule('person_not_allowed', { field: 'counterparty_person_id' });
+    }
+    if (f.due_day != null) throw businessRule('due_day_not_allowed', { field: 'due_day' });
+    return;
+  }
+  if (f.account_id) throw businessRule('account_not_allowed', { field: 'account_id' });
+  if (!f.counterparty_person_id) {
+    throw businessRule('person_required', { field: 'counterparty_person_id' });
+  }
+  if (f.counterparty_person_id === (await findSelfId(tx, workspaceId))) {
+    throw businessRule('self_person', { field: 'counterparty_person_id' });
+  }
+  if (f.split_rule_id || f.shares?.length) {
+    throw businessRule('income_cannot_be_split', {
+      field: f.split_rule_id ? 'split_rule_id' : 'shares',
+    });
+  }
+}
+
+/**
  * Registra o parcelamento (BE-081) e gera as parcelas nos ciclos que já existem e aceitam escrita
  * (BE-087). As demais nascem quando cada ciclo for criado (BE-052).
  */
@@ -94,29 +138,33 @@ export async function createPlan(
     first: input.first_installment_amount_cents,
   });
   const firstMonth = resolveFirstMonth(input);
+  await validateTypeFields(tx, workspaceId, input.type, input);
 
   const split = await resolveManualSplit(tx, workspaceId, amounts.installment_amount_cents, input);
 
   // A conta arquivada tem um `issue` próprio; as demais referências seguem BE-071.
   const refs = {
-    type: 'expense' as const,
-    account_id: input.account_id,
+    type: input.type,
+    account_id: input.account_id ?? null,
     category_id: input.category_id ?? null,
-    counterparty_person_id: null,
+    counterparty_person_id: input.counterparty_person_id ?? null,
     split_rule_id: split.split_rule_id,
   };
   const account = await validateRefs(
     tx,
     workspaceId,
     refs,
-    new Set(['category_id', 'split_rule_id']),
+    new Set(['category_id', 'counterparty_person_id', 'split_rule_id']),
   );
   if (account?.archived) throw businessRule('account_archived', { field: 'account_id' });
 
   const id = await insertPlan(tx, workspaceId, {
     id: input.id,
+    type: input.type,
     description: input.description,
-    account_id: input.account_id,
+    account_id: refs.account_id,
+    counterparty_person_id: refs.counterparty_person_id,
+    due_day: input.due_day ?? null,
     category_id: refs.category_id,
     split_rule_id: refs.split_rule_id,
     ...amounts,
@@ -133,7 +181,8 @@ export async function createPlan(
 }
 
 /**
- * A tabela de Prestações do mês (BE-080): cada plano com a situação no mês, filtrado por `state`.
+ * A tabela de Prestações do mês (BE-080): cada plano do tipo pedido (o que eu pago, por padrão, ou o
+ * que me pagam) com a situação no mês, filtrado por `state`.
  * `totals` soma só os planos ativos no mês, qualquer que seja o filtro, para bater com o "pra
  * quitar" de BE-086.
  */
@@ -143,7 +192,7 @@ export async function listPlans(
   query: ListInstallmentPlansInput,
 ): Promise<InstallmentPlanListBody> {
   const month = query.month ?? (await currentReferenceMonth(tx, workspaceId));
-  const plans = (await listPlanRows(tx, workspaceId, query.account_id)).map((row) =>
+  const plans = (await listPlanRows(tx, workspaceId, query.type, query.account_id)).map((row) =>
     toPlanBody(row, month),
   );
 
@@ -302,6 +351,18 @@ export async function updatePlan(
   const current = await findPlan(tx, workspaceId, planId, { forUpdate: true });
   if (!current) throw notFound();
   if (current.cancelled_at) throw businessRule('plan_cancelled');
+  const accountId = input.account_id ?? current.account_id;
+  const personId =
+    input.counterparty_person_id === undefined
+      ? current.counterparty_person_id
+      : input.counterparty_person_id;
+  await validateTypeFields(tx, workspaceId, current.type, {
+    account_id: accountId,
+    counterparty_person_id: personId,
+    due_day: input.due_day,
+    split_rule_id: input.split_rule_id,
+    shares: input.shares,
+  });
 
   const count = input.installments_count ?? current.installments_count;
   const amounts = resolvePatchAmounts(current, input, count);
@@ -316,16 +377,17 @@ export async function updatePlan(
   const sharesChanged = sharesKey(split.shares) !== sharesKey(current.shares);
 
   const sent = new Set(Object.keys(input));
-  const accountId = input.account_id ?? current.account_id;
   const refs = {
-    type: 'expense' as const,
+    type: current.type,
     account_id: accountId,
     category_id: input.category_id !== undefined ? input.category_id : current.category_id,
-    counterparty_person_id: null,
+    counterparty_person_id: personId,
     split_rule_id: split.split_rule_id,
   };
   // Referência arquivada que não mudou não impede a edição; conta nova arquivada tem `issue` próprio.
-  const changed = new Set(['category_id', 'split_rule_id'].filter((f) => sent.has(f)));
+  const changed = new Set(
+    ['category_id', 'counterparty_person_id', 'split_rule_id'].filter((f) => sent.has(f)),
+  );
   const account = await validateRefs(tx, workspaceId, refs, changed);
   if (sent.has('account_id') && account?.archived) {
     throw businessRule('account_archived', { field: 'account_id' });
@@ -350,6 +412,8 @@ export async function updatePlan(
   await updatePlanRow(tx, workspaceId, planId, {
     description: input.description,
     account_id: input.account_id,
+    counterparty_person_id: input.counterparty_person_id ?? undefined,
+    due_day: input.due_day,
     category_id: input.category_id,
     split_rule_id: split.split_rule_id,
     ...amounts,

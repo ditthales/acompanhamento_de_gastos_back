@@ -476,7 +476,7 @@ export async function updateTransaction(
 
 /**
  * Vencimento que o cadastro dá a um lançamento gerado (BE-158), com o ciclo e a conta que ele vai
- * ter: o dia do recorrente ou, na parcela, o da conta. `day` nulo: sem dia, ou cartão.
+ * ter: o dia do recorrente ou, na parcela, o do plano ou o da conta. `day` nulo: sem dia, ou cartão.
  */
 export async function findGeneratedDueDay(
   tx: Tx,
@@ -487,13 +487,15 @@ export async function findGeneratedDueDay(
   const { rows } = await tx.query<{ day: number | null; start_date: IsoDate; end_date: IsoDate }>(
     `SELECT CASE WHEN a.kind = 'credit_card' THEN NULL
                  WHEN t.recurring_template_id IS NOT NULL THEN r.day_of_month
-                 ELSE a.due_day END AS day,
+                 ELSE COALESCE(ip.due_day, a.due_day) END AS day,
             c.start_date, c.end_date
        FROM transactions t
        JOIN cycles c ON c.workspace_id = t.workspace_id AND c.id = $3
        LEFT JOIN accounts a ON a.workspace_id = t.workspace_id AND a.id = $4
        LEFT JOIN recurring_templates r
               ON r.workspace_id = t.workspace_id AND r.id = t.recurring_template_id
+       LEFT JOIN installment_plans ip
+              ON ip.workspace_id = t.workspace_id AND ip.id = t.installment_plan_id
       WHERE t.workspace_id = $1 AND t.id = $2`,
     [workspaceId, transactionId, cycleId, accountId],
   );
