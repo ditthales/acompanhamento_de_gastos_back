@@ -756,3 +756,76 @@ export async function listCyclePeopleBalances(
   );
   return rows;
 }
+
+/** O que o usuário fez num ciclo e some com ele (BE-179). */
+export interface CycleDeletionRow {
+  manual_transactions_count: number;
+  manual_expense_cents: number;
+  manual_income_cents: number;
+  settled_count: number;
+  settlements_count: number;
+  goal_movements_count: number;
+  adjustments_count: number;
+}
+
+/**
+ * Conta o que não volta se o ciclo for excluído e criado de novo (BE-179). Lançamento à mão é o que
+ * não veio de recorrente nem de parcelamento; os pagos dele não contam de novo em `settled_count`.
+ */
+export async function countDeletion(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+): Promise<CycleDeletionRow> {
+  const { rows } = await tx.query<CycleDeletionRow>(
+    `WITH tx AS (
+       SELECT type, amount_cents, settled_at, custom_dates, custom_amount,
+              recurring_template_id IS NULL AND installment_plan_id IS NULL AS manual
+         FROM transactions
+        WHERE workspace_id = $1 AND cycle_id = $2 AND deleted_at IS NULL
+     ), st AS (
+       SELECT settled_at, custom_dates FROM account_statements
+        WHERE workspace_id = $1 AND cycle_id = $2
+     )
+     SELECT (SELECT count(*) FROM tx WHERE manual)::int AS manual_transactions_count,
+            (SELECT COALESCE(SUM(amount_cents), 0) FROM tx
+              WHERE manual AND type = 'expense')::int8 AS manual_expense_cents,
+            (SELECT COALESCE(SUM(amount_cents), 0) FROM tx
+              WHERE manual AND type = 'income')::int8 AS manual_income_cents,
+            ((SELECT count(*) FROM tx WHERE NOT manual AND settled_at IS NOT NULL)
+             + (SELECT count(*) FROM st WHERE settled_at IS NOT NULL))::int AS settled_count,
+            (SELECT count(*) FROM settlements
+              WHERE workspace_id = $1 AND cycle_id = $2)::int AS settlements_count,
+            (SELECT count(*) FROM goal_movements
+              WHERE workspace_id = $1 AND cycle_id = $2)::int AS goal_movements_count,
+            ((SELECT count(*) FROM tx WHERE NOT manual AND (custom_dates OR custom_amount))
+             + (SELECT count(*) FROM st WHERE custom_dates)
+             + (SELECT count(*) FROM person_cycle_agreements
+                 WHERE workspace_id = $1 AND cycle_id = $2)
+             + (SELECT count(*) FROM budgets WHERE workspace_id = $1 AND cycle_id = $2)
+             + (SELECT count(*) FROM budget_closures
+                 WHERE workspace_id = $1 AND cycle_id = $2))::int AS adjustments_count`,
+    [workspaceId, cycleId],
+  );
+  return rows[0]!;
+}
+
+/**
+ * Apaga de vez o ciclo e o conteúdo dele (BE-179), inclusive os lançamentos já excluídos, que ainda
+ * apontam para ele. Faturas, orçamentos e aportes planejados do ciclo saem em cascata. O que passou
+ * de outros ciclos sai antes, em `redirectCarriedInto`.
+ */
+export async function deleteCycleRows(tx: Tx, workspaceId: string, cycleId: string): Promise<void> {
+  for (const table of [
+    'transactions',
+    'settlements',
+    'goal_movements',
+    'person_cycle_agreements',
+  ] as const) {
+    await tx.query(`DELETE FROM ${table} WHERE workspace_id = $1 AND cycle_id = $2`, [
+      workspaceId,
+      cycleId,
+    ]);
+  }
+  await tx.query('DELETE FROM cycles WHERE workspace_id = $1 AND id = $2', [workspaceId, cycleId]);
+}

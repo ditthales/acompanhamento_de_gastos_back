@@ -327,6 +327,14 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   (`deleted_at`, que exige `cancelled_at`), e a limpeza diária apaga de vez depois de 90 dias. Muda
   BE-059, BE-080 a BE-087 e BE-151. Migração `033`.
 
+- **D-028 · Excluir um ciclo planejado apaga o que está nele (BE-179).** Só o ciclo `planned`, futuro ou
+  reaberto; o atual e o fechado não (`422 not_planned`). O que foi feito à mão nele não impede: a tela
+  avisa com `deletion-preview` e, confirmando, tudo é apagado de vez, sem desfazer. O que é automático
+  (faturas, recorrentes, parcelas e aportes) volta se o ciclo for criado de novo. Saldos e restos de
+  fatura que tinham vindo de ciclos fechados não se perdem: passam para o próximo ciclo não fechado ou
+  esperam o próximo ciclo criado. Muda BE-050 a BE-057, BE-113 e BE-117. Sem migração. A D-027 é do
+  frontend.
+
 ## Produção
 
 O passo a passo do servidor está em [`deploy/README.md`](deploy/README.md) (M10).

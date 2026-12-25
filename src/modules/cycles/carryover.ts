@@ -1,5 +1,5 @@
 // Passagem do saldo de uma pessoa (BE-113) e do resto de uma fatura paga em parte (BE-117) de um
-// ciclo para o seguinte. É o único arquivo que grava em `balance_carryovers`: fechar, reabrir, abrir e criar ciclo chamam estas funções.
+// ciclo para o seguinte. É o único arquivo que grava em `balance_carryovers`: fechar, reabrir, abrir, criar e excluir ciclo chamam estas funções.
 import type { Tx } from '../../db/tx.js';
 import { businessRule } from '../../lib/errors.js';
 import { statementDates, type IsoDate } from '../../lib/dates.js';
@@ -13,7 +13,7 @@ export interface CarryTarget {
 }
 
 /**
- * Serializa as mudanças de estado dos ciclos do workspace (criar, abrir, fechar e reabrir) até o
+ * Serializa as mudanças de estado dos ciclos do workspace (criar, abrir, fechar, reabrir e excluir) até o
  * fim da transação. Assim, o destino escolhido não fecha no meio do caminho e duas chamadas não
  * travam os mesmos ciclos em ordens diferentes.
  */
@@ -26,19 +26,21 @@ export async function lockCycleTransitions(tx: Tx, workspaceId: string): Promise
 /**
  * Destino da passagem: o primeiro ciclo **não fechado** depois de `referenceMonth`. Com
  * `FOR SHARE`, que basta para ele não fechar (o fechamento usa `FOR UPDATE`) e não disputa com
- * quem lança nele (`assertCycleWritable` também usa `FOR SHARE`).
+ * quem lança nele (`assertCycleWritable` também usa `FOR SHARE`). `exceptId`: ciclo que está saindo.
  */
 export async function carryTarget(
   tx: Tx,
   workspaceId: string,
   referenceMonth: IsoDate,
+  exceptId: string | null = null,
 ): Promise<CarryTarget | undefined> {
   const { rows } = await tx.query<CarryTarget>(
     `SELECT id, label FROM cycles
       WHERE workspace_id = $1 AND reference_month > $2::date AND status <> 'closed'
+        AND id IS DISTINCT FROM $3::uuid
       ORDER BY reference_month LIMIT 1
         FOR SHARE`,
-    [workspaceId, referenceMonth],
+    [workspaceId, referenceMonth, exceptId],
   );
   return rows[0];
 }
@@ -225,4 +227,31 @@ export async function undoCarryOut(tx: Tx, workspaceId: string, cycleId: string)
     workspaceId,
     cycleId,
   ]);
+}
+
+/**
+ * Exclusão do ciclo de destino (BE-179): o que ele tinha recebido passa para o próximo ciclo não
+ * fechado depois de cada origem. Sem nenhum, volta para a origem e passa quando um ciclo for criado.
+ */
+export async function redirectCarriedInto(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+): Promise<void> {
+  const { rows: origins } = await tx.query<{ id: string; reference_month: IsoDate }>(
+    `SELECT id, reference_month FROM cycles
+      WHERE workspace_id = $1
+        AND id IN (SELECT from_cycle_id FROM balance_carryovers
+                    WHERE workspace_id = $1 AND to_cycle_id = $2)
+      ORDER BY reference_month`,
+    [workspaceId, cycleId],
+  );
+  await tx.query('DELETE FROM balance_carryovers WHERE workspace_id = $1 AND to_cycle_id = $2', [
+    workspaceId,
+    cycleId,
+  ]);
+  for (const origin of origins) {
+    const to = await carryTarget(tx, workspaceId, origin.reference_month, cycleId);
+    if (to) await carryOut(tx, workspaceId, [origin.id], to.id);
+  }
 }

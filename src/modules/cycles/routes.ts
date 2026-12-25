@@ -6,6 +6,7 @@ import { created } from '../../lib/http.js';
 import { errorResponses, WsIdParams, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
 import { deleteAgreement, putAgreement } from './agreement.js';
+import { deleteCycle, previewCycleDeletion } from './deletion.js';
 import {
   Agreement,
   AgreementParams,
@@ -13,6 +14,7 @@ import {
   ClosedCycle,
   CreateCycleBody,
   CreatedCycle,
+  CycleDeletionPreview,
   CycleDetail,
   CycleList,
   CycleSuggestion,
@@ -402,6 +404,57 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       },
     },
     (req) => withWorkspace(req, ({ tx, ws }) => service.reopenCycle(tx, ws.id, req.params.id)),
+  );
+
+  app.get(
+    '/v1/workspaces/:workspaceId/cycles/:id/deletion-preview',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Conferir antes de excluir ciclo',
+        description:
+          'Conta o que o usuário fez no ciclo e que não volta se ele for excluído, para o frontend ' +
+          'avisar antes. É só um aviso: nada disso impede a exclusão. Recorrentes, parcelas, ' +
+          'faturas e aportes não contam, porque são gerados de novo se o ciclo for recriado. Não ' +
+          'apaga nada. Ciclo `open` ou `closed` dá `422 BUSINESS_RULE` (`issue: "not_planned"`), ' +
+          'como no `DELETE`.',
+        tags: ['cycles'],
+        params: WsIdParams,
+        response: {
+          200: CycleDeletionPreview,
+          ...errorResponses(400, 401, 403, 404, 422, 429),
+        },
+      },
+    },
+    (req) => withWorkspace(req, ({ tx, ws }) => previewCycleDeletion(tx, ws.id, req.params.id)),
+  );
+
+  app.delete(
+    '/v1/workspaces/:workspaceId/cycles/:id',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Excluir ciclo planejado',
+        description:
+          'Apaga um ciclo `planned` (futuro ou reaberto) e **tudo** o que está nele: lançamentos, ' +
+          'pagos ou não, faturas, acertos, movimentos de reservas, combinados e orçamentos do ciclo. ' +
+          'Não dá para desfazer; confira antes com `deletion-preview`. Recorrentes, parcelamentos, ' +
+          'reservas e os outros ciclos continuam, e o mês fica livre para um ciclo novo. Saldos e ' +
+          'restos de fatura que tinham vindo de ciclos fechados passam para o próximo ciclo não ' +
+          'fechado ou, sem ele, esperam o próximo ciclo criado. Ciclo `open` ou `closed` dá ' +
+          '`422 BUSINESS_RULE` (`issue: "not_planned"`). Já excluído dá `404`.',
+        tags: ['cycles'],
+        params: WsIdParams,
+        response: {
+          204: z.null().describe('Ciclo excluído.'),
+          ...errorResponses(400, 401, 403, 404, 422, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      await withWorkspace(req, ({ tx, ws }) => deleteCycle(tx, ws.id, req.params.id));
+      return reply.code(204).send(null);
+    },
   );
 
   app.put(
