@@ -319,7 +319,6 @@ describe('parcelamento que uma pessoa me paga (BE-175)', () => {
 
       expect(await issue(plan.id, { account_id: account.id })).toBe('account_not_allowed');
       expect(await issue(plan.id, { counterparty_person_id: null })).toBe('person_required');
-      expect(await issue(mine.id, { counterparty_person_id: s.bia.id })).toBe('person_not_allowed');
       expect(await issue(mine.id, { due_day: 10 })).toBe('due_day_not_allowed');
       const type = await call(s, 'PATCH', `/installment-plans/${mine.id}`, { type: 'income' });
       expect(type.statusCode).toBe(400);
@@ -376,10 +375,6 @@ describe('parcelamento que uma pessoa me paga (BE-175)', () => {
         { field: 'shares', issue: 'income_cannot_be_split' },
       ],
       [mine, { field: 'account_id', issue: 'account_required' }],
-      [
-        { ...mine, account_id: account.id, counterparty_person_id: s.bia.id },
-        { field: 'counterparty_person_id', issue: 'person_not_allowed' },
-      ],
       [
         { ...mine, account_id: account.id, due_day: 10 },
         { field: 'due_day', issue: 'due_day_not_allowed' },

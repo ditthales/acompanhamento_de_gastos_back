@@ -88,7 +88,9 @@ export const installmentRoutes: FastifyPluginCallback = (instance, _opts, done) 
           'Registra uma compra parcelada ou um empréstimo, nova ou antiga. Com `type: income`, é ' +
           'o que uma pessoa me paga em parcelas (emprestei e recebo em 10x): leva ' +
           '`counterparty_person_id` e, se combinado, `due_day`, no lugar da conta, e cada parcela ' +
-          'é uma receita que entra na conta da pessoa. **Valor:** ' +
+          'é uma receita que entra na conta da pessoa. Em `expense`, `counterparty_person_id` diz ' +
+          'para quem vai o dinheiro (ela pagou à vista e eu devolvo em 24x): a parcela entra no que ' +
+          'eu pago a ela, e a conta passa a ser opcional. **Valor:** ' +
           '`installment_amount_cents` ou `total_amount_cents`. A soma das parcelas é sempre ' +
           'igual ao total: a primeira leva a diferença de centavos (R$ 100,00 em 3x = 33,34 + ' +
           '33,33 + 33,33), ou o valor de `first_installment_amount_cents`. ' +
@@ -104,7 +106,8 @@ export const installmentRoutes: FastifyPluginCallback = (instance, _opts, done) 
           '`start_required`, `current_out_of_range`, `account_archived`, ' +
           '`archived_reference` (categoria, pessoa ou regra), `category_scope_mismatch`, ' +
           '`account_required`, `person_required`, `self_person`, `income_cannot_be_split`, ' +
-          '`account_not_allowed`, `person_not_allowed`, `due_day_not_allowed`.',
+          '`account_not_allowed`, `person_on_credit_card` (no cartão, quem se paga é a fatura), ' +
+          '`due_day_not_allowed`.',
         tags: ['installments'],
         params: WsParams,
         body: CreateInstallmentPlanBody,
@@ -221,7 +224,8 @@ export const installmentRoutes: FastifyPluginCallback = (instance, _opts, done) 
       schema: {
         summary: 'Saldo devedor por credor',
         description:
-          'O consolidado de prestações da aba `divisão`: para cada cartão, loja ou empréstimo ' +
+          'O consolidado de prestações da aba `divisão`: para cada cartão, loja, empréstimo ou ' +
+          'pessoa para quem vai o dinheiro (`person_id`) ' +
           'com plano ativo no mês (`month`, padrão o do ciclo aberto), quantos planos, quanto ' +
           'falta pagar depois da parcela atual (`outstanding_cents`), quanto se paga por mês ' +
           '(`monthly_cents`) e a minha parte do saldo pela regra de cada plano. ' +
