@@ -14,12 +14,12 @@ export type PlanType = 'expense' | 'income';
 export interface PlanToSyncRow {
   id: string;
   type: PlanType;
-  /** Nulo no plano de receita (BE-175). */
+  /** Nulo no plano de receita (BE-175) e no que pago a uma pessoa sem dizer de onde sai (BE-177). */
   account_id: string | null;
   account_kind: string | null;
-  /** Dia do vencimento: o da conta ou, na receita, o do plano. */
+  /** Dia do vencimento: o combinado com a pessoa ou, sem ele, o da conta. */
   due_day: number | null;
-  /** Quem me paga, no plano de receita. */
+  /** Quem me paga, no plano de receita, ou para quem vai o dinheiro, no de despesa (BE-177). */
   counterparty_person_id: string | null;
   category_id: string | null;
   split_rule_id: string | null;
@@ -430,8 +430,8 @@ export async function listCycleMonths(
 /** Colunas do plano que o `PATCH` (BE-083) pode mudar. */
 export interface PlanPatchFields {
   description?: string | undefined;
-  account_id?: string | undefined;
-  counterparty_person_id?: string | undefined;
+  account_id?: string | null | undefined;
+  counterparty_person_id?: string | null | undefined;
   due_day?: number | null | undefined;
   category_id?: string | null | undefined;
   split_rule_id?: string | null | undefined;
@@ -558,11 +558,13 @@ export async function projection(
   return rows;
 }
 
-/** Saldo devedor de uma conta no mês (BE-086). */
+/** Saldo devedor com um credor no mês (BE-086): uma conta ou uma pessoa (BE-177). */
 export interface ByAccountRow {
-  account_id: string;
-  account_name: string;
-  kind: string;
+  account_id: string | null;
+  account_name: string | null;
+  kind: string | null;
+  person_id: string | null;
+  person_name: string | null;
   plans_count: number;
   outstanding_cents: number;
   monthly_cents: number;
@@ -570,7 +572,8 @@ export interface ByAccountRow {
 }
 
 /**
- * "Pra quitar" e "por mês" de cada conta, sobre os planos ativos no mês (`installment_status`).
+ * "Pra quitar" e "por mês" de cada credor, sobre os planos ativos no mês (`installment_status`). Se o
+ * plano vai para uma pessoa, o credor é ela, e não a conta de onde o dinheiro sai.
  * `maxRemaining` conta só os planos com até N parcelas restantes depois da atual.
  */
 export async function outstandingByAccount(
@@ -581,6 +584,7 @@ export async function outstandingByAccount(
 ): Promise<ByAccountRow[]> {
   const { rows } = await tx.query<ByAccountRow>(
     `SELECT a.id AS account_id, a.name AS account_name, a.kind::text AS kind,
+            cp.id AS person_id, cp.name AS person_name,
             count(*)::int AS plans_count,
             SUM(s.outstanding_cents)::int8 AS outstanding_cents,
             SUM(CASE WHEN s.current_number = 1
@@ -589,10 +593,12 @@ export async function outstandingByAccount(
             round(SUM(s.outstanding_cents * s.my_ratio))::int8 AS my_outstanding_cents
        FROM installment_status($1, $2::date) s
        JOIN installment_plans p ON p.id = s.plan_id
-       JOIN accounts a ON a.workspace_id = p.workspace_id AND a.id = p.account_id
-      WHERE ($3::int IS NULL OR s.remaining <= $3::int)
-      GROUP BY a.id, a.name, a.kind
-      ORDER BY outstanding_cents DESC, a.name, a.id`,
+       LEFT JOIN people cp ON cp.workspace_id = p.workspace_id AND cp.id = p.counterparty_person_id
+       LEFT JOIN accounts a ON a.workspace_id = p.workspace_id AND a.id = p.account_id
+                           AND p.counterparty_person_id IS NULL
+      WHERE p.type = 'expense' AND ($3::int IS NULL OR s.remaining <= $3::int)
+      GROUP BY a.id, a.name, a.kind, cp.id, cp.name
+      ORDER BY outstanding_cents DESC, COALESCE(cp.name, a.name), a.id, cp.id`,
     [workspaceId, month, maxRemaining ?? null],
   );
   return rows;

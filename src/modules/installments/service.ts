@@ -85,8 +85,9 @@ function resolveFirstMonth(input: CreateInstallmentPlanInput): IsoDate {
 }
 
 /**
- * O que cada tipo de plano aceita (BE-175): o que eu pago tem conta e pode ser dividido; o que uma
- * pessoa me paga tem a pessoa e, se combinado, o dia. Recebe o estado final do plano.
+ * O que cada tipo de plano aceita, sobre o estado final. O que eu pago tem uma conta, uma pessoa para
+ * quem vai o dinheiro (BE-177) ou as duas, e pode ser dividido; o que uma pessoa me paga (BE-175) tem só
+ * a pessoa. O dia combinado depende de haver uma pessoa.
  */
 async function validateTypeFields(
   tx: Tx,
@@ -100,25 +101,31 @@ async function validateTypeFields(
     shares?: readonly unknown[] | undefined;
   },
 ): Promise<void> {
-  if (type === 'expense') {
-    if (!f.account_id) throw businessRule('account_required', { field: 'account_id' });
-    if (f.counterparty_person_id) {
-      throw businessRule('person_not_allowed', { field: 'counterparty_person_id' });
+  if (type === 'income' && f.account_id) {
+    throw businessRule('account_not_allowed', { field: 'account_id' });
+  }
+  if (!f.counterparty_person_id) {
+    if (type === 'income') {
+      throw businessRule('person_required', { field: 'counterparty_person_id' });
     }
+    if (!f.account_id) throw businessRule('account_required', { field: 'account_id' });
     if (f.due_day != null) throw businessRule('due_day_not_allowed', { field: 'due_day' });
     return;
-  }
-  if (f.account_id) throw businessRule('account_not_allowed', { field: 'account_id' });
-  if (!f.counterparty_person_id) {
-    throw businessRule('person_required', { field: 'counterparty_person_id' });
   }
   if (f.counterparty_person_id === (await findSelfId(tx, workspaceId))) {
     throw businessRule('self_person', { field: 'counterparty_person_id' });
   }
-  if (f.split_rule_id || f.shares?.length) {
+  if (type === 'income' && (f.split_rule_id || f.shares?.length)) {
     throw businessRule('income_cannot_be_split', {
       field: f.split_rule_id ? 'split_rule_id' : 'shares',
     });
+  }
+}
+
+/** No cartão, quem se paga é a fatura: a parcela não entraria na conta da pessoa (BE-177). */
+function rejectPersonOnCard(personId: string | null, account: { kind: string } | undefined): void {
+  if (personId && account?.kind === 'credit_card') {
+    throw businessRule('person_on_credit_card', { field: 'counterparty_person_id' });
   }
 }
 
@@ -157,6 +164,7 @@ export async function createPlan(
     new Set(['category_id', 'counterparty_person_id', 'split_rule_id']),
   );
   if (account?.archived) throw businessRule('account_archived', { field: 'account_id' });
+  rejectPersonOnCard(refs.counterparty_person_id, account);
 
   const id = await insertPlan(tx, workspaceId, {
     id: input.id,
@@ -351,15 +359,17 @@ export async function updatePlan(
   const current = await findPlan(tx, workspaceId, planId, { forUpdate: true });
   if (!current) throw notFound();
   if (current.cancelled_at) throw businessRule('plan_cancelled');
-  const accountId = input.account_id ?? current.account_id;
+  const accountId = input.account_id === undefined ? current.account_id : input.account_id;
   const personId =
     input.counterparty_person_id === undefined
       ? current.counterparty_person_id
       : input.counterparty_person_id;
+  // O dia combinado é com a pessoa: sem ela, sai junto.
+  const dueDay = input.due_day === undefined ? (personId ? current.due_day : null) : input.due_day;
   await validateTypeFields(tx, workspaceId, current.type, {
     account_id: accountId,
     counterparty_person_id: personId,
-    due_day: input.due_day,
+    due_day: dueDay,
     split_rule_id: input.split_rule_id,
     shares: input.shares,
   });
@@ -392,6 +402,7 @@ export async function updatePlan(
   if (sent.has('account_id') && account?.archived) {
     throw businessRule('account_archived', { field: 'account_id' });
   }
+  rejectPersonOnCard(personId, account);
 
   // D-002: a renumeração não pode dar a uma parcela aberta um número que já está num ciclo
   // fechado (o índice único `(plano, número)` impediria recriá-la, e ela sumiria).
@@ -411,9 +422,9 @@ export async function updatePlan(
 
   await updatePlanRow(tx, workspaceId, planId, {
     description: input.description,
-    account_id: input.account_id,
-    counterparty_person_id: input.counterparty_person_id ?? undefined,
-    due_day: input.due_day,
+    account_id: accountId,
+    counterparty_person_id: personId,
+    due_day: dueDay,
     category_id: input.category_id,
     split_rule_id: split.split_rule_id,
     ...amounts,
@@ -477,8 +488,8 @@ export async function getProjection(
 }
 
 /**
- * Saldo devedor por credor (BE-086): "pra quitar" e "por mês" de cada conta, sobre os planos
- * ativos no mês. Sem `max_remaining`, o total de `outstanding_cents` é igual ao de BE-080.
+ * Saldo devedor por credor (BE-086): "pra quitar" e "por mês" de cada conta, ou da pessoa para
+ * quem vai o dinheiro (BE-177), sobre os planos ativos no mês. Sem `max_remaining`, o total de `outstanding_cents` é igual ao de BE-080.
  */
 export async function getByAccount(
   tx: Tx,

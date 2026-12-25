@@ -4,6 +4,7 @@ import { runner } from 'node-pg-migrate';
 import { describe, expect, inject, it } from 'vitest';
 import { asOwner, resetDb } from '../helpers/db.js';
 import {
+  makeAccount,
   makeCycle,
   makePerson,
   makeRegisteredUser,
@@ -393,6 +394,53 @@ describe('esquema do MVP (BE-002, BE-003)', () => {
         [t.id],
       );
       expect(kept.rows).toEqual([{ type: 'income', installment_plan_id: null }]);
+    } finally {
+      await migrate('up');
+    }
+    await resetDb();
+  });
+
+  it('voltar a 032 solta a parcela sem conta e tira a pessoa do plano com conta (BE-177)', async () => {
+    await resetDb();
+    const { workspaceId } = await makeRegisteredUser();
+    const ws = { id: workspaceId };
+    const cycle = await makeCycle(ws, { start_date: '2026-12-05', end_date: '2027-01-04' });
+    const mae = await makePerson(ws, { name: 'Mãe' });
+    const checking = await makeAccount(ws, { name: 'Corrente' });
+    const plan = async (accountId: string | null) =>
+      (
+        await asOwner<{ id: string }>(
+          `INSERT INTO installment_plans (workspace_id, account_id, counterparty_person_id, due_day,
+                                          description, installment_amount_cents, installments_count,
+                                          first_reference_month)
+           VALUES ($1, $2, $3, 10, 'iPhone', 30000, 24, '2026-12-01') RETURNING id`,
+          [ws.id, accountId, mae.id],
+        )
+      ).rows[0]!.id;
+    const loose = await plan(null);
+    const kept = await plan(checking.id);
+    const t = await makeTransaction(ws, { cycle, amount_cents: 30000 });
+    await asOwner(
+      `UPDATE transactions SET installment_plan_id = $2, installment_number = 1,
+                               counterparty_person_id = $3 WHERE id = $1`,
+      [t.id, loose, mae.id],
+    );
+    await asOwner(`UPDATE cycles SET status = 'closed' WHERE id = $1`, [cycle.id]);
+
+    // Quantas migrações da 032 em diante.
+    const later = await asOwner(`SELECT 1 FROM pgmigrations WHERE name >= '032'`);
+    try {
+      await migrate('down', later.rowCount!);
+      const plans = await asOwner(
+        `SELECT id, counterparty_person_id, due_day FROM installment_plans WHERE workspace_id = $1`,
+        [ws.id],
+      );
+      expect(plans.rows).toEqual([{ id: kept, counterparty_person_id: null, due_day: null }]);
+      const tx = await asOwner(
+        'SELECT installment_plan_id, counterparty_person_id FROM transactions WHERE id = $1',
+        [t.id],
+      );
+      expect(tx.rows).toEqual([{ installment_plan_id: null, counterparty_person_id: mae.id }]);
     } finally {
       await migrate('up');
     }

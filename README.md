@@ -311,6 +311,14 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   saldo por credor nunca contam o que me pagam. O tipo não muda depois de criado. A D-023 é do frontend.
   Muda BE-080 a BE-087, BE-103, BE-156 e BE-158. Migração `031`.
 
+- **D-025 · Parcelamento que eu pago a uma pessoa (BE-177).** Minha mãe pagou o iPhone à vista e eu
+  devolvo a ela em 24x: o parcelamento `expense` aceita `counterparty_person_id`, para quem vai o
+  dinheiro. Cada parcela é uma despesa com a pessoa, então entra no que eu pago a ela pela D-020. Com a
+  pessoa, a conta é opcional (de onde o dinheiro sai) e `due_day` vale antes do dia da conta. No cartão
+  não, porque quem se paga é a fatura (`422 person_on_credit_card`). Continua sendo o que eu devo: entra
+  na lista, nos totais e na projeção, e em "por credor" o credor é a pessoa. Muda a D-024 e BE-080 a
+  BE-087. Migração `032`.
+
 ## Produção
 
 O passo a passo do servidor está em [`deploy/README.md`](deploy/README.md) (M10).

@@ -72,7 +72,7 @@ export function desiredInstallment(
     installment_plan_id: plan.id,
     installment_number: n,
     occurred_on: n === 1 && purchaseInCycle ? plan.purchase_date! : cycle.start_date,
-    // Cartão é pago pela fatura; empréstimo, boleto e o que recebo vencem num dia do ciclo.
+    // Cartão é pago pela fatura; empréstimo, boleto e o que é com uma pessoa vencem num dia do ciclo.
     due_date:
       plan.account_kind !== 'credit_card' && plan.due_day != null
         ? dayInCycle(cycle, plan.due_day)
