@@ -7,12 +7,20 @@ import type { IsoDate } from '../../lib/dates.js';
 import { statementPaid } from '../shared/statements.js';
 import { manualSharesColumn, type ManualShareRow } from '../split-rules/manual-shares.js';
 
+/** `expense`: eu pago. `income`: uma pessoa me paga (BE-175). */
+export type PlanType = 'expense' | 'income';
+
 /** Plano não cancelado com o que a geração de parcelas precisa da conta (BE-087). */
 export interface PlanToSyncRow {
   id: string;
-  account_id: string;
-  account_kind: string;
-  account_due_day: number | null;
+  type: PlanType;
+  /** Nulo no plano de receita (BE-175). */
+  account_id: string | null;
+  account_kind: string | null;
+  /** Dia do vencimento: o da conta ou, na receita, o do plano. */
+  due_day: number | null;
+  /** Quem me paga, no plano de receita. */
+  counterparty_person_id: string | null;
   category_id: string | null;
   split_rule_id: string | null;
   shares: ManualShareRow[];
@@ -32,12 +40,13 @@ export async function listPlansToSync(
   planId?: string,
 ): Promise<PlanToSyncRow[]> {
   const { rows } = await tx.query<PlanToSyncRow>(
-    `SELECT p.id, p.account_id, a.kind::text AS account_kind, a.due_day AS account_due_day,
+    `SELECT p.id, p.type::text AS type, p.account_id, a.kind::text AS account_kind,
+            COALESCE(p.due_day, a.due_day) AS due_day, p.counterparty_person_id,
             p.category_id, p.split_rule_id, p.description, p.installment_amount_cents,
             p.first_installment_amount_cents, p.installments_count, p.first_reference_month, p.purchase_date,
             ${manualSharesColumn('installment_plan_shares', 'p.id')}
        FROM installment_plans p
-       JOIN accounts a ON a.workspace_id = p.workspace_id AND a.id = p.account_id
+       LEFT JOIN accounts a ON a.workspace_id = p.workspace_id AND a.id = p.account_id
       WHERE p.workspace_id = $1 AND p.cancelled_at IS NULL
         AND ($2::uuid IS NULL OR p.id = $2::uuid)
       ORDER BY p.created_at, p.id`,
@@ -82,6 +91,7 @@ export interface InstallmentTxRow {
   cycle_id: string;
   type: string;
   account_id: string | null;
+  counterparty_person_id: string | null;
   category_id: string | null;
   split_rule_id: string | null;
   description: string;
@@ -101,7 +111,7 @@ export async function listInstallmentTransactions(
   if (planIds.length === 0 || cycleIds.length === 0) return [];
   const { rows } = await tx.query<InstallmentTxRow>(
     `SELECT id, installment_plan_id, installment_number, cycle_id, type::text AS type, account_id,
-            category_id, split_rule_id, description, amount_cents, occurred_on, due_date,
+            counterparty_person_id, category_id, split_rule_id, description, amount_cents, occurred_on, due_date,
             custom_dates
        FROM transactions
       WHERE workspace_id = $1 AND deleted_at IS NULL
@@ -115,7 +125,9 @@ export async function listInstallmentTransactions(
 /** Campos de um lançamento de parcela que a geração controla. */
 export interface InstallmentFields {
   cycle_id: string;
-  account_id: string;
+  type: PlanType;
+  account_id: string | null;
+  counterparty_person_id: string | null;
   category_id: string | null;
   split_rule_id: string | null;
   description: string;
@@ -129,7 +141,7 @@ export interface InstallmentFields {
 }
 
 /**
- * Grava a parcela como despesa pendente (`settled_at` nulo), criada pelo usuário da requisição.
+ * Grava a parcela como despesa ou receita pendente (`settled_at` nulo), criada pelo usuário da requisição.
  * Se a parcela `(plano, número)` já existe (não excluída), nada muda e devolve `undefined`.
  */
 export async function insertInstallment(
@@ -138,10 +150,11 @@ export async function insertInstallment(
   f: InstallmentFields,
 ): Promise<string | undefined> {
   const { rows } = await tx.query<{ id: string }>(
-    `INSERT INTO transactions (workspace_id, cycle_id, type, account_id, category_id, split_rule_id,
+    `INSERT INTO transactions (workspace_id, cycle_id, account_id, category_id, split_rule_id,
                                description, amount_cents, installment_plan_id, installment_number,
-                               occurred_on, due_date, custom_dates, created_by)
-     VALUES ($1, $2, 'expense', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, current_app_user())
+                               occurred_on, due_date, custom_dates, type, counterparty_person_id,
+                               created_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, current_app_user())
      ON CONFLICT (installment_plan_id, installment_number) WHERE deleted_at IS NULL DO NOTHING
      RETURNING id`,
     [
@@ -157,6 +170,8 @@ export async function insertInstallment(
       f.occurred_on,
       f.due_date,
       f.custom_dates,
+      f.type,
+      f.counterparty_person_id,
     ],
   );
   return rows[0]?.id;
@@ -171,7 +186,7 @@ export async function updateInstallment(
 ): Promise<void> {
   await tx.query(
     `UPDATE transactions
-        SET type = 'expense', account_id = $3, category_id = $4, split_rule_id = $5,
+        SET type = $11, counterparty_person_id = $12, account_id = $3, category_id = $4, split_rule_id = $5,
             description = $6, amount_cents = $7, occurred_on = $8, due_date = $9,
             custom_dates = $10
       WHERE workspace_id = $1 AND id = $2`,
@@ -186,6 +201,8 @@ export async function updateInstallment(
       f.occurred_on,
       f.due_date,
       f.custom_dates,
+      f.type,
+      f.counterparty_person_id,
     ],
   );
 }
@@ -230,9 +247,13 @@ export async function findInstallmentPlanSummary(
 /** Plano gravado, com o nome da conta e a minha proporção na divisão (`plan_self_ratio`). */
 export interface PlanRow {
   id: string;
+  type: PlanType;
   description: string;
-  account_id: string;
-  account_name: string;
+  account_id: string | null;
+  account_name: string | null;
+  counterparty_person_id: string | null;
+  counterparty_person_name: string | null;
+  due_day: number | null;
   category_id: string | null;
   split_rule_id: string | null;
   shares: ManualShareRow[];
@@ -248,13 +269,18 @@ export interface PlanRow {
   my_ratio: string;
 }
 
-const PLAN_COLUMNS = `p.id, p.description, p.account_id, a.name AS account_name, p.category_id,
+const PLAN_COLUMNS = `p.id, p.type::text AS type, p.description, p.account_id, a.name AS account_name,
+       p.counterparty_person_id, cp.name AS counterparty_person_name, p.due_day, p.category_id,
        p.split_rule_id, p.installment_amount_cents::int8 AS installment_amount_cents,
        p.first_installment_amount_cents::int8 AS first_installment_amount_cents,
        p.installments_count::int AS installments_count, p.first_reference_month,
        p.total_amount_cents::int8 AS total_amount_cents, p.purchase_date, p.cancelled_at,
        plan_self_ratio(p.id)::text AS my_ratio,
        ${manualSharesColumn('installment_plan_shares', 'p.id')}`;
+
+const PLAN_FROM = `FROM installment_plans p
+       LEFT JOIN accounts a ON a.workspace_id = p.workspace_id AND a.id = p.account_id
+       LEFT JOIN people cp ON cp.workspace_id = p.workspace_id AND cp.id = p.counterparty_person_id`;
 
 /**
  * Um plano do workspace (cancelado ou não), com a conta e a minha proporção. `forUpdate` trava a
@@ -268,8 +294,7 @@ export async function findPlan(
 ): Promise<PlanRow | undefined> {
   const { rows } = await tx.query<PlanRow>(
     `SELECT ${PLAN_COLUMNS}
-       FROM installment_plans p
-       JOIN accounts a ON a.workspace_id = p.workspace_id AND a.id = p.account_id
+     ${PLAN_FROM}
       WHERE p.workspace_id = $1 AND p.id = $2${opts.forUpdate ? '\n        FOR UPDATE OF p' : ''}`,
     [workspaceId, planId],
   );
@@ -277,30 +302,33 @@ export async function findPlan(
 }
 
 /**
- * Planos do workspace (todos os estados), opcionalmente de uma conta, na ordem da tabela de
+ * Planos de um tipo (todos os estados), opcionalmente de uma conta, na ordem da tabela de
  * Prestações: os que terminam antes primeiro, depois pela descrição.
  */
 export async function listPlans(
   tx: Tx,
   workspaceId: string,
+  type: PlanType,
   accountId?: string,
 ): Promise<PlanRow[]> {
   const { rows } = await tx.query<PlanRow>(
     `SELECT ${PLAN_COLUMNS}
-       FROM installment_plans p
-       JOIN accounts a ON a.workspace_id = p.workspace_id AND a.id = p.account_id
-      WHERE p.workspace_id = $1 AND ($2::uuid IS NULL OR p.account_id = $2::uuid)
+     ${PLAN_FROM}
+      WHERE p.workspace_id = $1 AND p.type = $3 AND ($2::uuid IS NULL OR p.account_id = $2::uuid)
       ORDER BY p.first_reference_month + (p.installments_count - 1) * interval '1 month',
                p.description, p.id`,
-    [workspaceId, accountId ?? null],
+    [workspaceId, accountId ?? null, type],
   );
   return rows;
 }
 
 export interface InsertPlanFields {
   id: string | undefined;
+  type: PlanType;
   description: string;
-  account_id: string;
+  account_id: string | null;
+  counterparty_person_id: string | null;
+  due_day: number | null;
   category_id: string | null;
   split_rule_id: string | null;
   installment_amount_cents: number;
@@ -325,8 +353,10 @@ export async function insertPlan(
     `INSERT INTO installment_plans (id, workspace_id, account_id, category_id, split_rule_id,
                                     description, installment_amount_cents, installments_count,
                                     first_reference_month, total_amount_cents, purchase_date,
-                                    first_installment_amount_cents)
-     VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                                    first_installment_amount_cents, type,
+                                    counterparty_person_id, due_day)
+     VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+             $13, $14, $15)
      RETURNING id`,
     [
       f.id ?? null,
@@ -341,6 +371,9 @@ export async function insertPlan(
       f.total_amount_cents,
       f.purchase_date,
       f.first_installment_amount_cents,
+      f.type,
+      f.counterparty_person_id,
+      f.due_day,
     ],
   );
   return rows[0]!.id;
@@ -398,6 +431,8 @@ export async function listCycleMonths(
 export interface PlanPatchFields {
   description?: string | undefined;
   account_id?: string | undefined;
+  counterparty_person_id?: string | undefined;
+  due_day?: number | null | undefined;
   category_id?: string | null | undefined;
   split_rule_id?: string | null | undefined;
   installment_amount_cents?: number | undefined;
@@ -483,7 +518,7 @@ export interface ProjectionRow {
 /**
  * Projeção de término: para cada um dos `months` meses a partir de `from`, a soma das parcelas
  * que caem no mês e das que terminam nele, no total e na minha parte (`plan_self_ratio`). Planos
- * cancelados ficam de fora. Mês sem plano vem com zeros.
+ * cancelados e os que uma pessoa me paga (BE-175) ficam de fora. Mês sem plano vem com zeros.
  */
 export async function projection(
   tx: Tx,
@@ -503,7 +538,7 @@ export async function projection(
                 AS last_m,
               plan_self_ratio(p.id) AS my_ratio
          FROM installment_plans p
-        WHERE p.workspace_id = $1 AND p.cancelled_at IS NULL
+        WHERE p.workspace_id = $1 AND p.cancelled_at IS NULL AND p.type = 'expense'
      ), due AS (
        SELECT m.m, p.last_m, p.my_ratio, CASE WHEN m.m = p.first_m THEN p.first_amt ELSE p.amt END AS amt
          FROM months m LEFT JOIN plans p ON m.m BETWEEN p.first_m AND p.last_m

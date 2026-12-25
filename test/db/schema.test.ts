@@ -2,7 +2,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runner } from 'node-pg-migrate';
 import { describe, expect, inject, it } from 'vitest';
-import { asOwner } from '../helpers/db.js';
+import { asOwner, resetDb } from '../helpers/db.js';
+import {
+  makeCycle,
+  makePerson,
+  makeRegisteredUser,
+  makeTransaction,
+} from '../helpers/factories.js';
 
 const migrationsDir = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -123,6 +129,9 @@ const expectedColumns: Record<string, string[]> = {
     'created_at',
     'cancelled_at',
     'first_installment_amount_cents',
+    'type',
+    'counterparty_person_id',
+    'due_day',
   ],
   installment_plan_shares: ['workspace_id', 'installment_plan_id', 'person_id', 'amount_cents'],
   recurring_template_shares: ['workspace_id', 'recurring_template_id', 'person_id', 'amount_cents'],
@@ -283,13 +292,13 @@ async function listColumns(): Promise<string[]> {
   return rows.map((r) => r.col);
 }
 
-async function migrate(direction: 'up' | 'down') {
+async function migrate(direction: 'up' | 'down', count = Infinity) {
   await runner({
     databaseUrl: inject('migrationDatabaseUrl'),
     dir: migrationsDir,
     migrationsTable: 'pgmigrations',
     direction,
-    count: Infinity,
+    count,
     log: () => {},
   });
 }
@@ -354,5 +363,39 @@ describe('esquema do MVP (BE-002, BE-003)', () => {
             AS ok`,
     );
     expect(grants.rows[0]!.ok).toBe(true);
+  });
+
+  it('voltar a 031 mantém como receita avulsa a parcela que uma pessoa pagou (BE-175)', async () => {
+    await resetDb();
+    const { workspaceId } = await makeRegisteredUser();
+    const ws = { id: workspaceId };
+    const cycle = await makeCycle(ws, { start_date: '2026-12-05', end_date: '2027-01-04' });
+    const bia = await makePerson(ws, { name: 'Bia' });
+    const { rows } = await asOwner<{ id: string }>(
+      `INSERT INTO installment_plans (workspace_id, type, counterparty_person_id, description,
+                                      installment_amount_cents, installments_count, first_reference_month)
+       VALUES ($1, 'income', $2, 'Empréstimo', 10000, 10, '2026-12-01') RETURNING id`,
+      [ws.id, bia.id],
+    );
+    const t = await makeTransaction(ws, { cycle, type: 'income', amount_cents: 10000 });
+    await asOwner(
+      'UPDATE transactions SET installment_plan_id = $2, installment_number = 1 WHERE id = $1',
+      [t.id, rows[0]!.id],
+    );
+    await asOwner(`UPDATE cycles SET status = 'closed' WHERE id = $1`, [cycle.id]);
+
+    // Quantas migrações da 031 em diante.
+    const later = await asOwner(`SELECT 1 FROM pgmigrations WHERE name >= '031'`);
+    try {
+      await migrate('down', later.rowCount!);
+      const kept = await asOwner(
+        'SELECT type::text AS type, installment_plan_id FROM transactions WHERE id = $1',
+        [t.id],
+      );
+      expect(kept.rows).toEqual([{ type: 'income', installment_plan_id: null }]);
+    } finally {
+      await migrate('up');
+    }
+    await resetDb();
   });
 });

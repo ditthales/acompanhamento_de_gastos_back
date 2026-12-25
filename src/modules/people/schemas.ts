@@ -240,6 +240,10 @@ const PersonEntry = z.object({
   is_settled: z
     .boolean()
     .describe('Marcado como pago, ou a conta da pessoa neste ciclo está zerada.'),
+  installment_number: int.nullable().describe('Número da parcela; `null` quando não é prestação.'),
+  installments_count: int
+    .nullable()
+    .describe('Total de parcelas do plano, para mostrar `4 de 10`.'),
 });
 
 /** Resposta de `GET {ws}/people/{id}/balances` (BE-103). */

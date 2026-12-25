@@ -35,7 +35,8 @@ export const installmentRoutes: FastifyPluginCallback = (instance, _opts, done) 
         description:
           'Cada parcelamento ou empréstimo com a situação no mês de referência (`month`, padrão o ' +
           'do ciclo aberto): parcela atual, restantes, saldo devedor e a minha parte pela regra. ' +
-          'Filtra por `state` (padrão `active`; `all` traz todos) e por `account_id`. Ordem: os ' +
+          'Filtra por `type` (padrão `expense`, o que eu pago; `income`, o que me pagam), por ' +
+          '`state` (padrão `active`; `all` traz todos) e por `account_id`. Ordem: os ' +
           'que terminam antes primeiro, depois pela descrição. `totals` soma só os planos ' +
           '**ativos no mês**, qualquer que seja o `state`, no geral e por responsável (`mine`, ' +
           '`shared`, `others`), com a proporção real da regra em vez do `/2` da planilha.',
@@ -84,7 +85,10 @@ export const installmentRoutes: FastifyPluginCallback = (instance, _opts, done) 
       schema: {
         summary: 'Registrar parcelamento ou empréstimo',
         description:
-          'Registra uma compra parcelada ou um empréstimo, nova ou antiga. **Valor:** ' +
+          'Registra uma compra parcelada ou um empréstimo, nova ou antiga. Com `type: income`, é ' +
+          'o que uma pessoa me paga em parcelas (emprestei e recebo em 10x): leva ' +
+          '`counterparty_person_id` e, se combinado, `due_day`, no lugar da conta, e cada parcela ' +
+          'é uma receita que entra na conta da pessoa. **Valor:** ' +
           '`installment_amount_cents` ou `total_amount_cents`. A soma das parcelas é sempre ' +
           'igual ao total: a primeira leva a diferença de centavos (R$ 100,00 em 3x = 33,34 + ' +
           '33,33 + 33,33), ou o valor de `first_installment_amount_cents`. ' +
@@ -98,7 +102,9 @@ export const installmentRoutes: FastifyPluginCallback = (instance, _opts, done) 
           '`installments_do_not_match_total` (vem com `suggestion`: ' +
           '`first_installment_amount_cents` e `installment_amount_cents` que somam o total), ' +
           '`start_required`, `current_out_of_range`, `account_archived`, ' +
-          '`archived_reference` (categoria ou regra), `category_scope_mismatch`.',
+          '`archived_reference` (categoria, pessoa ou regra), `category_scope_mismatch`, ' +
+          '`account_required`, `person_required`, `self_person`, `income_cannot_be_split`, ' +
+          '`account_not_allowed`, `person_not_allowed`, `due_day_not_allowed`.',
         tags: ['installments'],
         params: WsParams,
         body: CreateInstallmentPlanBody,
@@ -141,7 +147,8 @@ export const installmentRoutes: FastifyPluginCallback = (instance, _opts, done) 
           '`installment_number_in_closed_cycle` (o novo mês inicial daria a uma parcela de ciclo ' +
           'aberto o número de uma parcela que já está num ciclo fechado; vem com ' +
           '`installment_number`), ' +
-          '`archived_reference` (categoria ou regra novas), `category_scope_mismatch`.',
+          '`archived_reference` (categoria, pessoa ou regra novas), `category_scope_mismatch`. O ' +
+          '`type` não muda, e os campos de um tipo dão no outro os mesmos erros do `POST`.',
         tags: ['installments'],
         params: WsIdParams,
         body: UpdateInstallmentPlanBody,
@@ -194,7 +201,7 @@ export const installmentRoutes: FastifyPluginCallback = (instance, _opts, done) 
           'porque algum plano termina naquele mês (`ending_cents`, `ending_count`): no mês ' +
           'seguinte, `total_cents` cai por esse valor. `my_*` usa a proporção real da regra de ' +
           'cada plano (0 numa regra sem "eu"), em vez do `/2` fixo da planilha. Planos ' +
-          'cancelados não entram. Mês sem plano vem com zeros.',
+          'cancelados e os que uma pessoa me paga não entram. Mês sem plano vem com zeros.',
         tags: ['installments'],
         params: WsParams,
         querystring: ProjectionQuery,
@@ -220,7 +227,7 @@ export const installmentRoutes: FastifyPluginCallback = (instance, _opts, done) 
           '(`monthly_cents`) e a minha parte do saldo pela regra de cada plano. ' +
           '`max_remaining` conta só os planos com até N parcelas restantes. Do maior saldo ao ' +
           'menor. Sem `max_remaining`, a soma de `outstanding_cents` é o saldo devedor total de ' +
-          '`GET {ws}/installment-plans`.',
+          '`GET {ws}/installment-plans`. O que uma pessoa me paga não entra.',
         tags: ['installments'],
         params: WsParams,
         querystring: ByAccountQuery,
