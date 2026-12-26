@@ -20,6 +20,7 @@
     "invite": "tsx --env-file-if-exists=.env src/modules/auth/invite-cli.ts",
     "restore-user": "tsx --env-file-if-exists=.env src/modules/auth/restore-user-cli.ts",
     "cleanup": "tsx --env-file-if-exists=.env src/jobs/cleanup-cli.ts",
+    "mcp:eval": "tsx scripts/mcp-eval.ts",
     "db:seed": "tsx scripts/seed.ts",
     "openapi": "tsx scripts/export-openapi.ts",
     "openapi:lint": "REDOCLY_TELEMETRY=off npx --yes @redocly/cli@2 lint openapi.json"

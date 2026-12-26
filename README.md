@@ -144,6 +144,14 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
     --transport http --header "Authorization: Bearer agt_…" --method tools/list
   ```
 
+  As ferramentas (BE-164) respondem perguntas de finanças, não espelham as rotas: `resumo_do_ciclo`,
+  `buscar_lancamentos`, `gastos_por_categoria`, `orcamentos`, `parcelamentos`, `saldos_de_pessoas`,
+  `reservas`, `listar_ciclos` e `listar_cadastros`. Aceitam nomes sem acento (`lib/resolve.ts`), devolvem
+  valores em centavos e formatados, até 50 itens por vez, e põem o texto escrito por pessoas em
+  `user_text`. Ferramenta nova: um arquivo em `tools/` e uma linha em `tools/index.ts`. Depois de mudar
+  nome ou descrição, `npm run mcp:eval` faz as 20 perguntas de `evals/perguntas.json` a um modelo pelo
+  Claude Code, contra a API local, e confere a ferramenta escolhida e a resposta. Fica fora do CI.
+
 - **Requisito de implantação**: por causa do `SameSite=Strict`, o app e a API precisam ficar no
   **mesmo site** (mesmo domínio registrável, por exemplo `app.tudoacertado.com.br` e
   `api.tudoacertado.com.br`, com `COOKIE_DOMAIN=tudoacertado.com.br`). Em domínios

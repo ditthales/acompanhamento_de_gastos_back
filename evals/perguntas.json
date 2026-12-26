@@ -1,0 +1,98 @@
+[
+  {
+    "pergunta": "Quanto ainda falta pagar neste ciclo?",
+    "ferramentas": ["resumo_do_ciclo"],
+    "resposta": ["2.230,00"]
+  },
+  {
+    "pergunta": "Qual o saldo projetado do mês?",
+    "ferramentas": ["resumo_do_ciclo"],
+    "resposta": ["5.870,00"]
+  },
+  {
+    "pergunta": "Quanto eu ganhei de receita em novembro?",
+    "ferramentas": ["resumo_do_ciclo", "gastos_por_categoria", "buscar_lancamentos"],
+    "resposta": ["8.000,00"]
+  },
+  {
+    "pergunta": "Quando vence o aluguel deste mês?",
+    "ferramentas": ["resumo_do_ciclo", "buscar_lancamentos"],
+    "resposta": ["10/12", "10 de dezembro", "2026-12-10"]
+  },
+  {
+    "pergunta": "Quando foi que comprei o fone de ouvido?",
+    "ferramentas": ["buscar_lancamentos"],
+    "resposta": ["12/11", "12 de novembro", "2026-11-12"]
+  },
+  {
+    "pergunta": "Quanto custou o jantar japonês?",
+    "ferramentas": ["buscar_lancamentos"],
+    "resposta": ["200,00"]
+  },
+  {
+    "pergunta": "Quanto gastei no Mercado Central somando todos os meses?",
+    "ferramentas": ["buscar_lancamentos"],
+    "resposta": ["750,00"]
+  },
+  {
+    "pergunta": "Quais compras eu dividi com a Bia?",
+    "ferramentas": ["buscar_lancamentos"],
+    "resposta": ["japonês"]
+  },
+  {
+    "pergunta": "Com qual categoria mais gastei em dezembro?",
+    "ferramentas": ["gastos_por_categoria"],
+    "resposta": ["moradia"]
+  },
+  {
+    "pergunta": "Gastei mais com supermercado este mês ou no mês passado?",
+    "ferramentas": ["gastos_por_categoria", "buscar_lancamentos"],
+    "resposta": ["450,00"]
+  },
+  {
+    "pergunta": "Qual a minha média de gasto com moradia nos últimos dois ciclos?",
+    "ferramentas": ["gastos_por_categoria"],
+    "resposta": ["1.800,00"]
+  },
+  {
+    "pergunta": "Quanto ainda posso gastar com supermercado?",
+    "ferramentas": ["orcamentos"],
+    "resposta": ["150,00"]
+  },
+  { "pergunta": "Estourei algum orçamento?", "ferramentas": ["orcamentos"], "resposta": ["lazer"] },
+  {
+    "pergunta": "Quanto ainda devo de parcelas no total?",
+    "ferramentas": ["parcelamentos"],
+    "resposta": ["2.000,00"]
+  },
+  {
+    "pergunta": "Em que mês termino de pagar o notebook?",
+    "ferramentas": ["parcelamentos"],
+    "resposta": ["agosto", "08/2027", "2027-08"]
+  },
+  {
+    "pergunta": "Quanto a Bia me deve?",
+    "ferramentas": ["saldos_de_pessoas"],
+    "resposta": ["100,00"]
+  },
+  {
+    "pergunta": "Estou devendo dinheiro para alguém?",
+    "ferramentas": ["saldos_de_pessoas"],
+    "resposta": ["30,00"]
+  },
+  {
+    "pergunta": "Quanto já juntei para a viagem?",
+    "ferramentas": ["reservas"],
+    "resposta": ["1.500,00"]
+  },
+  {
+    "pergunta": "Que dia fecha o meu cartão?",
+    "ferramentas": ["listar_cadastros"],
+    "resposta": ["dia 28", "28"]
+  },
+  {
+    "pergunta": "Quais ciclos eu já tenho no app?",
+    "ferramentas": ["listar_ciclos"],
+    "resposta": ["nov-26"]
+  }
+]
