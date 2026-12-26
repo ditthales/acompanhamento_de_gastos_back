@@ -128,5 +128,15 @@
     "ferramentas": ["previsao_dos_ciclos"],
     "resposta": ["1.200,00"],
     "proibido": ["1.700,00"]
+  },
+  {
+    "pergunta": "Quais são minhas contas fixas?",
+    "ferramentas": ["recorrentes"],
+    "resposta": ["internet"]
+  },
+  {
+    "pergunta": "Quanto pago por mês de assinaturas?",
+    "ferramentas": ["recorrentes"],
+    "resposta": ["59,90"]
   }
 ]

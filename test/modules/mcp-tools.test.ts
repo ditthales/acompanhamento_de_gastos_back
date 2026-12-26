@@ -9,6 +9,7 @@ import {
   makeCategory,
   makeCycle,
   makePerson,
+  makeSplitRule,
   makeTransaction,
   makeUser,
   makeWorkspace,
@@ -502,6 +503,115 @@ describe('ferramentas de leitura dos agentes (BE-164)', () => {
       for (const cycles of [0, 25]) {
         expect(await refusal('previsao_dos_ciclos', { cycles })).toContain('`cycles`');
       }
+    });
+  });
+
+  describe('recorrentes (BE-189)', () => {
+    it('itens e totais da API, e a minha parte igual à do lançamento gerado', async () => {
+      const space = await makeWorkspace(owner, 'Fixas');
+      const { token } = await agentToken(app, owner, space.id);
+      const agent = await connectAgent(app, space.id, token);
+      const send = async (method: 'GET' | 'POST', path: string, payload?: object) => {
+        const res = await app.inject({
+          method,
+          url: `/v1/workspaces/${space.id}/${path}`,
+          headers: await login(owner),
+          ...(payload && { payload }),
+        });
+        expect(res.statusCode, res.body).toBeLessThan(300);
+        return res.json<Json>();
+      };
+      const ask = async (name: string, args: Json = {}): Promise<Json> => {
+        const res = await agent.callTool({ name, arguments: args });
+        expect(res.isError ?? false, JSON.stringify(res.content)).toBe(false);
+        return res.structuredContent as Json;
+      };
+      const cycle = await makeCycle(space, {
+        start_date: '2027-01-01',
+        end_date: '2027-01-31',
+        status: 'open',
+      });
+      await makeTransaction(space, { cycle, description: 'Avulso' });
+      const bia = await makePerson(space, { name: 'Bia' });
+      const account = await makeAccount(space, { name: 'Conta' });
+      const category = await makeCategory(space, { name: 'Moradia' });
+      const half = await makeSplitRule(space, {
+        method: 'percent',
+        participants: [{ person_id: bia.id, percent: 50 }],
+      });
+      const create = (description: string, amount_cents: number, more: Json = {}) =>
+        send('POST', 'recurring-templates', {
+          type: 'expense',
+          description,
+          amount_cents,
+          starts_on_month: '2027-01-01',
+          ...more,
+        });
+      await create('Aluguel', 180_001, {
+        split_rule_id: half.id,
+        account_id: account.id,
+        category_id: category.id,
+        day_of_month: 10,
+      });
+      await create(ATTACK, 3_990, { shares: [{ person_id: bia.id, amount_cents: 1_330 }] });
+      await create('Mesada', 50_000, { type: 'income', counterparty_person_id: bia.id });
+      await create('Academia', 9_000, {
+        starts_on_month: '2027-06-01',
+        ends_on_month: '2027-08-01',
+      });
+      const old = await create('Jornal', 2_000);
+      await asOwner(`UPDATE recurring_templates SET archived_at = now() WHERE id = $1`, [
+        old.template.id,
+      ]);
+
+      const got = await ask('recorrentes');
+      const rest = await send('GET', 'recurring-templates');
+      expect(got.items.map((i: Json) => [i.user_text.description, i.amount.cents])).toEqual(
+        rest.items.map((i: Json) => [i.description, i.amount_cents]),
+      );
+      expect(got.totals).toMatchObject({
+        income: { cents: rest.totals.income_cents },
+        expense: { cents: rest.totals.expense_cents },
+      });
+      expect(got.totals.expense.cents).toBe(183_991);
+
+      const byName = (name: string, list = got.items): Json =>
+        list.find((i: Json) => i.user_text.description === name);
+      expect(byName('Aluguel')).toMatchObject({
+        account: 'Conta',
+        category: 'Moradia',
+        split_rule: expect.any(String),
+        shares: [{ person: 'Bia' }],
+        day_of_month: 10,
+        first_month: '2027-01',
+        last_month: null,
+        is_active_now: true,
+      });
+      expect(byName('Mesada')).toMatchObject({ type: 'income', counterparty: 'Bia', shares: [] });
+      expect(byName('Academia')).toMatchObject({ is_active_now: false, last_month: '2027-08' });
+      expect(byName(ATTACK).my_amount.cents).toBe(2_660);
+      expect(JSON.stringify({ ...byName(ATTACK), user_text: null })).not.toContain(ATTACK);
+
+      const generated = (await ask('buscar_lancamentos')).items;
+      for (const name of ['Aluguel', ATTACK, 'Mesada']) {
+        const entry = byName(name, generated);
+        expect(entry.is_recurring, name).toBe(true);
+        expect(byName(name), name).toMatchObject({
+          my_amount: entry.my_amount,
+          shares: entry.shares,
+        });
+      }
+      expect(byName('Avulso', generated).is_recurring).toBe(false);
+
+      const incomes = await ask('recorrentes', { type: 'income' });
+      expect(incomes.items).toHaveLength(1);
+      expect(incomes.totals).toEqual(got.totals);
+      const all = await ask('recorrentes', { include_archived: true });
+      expect(byName('Jornal', all.items)).toMatchObject({
+        is_archived: true,
+        is_active_now: false,
+      });
+      await agent.close();
     });
   });
 
