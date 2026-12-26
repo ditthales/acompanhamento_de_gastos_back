@@ -48,6 +48,7 @@ export const toUserBody = (row: UserRow): UserBody => ({
   locale: row.locale,
   timezone: row.timezone,
   email_verified_at: row.email_verified_at ? row.email_verified_at.toISOString() : null,
+  is_demo: row.is_demo,
 });
 
 /**
@@ -230,6 +231,9 @@ export async function refresh(
  * refresh tokens do usuário dono dele. Nunca falha: sem cookie, ou com cookie desconhecido,
  * vencido ou já revogado, não faz nada (revogar um token já inválido é inofensivo). Sem cookie
  * que identifique o usuário, `allSessions` também não revoga nada.
+ *
+ * Na conta de demonstração, `allSessions` vale como a saída comum: as outras sessões são de outros
+ * visitantes (BE-193).
  */
 export async function logout(token: string | undefined, allSessions: boolean): Promise<void> {
   if (!token) return;
@@ -237,7 +241,7 @@ export async function logout(token: string | undefined, allSessions: boolean): P
   await withAnonTx(async (tx) => {
     const t = await findRefreshTokenOwner(tx, hashRefreshToken(token));
     if (!t) return;
-    if (allSessions) await revokeUserRefreshTokens(tx, t.user_id);
+    if (allSessions && !t.is_demo) await revokeUserRefreshTokens(tx, t.user_id);
     else await revokeRefreshFamily(tx, t.family_id);
   });
 }

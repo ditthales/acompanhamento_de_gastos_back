@@ -44,6 +44,7 @@ const expectedColumns: Record<string, string[]> = {
     'updated_at',
     'deleted_at',
     'email_verified_at',
+    'is_demo',
   ],
   workspaces: ['id', 'name', 'currency', 'created_by', 'created_at', 'updated_at', 'archived_at'],
   workspace_members: ['workspace_id', 'user_id', 'role', 'created_at'],
@@ -312,6 +313,7 @@ const expectedViews = [
 const expectedFunctions = [
   'assert_cycle_open',
   'bootstrap_user',
+  'create_workspace',
   'current_app_user',
   'guard_carryover_target',
   'guard_cycle_closed',

@@ -143,6 +143,7 @@ const USER_EXAMPLE = {
   locale: 'pt-BR',
   timezone: 'America/Sao_Paulo',
   email_verified_at: '2026-12-23T15:04:05.000Z',
+  is_demo: false,
 };
 
 /** Perfil do usuário logado (também o corpo de `GET /v1/me`, BE-015). */
@@ -157,6 +158,11 @@ export const User = z
       .datetime({ offset: true })
       .nullable()
       .describe('Quando o e-mail foi confirmado. `null` se ainda não foi.'),
+    is_demo: z
+      .boolean()
+      .describe(
+        'Conta de demonstração, dividida pelos visitantes: o que muda a conta dá `403 DEMO_ACCOUNT`.',
+      ),
   })
   .meta({ id: 'User', description: 'Usuário logado.', examples: [USER_EXAMPLE] });
 

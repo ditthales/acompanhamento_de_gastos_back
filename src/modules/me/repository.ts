@@ -6,7 +6,8 @@ import type { WorkspaceMembershipBody } from './schemas.js';
 /** Perfil do usuário da transação (`current_app_user()`). */
 export async function findCurrentUser(tx: Tx): Promise<UserRow | undefined> {
   const { rows } = await tx.query<UserRow>(
-    `SELECT id, email::text AS email, display_name, locale, timezone, email_verified_at
+    `SELECT id, email::text AS email, display_name, locale, timezone, email_verified_at,
+            is_demo
        FROM users WHERE id = current_app_user()`,
   );
   return rows[0];
@@ -46,7 +47,7 @@ export async function updateCurrentUser(
             timezone     = coalesce($3, timezone)
       WHERE id = current_app_user()
   RETURNING id, email::text AS email, display_name, locale, timezone,
-            email_verified_at`,
+            email_verified_at, is_demo`,
     [fields.display_name ?? null, fields.locale ?? null, fields.timezone ?? null],
   );
   return rows[0];

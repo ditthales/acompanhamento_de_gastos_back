@@ -5,7 +5,7 @@ import { enqueueEmail } from '../email/outbox.js';
 import type { LoginLockout } from './lockout.js';
 import {
   countRecentUserTokens,
-  findUserIdByEmail,
+  findUserIdForPasswordReset,
   findValidUserToken,
   lockActiveUserCredential,
   markUserTokenUsed,
@@ -32,7 +32,7 @@ const resetLink = (appUrl: string, token: string): string =>
  */
 export async function requestPasswordReset(appUrl: string, email: string): Promise<void> {
   await withAnonTx(async (tx) => {
-    const userId = await findUserIdByEmail(tx, email);
+    const userId = await findUserIdForPasswordReset(tx, email);
     // A trava enfileira pedidos simultâneos: sem ela, todos passariam pelo limite juntos.
     if (!userId || !(await lockActiveUserCredential(tx, userId))) return;
     if ((await countRecentUserTokens(tx, userId, 'password_reset')) >= RESET_MAX_PER_HOUR) return;

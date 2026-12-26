@@ -74,6 +74,7 @@ describe('POST /v1/auth/login (BE-012)', () => {
         locale: 'pt-BR',
         timezone: 'America/Sao_Paulo',
         email_verified_at: null,
+        is_demo: false,
       },
       default_workspace_id: user.workspaceId,
     });

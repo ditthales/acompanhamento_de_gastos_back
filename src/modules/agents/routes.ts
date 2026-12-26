@@ -33,14 +33,14 @@ export const agentRoutes: FastifyPluginCallback = (instance, _opts, done) => {
   app.post(
     '/v1/workspaces/:workspaceId/agent-grants',
     {
-      config: { minRole: 'editor' },
+      config: { minRole: 'editor', demo: 'blocked' },
       schema: {
         summary: 'Criar token de agente',
         description:
           'Cria um token para um agente de IA ler este espaço. O token aparece **só nesta ' +
           'resposta**. Vale de 1 a 365 dias (padrão 90) e não serve em outro espaço nem no resto da ' +
           'API. A pessoa recebe um e-mail de aviso. Com 10 acessos ativos no espaço, ' +
-          '`422 too_many_agent_grants`.',
+          '`422 too_many_agent_grants`. Na conta de demonstração, `403 DEMO_ACCOUNT`.',
         tags: ['agents'],
         params: WsParams,
         body: CreateAgentGrantBody,
@@ -66,7 +66,7 @@ export const agentRoutes: FastifyPluginCallback = (instance, _opts, done) => {
   app.delete(
     '/v1/workspaces/:workspaceId/agent-grants/:id',
     {
-      config: { minRole: 'editor' },
+      config: { minRole: 'editor', demo: 'allowed' },
       schema: {
         summary: 'Revogar o acesso de um agente',
         description:

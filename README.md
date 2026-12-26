@@ -40,20 +40,21 @@ todas as que estão faltando ou inválidas. Veja `.env.example` para a lista com
 
 ## Scripts
 
-| Script                                | O que faz                                                   |
-| ------------------------------------- | ----------------------------------------------------------- |
-| `npm run dev`                         | API com reload (`tsx watch`), lendo `.env` se existir       |
-| `npm run build` / `npm start`         | Compila para `dist/` e roda a versão compilada              |
-| `npm run lint`                        | ESLint + Prettier                                           |
-| `npm run typecheck`                   | `tsc --noEmit`                                              |
-| `npm test`                            | Vitest contra um PostgreSQL 16 real (Testcontainers)        |
-| `npm run migrate:up` / `migrate:down` | Migrações em `migrations/` usando `MIGRATION_DATABASE_URL`  |
-| `npm run invite`                      | Cria um convite de cadastro e mostra o link (BE-145)        |
-| `npm run restore-user`                | Desfaz a exclusão de uma conta, até 30 dias depois (BE-150) |
-| `npm run cleanup`                     | Limpeza diária; com `-- --dry-run`, só mostra (BE-151)      |
-| `npm run db:seed`                     | Dados de exemplo para desenvolvimento (depois do BE-003)    |
-| `npm run openapi`                     | Gera `openapi.json` a partir das rotas (não usa o banco)    |
-| `npm run openapi:lint`                | Valida o `openapi.json` como OpenAPI 3.1 (Redocly)          |
+| Script                                | O que faz                                                               |
+| ------------------------------------- | ----------------------------------------------------------------------- |
+| `npm run dev`                         | API com reload (`tsx watch`), lendo `.env` se existir                   |
+| `npm run build` / `npm start`         | Compila para `dist/` e roda a versão compilada                          |
+| `npm run lint`                        | ESLint + Prettier                                                       |
+| `npm run typecheck`                   | `tsc --noEmit`                                                          |
+| `npm test`                            | Vitest contra um PostgreSQL 16 real (Testcontainers)                    |
+| `npm run migrate:up` / `migrate:down` | Migrações em `migrations/` usando `MIGRATION_DATABASE_URL`              |
+| `npm run invite`                      | Cria um convite de cadastro e mostra o link (BE-145)                    |
+| `npm run restore-user`                | Desfaz a exclusão de uma conta, até 30 dias depois (BE-150)             |
+| `npm run cleanup`                     | Limpeza diária; com `-- --dry-run`, só mostra (BE-151)                  |
+| `npm run demo -- <comando>`           | Conta de demonstração: `create`, `reset`, `password`, `remove` (BE-192) |
+| `npm run db:seed`                     | Dados de exemplo: cria a conta de demonstração, ou a refaz (BE-192)     |
+| `npm run openapi`                     | Gera `openapi.json` a partir das rotas (não usa o banco)                |
+| `npm run openapi:lint`                | Valida o `openapi.json` como OpenAPI 3.1 (Redocly)                      |
 
 ## Documentação da API (OpenAPI)
 
@@ -94,6 +95,11 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   compilar as consultas levava mais tempo que rodá-las.
 - **Queda do banco** (BE-144): conexão que cai vira uma linha `warn` e o pool abre outra. Enquanto o
   banco está fora, as rotas respondem `500` e o `/health`, `503`.
+- **Conta de demonstração** (BE-193): recusa com `403 DEMO_ACCOUNT` o que muda a conta, e não os dados:
+  perfil e senha, exclusão, reenvio da confirmação e acesso de agente. `password/forgot` a trata como
+  e-mail sem conta, e sair com `all_sessions` encerra só a sessão de quem pediu. Rota de escrita fora de
+  `{ws}`, ou em `{ws}/agent-grants`, declara `config.demo` (`allowed` ou `blocked`): um teste cobra.
+  Código: `src/plugins/demo.ts`.
 - **CORS**: só as origens de `CORS_ORIGINS`, com credenciais (cookie de refresh).
 - **Cabeçalhos de segurança**: `@fastify/helmet` com os padrões.
 - **Sessão (BE-011 a BE-013)**: access token de 15 min no `Authorization` e refresh token de 30
@@ -118,6 +124,12 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
 - **Limpeza diária** (BE-151): `src/jobs/cleanup.ts` apaga de vez o que passou do prazo
   ([tabela](deploy/README.md#9-limpeza-diária-be-151)), inclusive em ciclo fechado, e por isso roda como
   `app_owner`. Tabela nova com `workspace_id` precisa entrar em `purge_workspace()`: um teste cobra.
+- **Conta de demonstração** (BE-192): uma conta com dados inventados para mostrar o app, marcada por
+  `users.is_demo`. Os dados ficam em `src/modules/demo/data.ts`, em dias relativos a hoje, e são criados
+  pelos serviços das rotas. Todo dia às 5h, `reset` apaga e refaz o espaço, com o mesmo `id`, como
+  `app_owner`. Como essa conexão não passa pelo RLS, toda consulta de um serviço precisa filtrar por
+  `workspace_id`: um teste confere que as outras contas não mudam. Em produção,
+  [`demo.sh`](deploy/README.md#10-conta-de-demonstração-be-192).
 - **E-mail** (BE-146): quem precisa mandar um chama `enqueueEmail(tx, …)`, que o grava em
   `email_outbox` na mesma transação da ação. A API envia a cada 10 s, com até 5 tentativas em cerca de
   7 h, e apaga o conteúdo depois. Os modelos ficam em `src/modules/email/templates.ts`. Sem `SMTP_URL`,
@@ -411,6 +423,14 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   Por isso `total_income_cents − pending_income_cents` é sempre o que já entrou. O saldo projetado, o que
   falta receber e o item da pessoa no checklist não mudam. Muda BE-058. Sem migração. Código:
   `findCycleSummaries` em `src/modules/cycles/repository.ts`.
+
+- **D-032 · Uma conta de demonstração só, refeita todo dia (BE-192).** Para mostrar o app a alguém de
+  fora, uma conta compartilhada por quem recebe o login. A pessoa pode mexer em tudo nos dados, porque é
+  assim que se conhece o app, e às 5h o espaço é apagado e refeito com datas contadas a partir de hoje.
+  Só leitura mostraria as telas e não as funcionalidades; uma conta por visitante exigiria criação pública
+  de contas, limite de abuso e expiração; dados fixos envelhecem e estragam. Limite aceito: duas pessoas ao
+  mesmo tempo veem as mudanças uma da outra. O que afeta a conta, como trocar a senha, a API
+  recusa (BE-193): senão um visitante deixaria os outros de fora. Migração `039`. Código: `src/modules/demo/`.
 
 ## Produção
 

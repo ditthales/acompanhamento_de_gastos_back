@@ -984,6 +984,40 @@ export const CategoryTotal = z
   })
   .meta({ id: 'CategoryTotal', description: 'Total de despesas de uma categoria no ciclo.' });
 
+/** Do total por categoria ao total de despesas do resumo (BE-191). */
+export const ExpenseReconciliation = z
+  .object({
+    expenses_cents: z
+      .number()
+      .int()
+      .describe('Despesas lançadas no ciclo pelo valor cheio, qualquer que seja o `share`.'),
+    people_cents: z
+      .number()
+      .int()
+      .describe(
+        'Diferença entre o que há a pagar às pessoas e as despesas lançadas com elas ou pagas por ' +
+          'elas. Negativo quando o que a pessoa me deve abate o que pago a ela; positivo quando, por ' +
+          'exemplo, o saldo veio de um ciclo anterior.',
+      ),
+    statement_carried_in_cents: z
+      .number()
+      .int()
+      .describe('Resto de fatura que veio de um ciclo anterior.'),
+    goal_contributions_cents: z.number().int().describe('Aportes do ciclo nas reservas.'),
+    budget_reserved_cents: z.number().int().describe('O que falta gastar dos orçamentos abertos.'),
+    total_expense_cents: z
+      .number()
+      .int()
+      .describe('O `total_expense_cents` do resumo do ciclo: a soma dos campos acima.'),
+  })
+  .meta({
+    id: 'ExpenseReconciliation',
+    description:
+      'As parcelas, com sinal, que levam do total por categoria ao total de despesas do resumo: ' +
+      '`expenses + people + statement_carried_in + goal_contributions + budget_reserved = ' +
+      'total_expense`.',
+  });
+
 /** Resposta de `GET {ws}/cycles/{id}/category-totals` (BE-060). */
 export const CategoryTotals = z
   .object({
@@ -1006,6 +1040,10 @@ export const CategoryTotals = z
         'O que falta gastar dos orçamentos abertos, o mesmo do resumo. Os itens são só gastos ' +
           'reais, então não entra em `total_cents`.',
       ),
+    reconciliation: ExpenseReconciliation.describe(
+      'A conta entre o total por categoria e o total de despesas do resumo. Não muda com `share` ' +
+        'nem com `group_by`.',
+    ),
   })
   .meta({
     id: 'CategoryTotals',
@@ -1047,6 +1085,14 @@ export const CategoryTotals = z
         total_cents: 788000,
         positive_balance_cents: 270000,
         budget_reserved_cents: 8000,
+        reconciliation: {
+          expenses_cents: 788000,
+          people_cents: -12000,
+          statement_carried_in_cents: 0,
+          goal_contributions_cents: 25000,
+          budget_reserved_cents: 8000,
+          total_expense_cents: 809000,
+        },
       },
     ],
   });
