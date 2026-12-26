@@ -1,0 +1,228 @@
+/**
+ * Avalia se um modelo escolhe a ferramenta certa e acerta a resposta (BE-164):
+ *
+ *   docker compose up -d && npm run mcp:eval
+ *
+ * Cria uma conta de teste na API **local**, com dados conhecidos, e faz cada pergunta de
+ * `evals/perguntas.json` ao Claude Code (`claude`, que precisa estar instalado e com sessão aberta).
+ * Fica fora do CI porque chama um modelo. Modelo: `MCP_EVAL_MODEL` (padrão `haiku`). Outra porta:
+ * `MCP_EVAL_API`.
+ */
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { promisify } from 'node:util';
+
+interface Question {
+  pergunta: string;
+  /** Qualquer uma destas serve. */
+  ferramentas: string[];
+  /** Qualquer um destes textos na resposta serve. */
+  resposta: string[];
+}
+
+const API = process.env.MCP_EVAL_API ?? 'http://localhost:3000';
+const MODEL = process.env.MCP_EVAL_MODEL ?? 'haiku';
+const PASS_RATE = 0.9;
+const PARALLEL = 4;
+
+if (!['localhost', '127.0.0.1'].includes(new URL(API).hostname)) {
+  throw new Error('Só roda contra a API local: cria uma conta e dados de teste.');
+}
+
+type Id = { id: string };
+
+/** Uma conta nova com dois ciclos (nov-26 e dez-26, este aberto) e um pouco de tudo. */
+async function seed(): Promise<{ url: string; token: string }> {
+  let auth = '';
+  let ws = '';
+  const send = async <T = Id>(method: string, path: string, body?: object): Promise<T> => {
+    const res = await fetch(`${API}/v1/${path.replace('{ws}', `workspaces/${ws}`)}`, {
+      method,
+      headers: {
+        ...(auth ? { authorization: `Bearer ${auth}` } : {}),
+        ...(body ? { 'content-type': 'application/json' } : {}),
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${await res.text()}`);
+    return (await res.json()) as T;
+  };
+  const post = <T = Id>(path: string, body: object) => send<T>('POST', path, body);
+
+  const session = await post<{ access_token: string }>('auth/register', {
+    email: `eval-${randomUUID()}@example.com`,
+    password: randomUUID(),
+    display_name: 'Avaliação',
+  });
+  auth = session.access_token;
+  ws = (await send<{ items: Id[] }>('GET', 'workspaces')).items[0]!.id;
+
+  const category = async (name: string) => (await post('{ws}/categories', { name })).id;
+  const home = await category('Moradia (casa)');
+  const market = await category('Supermercado (compras)');
+  const fun = await category('Lazer e passeios');
+  const checking = (await post('{ws}/accounts', { name: 'Banco Azul', kind: 'checking' })).id;
+  const card = (
+    await post('{ws}/accounts', {
+      name: 'Cartão Roxo',
+      kind: 'credit_card',
+      closing_day: 28,
+      due_day: 5,
+    })
+  ).id;
+  const bia = (await post('{ws}/people', { name: 'Bia' })).id;
+  const caio = (await post('{ws}/people', { name: 'Caio' })).id;
+
+  const cycle = async (label: string, start_date: string, end_date: string, status: string) =>
+    await post<{ cycle?: Id; id?: string }>('{ws}/cycles', {
+      label,
+      reference_month: `${start_date.slice(0, 7)}-01`,
+      start_date,
+      end_date,
+      status,
+      close_current: true,
+    });
+  const idOf = (r: { cycle?: Id; id?: string }) => (r.cycle?.id ?? r.id)!;
+  const nov = idOf(await cycle('nov-26', '2026-11-01', '2026-11-30', 'open'));
+  const add = (
+    cycle_id: string,
+    description: string,
+    amount_cents: number,
+    occurred_on: string,
+    more: object = {},
+  ) =>
+    post('{ws}/transactions', {
+      type: 'expense',
+      account_id: checking,
+      settled: true,
+      cycle_id,
+      description,
+      amount_cents,
+      occurred_on,
+      ...more,
+    });
+  await add(nov, 'Salário', 800_000, '2026-11-01', { type: 'income' });
+  await add(nov, 'Aluguel', 180_000, '2026-11-10', { category_id: home });
+  await add(nov, 'Mercado Central', 30_000, '2026-11-08', { category_id: market });
+  await add(nov, 'Fone de ouvido', 25_000, '2026-11-12');
+
+  const dec = idOf(await cycle('dez-26', '2026-12-01', '2026-12-31', 'open'));
+  await add(dec, 'Salário', 800_000, '2026-12-01', { type: 'income', settled: false });
+  await add(dec, 'Aluguel', 180_000, '2026-12-01', {
+    category_id: home,
+    due_date: '2026-12-10',
+    settled: false,
+  });
+  await add(dec, 'Mercado Central', 45_000, '2026-12-05', { category_id: market });
+  await add(dec, 'Jantar japonês', 20_000, '2026-12-06', {
+    category_id: fun,
+    shares: [{ person_id: bia, amount_cents: 10_000 }],
+  });
+  await add(dec, 'Ingresso de cinema', 3_000, '2026-12-07', {
+    account_id: null,
+    category_id: fun,
+    settled: undefined,
+    paid_by_person_id: caio,
+  });
+  await send('PUT', `{ws}/budgets/${market}`, { amount_cents: 60_000 });
+  await send('PUT', `{ws}/budgets/${fun}`, { amount_cents: 5_000 });
+  await post('{ws}/installment-plans', {
+    description: 'Notebook',
+    account_id: card,
+    installments_count: 10,
+    installment_amount_cents: 25_000,
+    first_reference_month: '2026-11-01',
+  });
+  await post('{ws}/goals', {
+    name: 'Viagem',
+    target_cents: 500_000,
+    initial_balance_cents: 150_000,
+  });
+
+  const { token } = await post<{ token: string }>('{ws}/agent-grants', { name: 'Avaliação' });
+  return { url: `${API}/mcp/workspaces/${ws}`, token };
+}
+
+/** Pergunta ao Claude Code, só com as ferramentas do Tudo Acertado. */
+async function ask(question: string, server: { url: string; token: string }) {
+  const run = promisify(execFile)(
+    'claude',
+    [
+      ...['-p', question, '--model', MODEL],
+      ...['--tools', '', '--allowedTools', 'mcp__gastos', '--strict-mcp-config'],
+      ...['--setting-sources', '', '--no-session-persistence'],
+      ...['--output-format', 'stream-json', '--verbose'],
+      '--system-prompt',
+      'Você responde perguntas sobre as finanças da pessoa. Hoje é 15/12/2026.',
+      '--mcp-config',
+      JSON.stringify({
+        mcpServers: {
+          gastos: {
+            type: 'http',
+            url: server.url,
+            headers: { Authorization: `Bearer ${server.token}` },
+          },
+        },
+      }),
+    ],
+    { cwd: tmpdir(), maxBuffer: 32 * 1024 * 1024, timeout: 180_000 },
+  );
+  run.child.stdin?.end();
+  // Com erro, o motivo (sem sessão aberta, por exemplo) também vem na última linha da saída.
+  const { stdout } = await run.catch((err: { stdout?: string }) => ({ stdout: err.stdout ?? '' }));
+  const tools: string[] = [];
+  let answer = '';
+  for (const line of stdout.split('\n').filter(Boolean)) {
+    const event = JSON.parse(line) as {
+      type: string;
+      result?: string;
+      is_error?: boolean;
+      message?: { content?: { type: string; name?: string }[] };
+    };
+    if (event.type === 'result') {
+      if (event.is_error) throw new Error(`claude: ${event.result ?? 'erro sem explicação'}`);
+      answer = event.result ?? '';
+    }
+    if (event.type !== 'assistant') continue;
+    for (const block of event.message?.content ?? []) {
+      if (block.type === 'tool_use' && block.name?.startsWith('mcp__gastos__')) {
+        tools.push(block.name.replace('mcp__gastos__', ''));
+      }
+    }
+  }
+  return { tools, answer };
+}
+
+const questions = JSON.parse(
+  await readFile(new URL('../evals/perguntas.json', import.meta.url), 'utf8'),
+) as Question[];
+const server = await seed();
+const plain = (text: string) => text.toLowerCase().replace(/\s+/g, ' ');
+
+const results: { rightTool: boolean; rightAnswer: boolean }[] = [];
+const queue = [...questions.entries()];
+await Promise.all(
+  Array.from({ length: PARALLEL }, async () => {
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      const [index, q] = next;
+      const { tools, answer } = await ask(q.pergunta, server);
+      const rightTool = tools.some((tool) => q.ferramentas.includes(tool));
+      const rightAnswer = q.resposta.some((text) => plain(answer).includes(plain(text)));
+      results[index] = { rightTool, rightAnswer };
+      console.log(
+        `${rightTool ? 'ok  ' : 'ERRO'} ferramenta  ${rightAnswer ? 'ok  ' : 'ERRO'} resposta  ` +
+          `${q.pergunta}  [${tools.join(', ')}]`,
+      );
+      if (!rightAnswer) console.log(`     esperava ${q.resposta.join(' ou ')}: ${plain(answer)}`);
+    }
+  }),
+);
+
+const rightTools = results.filter((r) => r.rightTool).length;
+const rightAnswers = results.filter((r) => r.rightAnswer).length;
+console.log(
+  `\n${MODEL}: ferramenta ${rightTools}/${questions.length}, resposta ${rightAnswers}/${questions.length}`,
+);
+if (rightTools / questions.length < PASS_RATE) process.exitCode = 1;

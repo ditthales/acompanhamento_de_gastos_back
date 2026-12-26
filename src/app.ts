@@ -10,6 +10,7 @@ import type { Config } from './config.js';
 import { databasePlugin } from './db/lifecycle.js';
 import { AccessLogController, loggerOptions } from './lib/logging.js';
 import { accountRoutes } from './modules/accounts/routes.js';
+import { agentRoutes } from './modules/agents/routes.js';
 import { authRoutes } from './modules/auth/routes.js';
 import { budgetRoutes } from './modules/budgets/routes.js';
 import { categoryRoutes } from './modules/categories/routes.js';
@@ -20,9 +21,12 @@ import { exportRoutes } from './modules/export/routes.js';
 import { goalRoutes } from './modules/goals/routes.js';
 import { healthRoutes } from './modules/health/routes.js';
 import { installmentRoutes } from './modules/installments/routes.js';
+import { mcpRoutes } from './modules/mcp/routes.js';
 import { meRoutes } from './modules/me/routes.js';
+import { oauthRoutes } from './modules/oauth/routes.js';
 import { peopleRoutes } from './modules/people/routes.js';
 import { recurringRoutes } from './modules/recurring/routes.js';
+import { reportRoutes } from './modules/reports/routes.js';
 import { settlementRoutes } from './modules/settlements/routes.js';
 import { splitRuleRoutes } from './modules/split-rules/routes.js';
 import { transactionRoutes } from './modules/transactions/routes.js';
@@ -142,6 +146,18 @@ export async function buildApp(config: Config, options: BuildAppOptions = {}) {
 
   // BE-124: {ws}/goals e {ws}/goal-movements.
   await app.register(goalRoutes);
+
+  // BE-161: {ws}/reports.
+  await app.register(reportRoutes);
+
+  // BE-162: {ws}/agent-grants.
+  await app.register(agentRoutes);
+
+  // BE-163: /mcp/workspaces/:workspaceId, para os agentes de IA.
+  await app.register(mcpRoutes);
+
+  // BE-165: /.well-known, /oauth e /v1/oauth.
+  await app.register(oauthRoutes);
 
   // Rotas de /v1 (BE-022 em diante) são registradas aqui pelas próximas issues.
 

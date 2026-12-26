@@ -28,6 +28,8 @@ export function initPool(
     connectionString: config.databaseUrl,
     max: config.dbPoolSize,
     application_name: 'gastos-api',
+    // BE-160: compilar a consulta (JIT) levava mais de 1 s nas listas, que rodam em décimos disso.
+    options: '-c jit=off',
   });
   pool.on('error', onError);
   // Conexão em uso, entre duas consultas: aí o aviso não chega ao pool, e a próxima consulta falha.

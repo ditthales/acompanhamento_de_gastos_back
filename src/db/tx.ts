@@ -17,6 +17,8 @@ const SNAPSHOT_STATEMENT_TIMEOUT = '30s';
 export interface TxOptions {
   /** Só leitura, e tudo o que ela lê é do mesmo instante, mesmo que o banco mude no meio (BE-149). */
   snapshot?: boolean;
+  /** Só leitura: qualquer gravação falha no banco, mesmo por engano do código (BE-163). */
+  readOnly?: boolean;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -28,12 +30,17 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 async function runTx<T>(
   setup: (client: PoolClient) => Promise<void>,
   fn: (tx: Tx) => Promise<T>,
-  { snapshot = false }: TxOptions = {},
+  { snapshot = false, readOnly = false }: TxOptions = {},
 ) {
+  const begin = snapshot
+    ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
+    : readOnly
+      ? 'BEGIN READ ONLY'
+      : 'BEGIN';
   const client = await getPool().connect();
   let broken = false;
   try {
-    await client.query(snapshot ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN');
+    await client.query(begin);
     await setup(client);
     const result = await fn(client);
     await client.query('COMMIT');

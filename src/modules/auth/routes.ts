@@ -230,7 +230,7 @@ export const authRoutes: FastifyPluginAsync = async (instance) => {
       },
     },
     async (req, reply) => {
-      await resetPassword(app.loginLockout, req.body);
+      await resetPassword(app.loginLockout, req.body, app.config.appUrl);
       return reply.code(204).send(null);
     },
   );

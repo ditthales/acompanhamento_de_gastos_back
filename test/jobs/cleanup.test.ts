@@ -34,6 +34,10 @@ const NOTHING = {
   users: 0,
   refresh_tokens: 0,
   user_tokens: 0,
+  agent_grants: 0,
+  agent_tokens: 0,
+  oauth_requests: 0,
+  oauth_codes: 0,
   signup_invites: 0,
   email_outbox: 0,
   transactions: 0,
@@ -101,6 +105,58 @@ describe('limpeza diária (BE-151)', () => {
             `INSERT INTO signup_invites (code_hash, expires_at, used_at, used_by)
              VALUES ('\\x01', now() + interval '7 days', now() - make_interval(days => $1), $2)`,
             [days, ana.id],
+          ),
+      ],
+      ...(['expires_at', 'revoked_at'] as const).map(
+        (column): [string, number, (days: number) => Promise<unknown>] => [
+          'agent_grants',
+          30,
+          (days) =>
+            asOwner(
+              `INSERT INTO agent_grants (workspace_id, user_id, kind, name, scopes, token_hash,
+                                         expires_at, revoked_at)
+               VALUES ($1, $2, 'token', 'x', ARRAY['finance:read'], '\\x01',
+                       now() + make_interval(days => $3), now() - make_interval(days => $4))`,
+              column === 'expires_at' ? [ws.id, ana.id, -days, null] : [ws.id, ana.id, 90, days],
+            ),
+        ],
+      ),
+      [
+        'agent_tokens',
+        1,
+        (days) =>
+          asOwner(
+            `WITH g AS (
+               INSERT INTO agent_grants (workspace_id, user_id, kind, name, client_id, scopes, expires_at)
+               VALUES ($1, $2, 'oauth', 'x', 'x', ARRAY['finance:read'], now() + interval '30 days')
+               RETURNING id)
+             INSERT INTO agent_tokens (grant_id, kind, token_hash, expires_at)
+             SELECT id, 'access', '\\x01', now() - make_interval(days => $3) FROM g`,
+            [ws.id, ana.id, days],
+          ),
+      ],
+      [
+        'oauth_requests',
+        1,
+        (days) =>
+          asOwner(
+            `INSERT INTO oauth_requests (client_id, client_name, redirect_uri, state, code_challenge,
+                                         resource, scopes, expires_at)
+             VALUES ('x', 'x', 'x', 'x', 'x', 'x', ARRAY['finance:read'],
+                     now() - make_interval(days => $1))`,
+            [days],
+          ),
+      ],
+      [
+        'oauth_codes',
+        1,
+        (days) =>
+          asOwner(
+            `INSERT INTO oauth_codes (code_hash, client_id, client_name, redirect_uri, code_challenge,
+                                      workspace_id, user_id, scopes, expires_at)
+             VALUES ('\\x01', 'x', 'x', 'x', 'x', $1, $2, ARRAY['finance:read'],
+                     now() - make_interval(days => $3))`,
+            [ws.id, ana.id, days],
           ),
       ],
       ...(['sent_at', 'failed_at'] as const).map(

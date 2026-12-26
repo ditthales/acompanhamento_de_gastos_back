@@ -20,7 +20,11 @@ export function testEnv(overrides: Record<string, string | undefined> = {}) {
     LOG_LEVEL: 'silent',
     // Exigidas em produção, onde nenhum teste envia de verdade (BE-146).
     ...(overrides.NODE_ENV === 'production'
-      ? { SMTP_URL: 'smtp://127.0.0.1:1', MAIL_FROM: 'teste@exemplo.com' }
+      ? {
+          SMTP_URL: 'smtp://127.0.0.1:1',
+          MAIL_FROM: 'teste@exemplo.com',
+          API_URL: 'https://api.exemplo.com',
+        }
       : {}),
     ...overrides,
   };

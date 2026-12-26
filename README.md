@@ -88,6 +88,10 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   Responde sempre `204`, mesmo quando descarta (corpo acima de 8 KB, inválido, ou mais de 10 por
   minuto por IP). E-mail, token, valor em reais e query string que vierem no texto são trocados
   (`src/lib/scrub.ts`).
+- **Isolamento entre espaços (RLS)**: cada política compara `workspace_id` com `my_workspaces()`, a lista
+  de espaços do usuário, calculada uma vez por consulta (BE-160). Tabela nova usa a mesma forma: um
+  teste cobra. O JIT do PostgreSQL fica desligado nas conexões da API (`src/db/pool.ts`), porque
+  compilar as consultas levava mais tempo que rodá-las.
 - **Queda do banco** (BE-144): conexão que cai vira uma linha `warn` e o pool abre outra. Enquanto o
   banco está fora, as rotas respondem `500` e o `/health`, `503`.
 - **CORS**: só as origens de `CORS_ORIGINS`, com credenciais (cookie de refresh).
@@ -123,6 +127,45 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   arquivo sai em partes, de uma transação `snapshot` com cursor (`src/db/cursor.ts`), e no máximo 2 saem
   ao mesmo tempo. Tabela nova com `workspace_id` precisa entrar em `EXPORTED_TABLES`
   (`src/modules/export/repository.ts`): um teste cobra.
+- **Acessos de agentes de IA** (BE-162): `{ws}/agent-grants` cria, lista e revoga tokens (`agt_…`) presos
+  a uma pessoa e a um espaço. O token aparece só na criação; o banco guarda o hash. `agent_grants` não
+  tem RLS, então só `src/modules/agents/` a consulta (regra de lint). Quem sai do espaço perde os
+  tokens junto (chave estrangeira para `workspace_members`).
+- **Agentes de IA, em MCP** (BE-163): `/mcp/workspaces/{id}` é um servidor MCP sem sessão
+  (`@modelcontextprotocol/server`), um endereço por espaço. Aceita só a credencial de agente
+  (`config: { auth: 'agent' }`), que por sua vez não serve em `/v1`. Cada ferramenta fica em
+  `src/modules/mcp/tools/`, chama os serviços da API e roda com o RLS da pessoa que autorizou, em
+  transação `READ ONLY` e com no máximo 10 s. O log guarda credencial, ferramenta, duração e resultado,
+  nunca argumentos nem respostas. `/mcp` fica fora do OpenAPI: as ferramentas se descrevem no próprio
+  protocolo. Para testar à mão, com um token criado em `{ws}/agent-grants`:
+
+  ```bash
+  npx @modelcontextprotocol/inspector --cli http://localhost:3000/mcp/workspaces/<id> \
+    --transport http --header "Authorization: Bearer agt_…" --method tools/list
+  ```
+
+  As ferramentas (BE-164) respondem perguntas de finanças, não espelham as rotas: `resumo_do_ciclo`,
+  `buscar_lancamentos`, `gastos_por_categoria`, `orcamentos`, `parcelamentos`, `saldos_de_pessoas`,
+  `reservas`, `listar_ciclos` e `listar_cadastros`. Aceitam nomes sem acento (`lib/resolve.ts`), devolvem
+  valores em centavos e formatados, até 50 itens por vez, e põem o texto escrito por pessoas em
+  `user_text`. Ferramenta nova: um arquivo em `tools/` e uma linha em `tools/index.ts`. Depois de mudar
+  nome ou descrição, `npm run mcp:eval` faz as 20 perguntas de `evals/perguntas.json` a um modelo pelo
+  Claude Code, contra a API local, e confere a ferramenta escolhida e a resposta. Fica fora do CI.
+
+- **Conectar um agente por OAuth** (BE-165): em vez de colar um token, a pessoa clica em conectar no
+  agente e autoriza na tela `/autorizar` do app. O `401` de `/mcp` leva aos documentos de descoberta
+  (`/.well-known/…`), e `/oauth/authorize` guarda o pedido por 10 minutos. O cliente é a URL de um
+  documento que ele publica (Client ID Metadata Document): não há cadastro de clientes. PKCE S256 é
+  obrigatório, a volta é igual à registrada, e o código vale 60 segundos, uma vez. O documento é baixado
+  sem alcançar a rede interna (`src/modules/oauth/download.ts`). `API_URL` é o endereço público da API,
+  que entra nesses documentos: obrigatória em produção.
+
+- **Tokens do OAuth** (BE-166): `/oauth/token` e `/oauth/revoke` recebem formulário e respondem erros no
+  formato do OAuth (`{error, error_description}`), não no da API. O token de acesso vale 1 hora, e o de
+  renovação, 30 dias, trocado a cada uso: 30 dias sem renovar encerram o acesso. O mesmo token de
+  renovação ainda vale por 10 segundos, como na sessão do app; depois disso, usá-lo de novo revoga a
+  autorização inteira. No banco ficam só os hashes (`agent_tokens`). Revogar na lista ou por
+  `/oauth/revoke` corta na hora. Trocar a senha não desconecta os agentes, e o e-mail de aviso leva à lista.
 - **Requisito de implantação**: por causa do `SameSite=Strict`, o app e a API precisam ficar no
   **mesmo site** (mesmo domínio registrável, por exemplo `app.tudoacertado.com.br` e
   `api.tudoacertado.com.br`, com `COOKIE_DOMAIN=tudoacertado.com.br`). Em domínios
@@ -135,6 +178,8 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   - `POST /v1/auth/password/forgot`: 10 por hora por IP e 3 por hora por conta. Este último conta no
     banco e não aparece na resposta.
   - `GET {ws}/export`: 5 por hora por usuário.
+  - `/mcp`: 60 por minuto por credencial de agente, num contador que não mexe no do app.
+  - `/oauth/authorize`: 30 por minuto por IP. `/oauth/token` e `/oauth/revoke`: 60, cada uma.
   - `POST /v1/me/email/resend`: 1 por minuto e 5 por dia por conta, também no banco.
   - 5 falhas seguidas de login do mesmo e-mail bloqueiam o e-mail por 15 min
     (`app.loginLockout`, `src/modules/auth/lockout.ts`).
@@ -342,6 +387,17 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   valor inteiro nele, e nada segue. `deferred_cents` passa a incluir o previsto que veio. O saldo real e
   a passagem ao fechar não mudam. Muda BE-103, BE-104 e BE-114. Código: view `person_cycle_deferred`
   (migração `034`).
+
+- **D-030 · Servidor OAuth próprio, só com o que os agentes usam (BE-165).** Para conectar pelo Claude, a
+  API precisa ser um servidor de autorização. Avaliado o `oidc-provider` 9.16, que é mantido e
+  certificado: traz OpenID Connect, sessões e cookies próprios, um segundo framework (Koa) e uma camada de
+  armazenamento genérica. A sessão, a tela de autorização (que fica no app), o acesso preso a um espaço, a
+  lista de `agent_grants` e a tolerância na renovação teriam que ser escritos do mesmo jeito, em volta
+  dele. Um provedor pronto custaria à parte e guardaria as contas fora daqui. O que se precisa é pouco: um
+  fluxo (código com PKCE), clientes públicos e tokens opacos, sem chaves nem JWT. Fica em
+  `src/modules/oauth/`, sem acrescentar o resto do padrão. Se um dia for preciso login por terceiros ou
+  clientes com segredo, a biblioteca volta à mesa antes de crescer isto. Muda BE-165 e BE-166. Migrações
+  `037` e `038`.
 
 ## Produção
 

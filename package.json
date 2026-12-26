@@ -20,6 +20,7 @@
     "invite": "tsx --env-file-if-exists=.env src/modules/auth/invite-cli.ts",
     "restore-user": "tsx --env-file-if-exists=.env src/modules/auth/restore-user-cli.ts",
     "cleanup": "tsx --env-file-if-exists=.env src/jobs/cleanup-cli.ts",
+    "mcp:eval": "tsx scripts/mcp-eval.ts",
     "db:seed": "tsx scripts/seed.ts",
     "openapi": "tsx scripts/export-openapi.ts",
     "openapi:lint": "REDOCLY_TELEMETRY=off npx --yes @redocly/cli@2 lint openapi.json"
@@ -31,6 +32,7 @@
     "@fastify/rate-limit": "^11.3.0",
     "@fastify/swagger": "^9.10.0",
     "@fastify/swagger-ui": "^6.1.5",
+    "@modelcontextprotocol/server": "^2.6.0",
     "@node-rs/argon2": "^2.2.2",
     "fastify": "^5.12.9",
     "fastify-plugin": "^5.1.0",
@@ -46,6 +48,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@modelcontextprotocol/client": "^2.6.0",
     "@testcontainers/postgresql": "^12.2.3",
     "@types/node": "^26.6.12",
     "@types/nodemailer": "^8.0.2",

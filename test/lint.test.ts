@@ -48,3 +48,33 @@ describe('regra de lint do pool (BE-004)', () => {
     expect(await restrictedImportErrors(file, importUser(file))).toBe(0);
   });
 });
+
+describe('regra de lint das tabelas de agentes, sem RLS (BE-162, BE-165)', () => {
+  const errors = async (file: string, code: string) => {
+    const [result] = await eslint.lintText(code, { filePath: path.join(root, file) });
+    return (result?.messages ?? []).filter((m) => m.ruleId === 'no-restricted-syntax').length;
+  };
+  const sql = 'SELECT 1 FROM agent_grants WHERE id = $1';
+
+  it.each(['src/modules/people/service.ts', 'src/modules/auth/repository.ts'])(
+    'proíbe consultar em %s',
+    async (file) => {
+      expect(await errors(file, `export const a = '${sql}';\n`)).toBe(1);
+      expect(await errors(file, `export const b = \`${sql}\`;\n`)).toBe(1);
+    },
+  );
+
+  it('permite em src/modules/agents', async () => {
+    expect(await errors('src/modules/agents/repository.ts', `export const a = '${sql}';\n`)).toBe(
+      0,
+    );
+  });
+
+  it('cada módulo só consulta as suas', async () => {
+    const codes = `export const a = 'DELETE FROM oauth_codes';\n`;
+    expect(await errors('src/modules/people/service.ts', codes)).toBe(1);
+    expect(await errors('src/modules/agents/repository.ts', codes)).toBe(1);
+    expect(await errors('src/modules/oauth/repository.ts', codes)).toBe(0);
+    expect(await errors('src/modules/oauth/service.ts', `export const a = '${sql}';\n`)).toBe(1);
+  });
+});

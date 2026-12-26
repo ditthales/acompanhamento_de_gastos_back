@@ -38,12 +38,24 @@ export const TEMPLATES = {
   }),
 
   /** Aviso depois da troca pelo link (BE-147). */
-  senha_alterada: (): Content => ({
+  senha_alterada: ({ agentsLink }: { agentsLink: string }): Content => ({
     subject: 'A senha do Tudo Acertado foi trocada',
     paragraphs: [
       'A senha da sua conta foi trocada, e todos os aparelhos saíram. Entre com a senha nova.',
       'Se não foi você, peça outra troca em "Esqueci a senha" e troque também a senha deste e-mail.',
+      'Agentes de IA que você conectou continuam com acesso. Para tirar algum, revogue na lista.',
     ],
+    action: { label: 'Ver agentes com acesso', url: agentsLink },
+  }),
+
+  /** Aviso de acesso dado a um agente de IA (BE-162). */
+  agente_autorizado: (p: { name: string; workspace: string; link: string }): Content => ({
+    subject: 'Um agente de IA ganhou acesso ao Tudo Acertado',
+    paragraphs: [
+      `"${p.name}" agora pode ler os dados do espaço "${p.workspace}". Ele não altera nada.`,
+      'Se não foi você, revogue o acesso na lista de agentes e troque a sua senha.',
+    ],
+    action: { label: 'Ver agentes com acesso', url: p.link },
   }),
 
   /** Aviso depois de excluir a conta (BE-150). `until` já vem como dia/mês/ano. */

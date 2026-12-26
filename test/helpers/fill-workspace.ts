@@ -106,5 +106,20 @@ export async function fillWorkspace(ws: { id: string }) {
      VALUES ($1, $2, $3, '2027-01-20', '2027-01-28') ON CONFLICT DO NOTHING`,
     [...w, card.id, jan.id],
   );
+  await asOwner(
+    `INSERT INTO agent_grants (workspace_id, user_id, kind, name, scopes, token_hash, expires_at)
+     SELECT workspace_id, user_id, 'token', 'Agente', ARRAY['finance:read'], sha256(workspace_id::text::bytea),
+            now() + interval '90 days'
+       FROM workspace_members WHERE workspace_id = $1 LIMIT 1`,
+    w,
+  );
+  await asOwner(
+    `INSERT INTO oauth_codes (code_hash, client_id, client_name, redirect_uri, code_challenge,
+                              workspace_id, user_id, scopes, expires_at)
+     SELECT sha256(workspace_id::text::bytea), 'x', 'Agente', 'x', 'x', workspace_id, user_id,
+            ARRAY['finance:read'], now()
+       FROM workspace_members WHERE workspace_id = $1 LIMIT 1`,
+    w,
+  );
   return { jan, feb, market, deleted };
 }
