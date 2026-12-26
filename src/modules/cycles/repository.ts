@@ -225,6 +225,57 @@ export async function listCategoryTotals(
   return rows;
 }
 
+/** O que separa as despesas lançadas no ciclo do total de despesas do resumo (BE-191). */
+export interface ExpenseAdjustmentsRow {
+  people_cents: number;
+  statement_carried_in_cents: number;
+  goal_contributions_cents: number;
+  budget_reserved_cents: number;
+}
+
+/**
+ * As parcelas entre o total por categoria e o total de despesas do resumo (BE-191), cada uma da sua
+ * fonte. Nas pessoas, sai o que foi lançado (despesa com a pessoa ou paga por ela) e entra o item a
+ * pagar do checklist, que já é um saldo só (D-020).
+ */
+export async function findExpenseAdjustments(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+): Promise<ExpenseAdjustmentsRow> {
+  const { rows } = await tx.query<ExpenseAdjustmentsRow>(
+    `SELECT (k.payable_cents - pe.entries_cents - pb.paid_by_cents)::int8 AS people_cents,
+            st.statement_carried_in_cents, k.goal_contributions_cents, k.budget_reserved_cents
+       FROM (
+         SELECT COALESCE(SUM(amount_cents) FILTER (WHERE item_kind = 'payable'), 0) AS payable_cents,
+                COALESCE(SUM(amount_cents) FILTER (WHERE item_kind = 'goal_contribution'), 0)::int8
+                  AS goal_contributions_cents,
+                COALESCE(SUM(amount_cents) FILTER (WHERE item_kind = 'budget'), 0)::int8
+                  AS budget_reserved_cents
+           FROM cycle_checklist
+          WHERE workspace_id = $1 AND cycle_id = $2
+       ) k
+       CROSS JOIN (
+         SELECT COALESCE(SUM(amount_cents), 0) AS entries_cents
+           FROM person_entries
+          WHERE workspace_id = $1 AND cycle_id = $2 AND type = 'expense'
+       ) pe
+       CROSS JOIN (
+         SELECT COALESCE(SUM(amount_cents), 0) AS paid_by_cents
+           FROM transactions
+          WHERE workspace_id = $1 AND cycle_id = $2 AND type = 'expense'
+            AND paid_by_person_id IS NOT NULL AND deleted_at IS NULL
+       ) pb
+       CROSS JOIN (
+         SELECT COALESCE(SUM(carried_in_cents), 0)::int8 AS statement_carried_in_cents
+           FROM statement_totals
+          WHERE workspace_id = $1 AND cycle_id = $2
+       ) st`,
+    [workspaceId, cycleId],
+  );
+  return rows[0]!;
+}
+
 /** Item do checklist do ciclo (BE-059), já com os campos extras de cada `item_kind`. */
 export interface ChecklistItemRow extends Omit<PendingItemRow, 'item_kind'> {
   item_kind:

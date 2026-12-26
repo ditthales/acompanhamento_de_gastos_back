@@ -258,6 +258,7 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
           'Lançamentos sem categoria vêm como "Sem categoria" (`category_id: null`). ' +
           '`positive_balance_cents` é a fatia "Saldo positivo" (`max(saldo projetado, 0)`), que ' +
           'não é categoria; nem `budget_reserved_cents`, o que falta gastar dos orçamentos. Estornos podem deixar uma linha negativa: a API devolve o valor real. ' +
+          '`reconciliation` traz as parcelas que levam do total por categoria ao total de despesas do resumo. ' +
           'Ciclo que não existe no workspace dá `404 NOT_FOUND`.',
         tags: ['cycles'],
         params: WsIdParams,
