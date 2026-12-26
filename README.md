@@ -159,6 +159,13 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   obrigatório, a volta é igual à registrada, e o código vale 60 segundos, uma vez. O documento é baixado
   sem alcançar a rede interna (`src/modules/oauth/download.ts`). `API_URL` é o endereço público da API,
   que entra nesses documentos: obrigatória em produção.
+
+- **Tokens do OAuth** (BE-166): `/oauth/token` e `/oauth/revoke` recebem formulário e respondem erros no
+  formato do OAuth (`{error, error_description}`), não no da API. O token de acesso vale 1 hora, e o de
+  renovação, 30 dias, trocado a cada uso: 30 dias sem renovar encerram o acesso. O mesmo token de
+  renovação ainda vale por 10 segundos, como na sessão do app; depois disso, usá-lo de novo revoga a
+  autorização inteira. No banco ficam só os hashes (`agent_tokens`). Revogar na lista ou por
+  `/oauth/revoke` corta na hora. Trocar a senha não desconecta os agentes, e o e-mail de aviso leva à lista.
 - **Requisito de implantação**: por causa do `SameSite=Strict`, o app e a API precisam ficar no
   **mesmo site** (mesmo domínio registrável, por exemplo `app.tudoacertado.com.br` e
   `api.tudoacertado.com.br`, com `COOKIE_DOMAIN=tudoacertado.com.br`). Em domínios
@@ -172,7 +179,7 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
     banco e não aparece na resposta.
   - `GET {ws}/export`: 5 por hora por usuário.
   - `/mcp`: 60 por minuto por credencial de agente, num contador que não mexe no do app.
-  - `/oauth/authorize`: 30 por minuto por IP.
+  - `/oauth/authorize`: 30 por minuto por IP. `/oauth/token` e `/oauth/revoke`: 60, cada uma.
   - `POST /v1/me/email/resend`: 1 por minuto e 5 por dia por conta, também no banco.
   - 5 falhas seguidas de login do mesmo e-mail bloqueiam o e-mail por 15 min
     (`app.loginLockout`, `src/modules/auth/lockout.ts`).
@@ -389,8 +396,8 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   dele. Um provedor pronto custaria à parte e guardaria as contas fora daqui. O que se precisa é pouco: um
   fluxo (código com PKCE), clientes públicos e tokens opacos, sem chaves nem JWT. Fica em
   `src/modules/oauth/`, sem acrescentar o resto do padrão. Se um dia for preciso login por terceiros ou
-  clientes com segredo, a biblioteca volta à mesa antes de crescer isto. Muda BE-165 e BE-166. Migração
-  `037`.
+  clientes com segredo, a biblioteca volta à mesa antes de crescer isto. Muda BE-165 e BE-166. Migrações
+  `037` e `038`.
 
 ## Produção
 

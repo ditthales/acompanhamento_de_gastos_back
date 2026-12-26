@@ -237,7 +237,14 @@ describe('OAuth: descoberta e autorização (BE-165)', () => {
         headers: await login(owner),
       });
       expect(list.json()).toMatchObject({
-        items: [{ id: grant!.id, kind: 'oauth', name: 'Agente de teste', user_id: owner.id }],
+        items: [
+          {
+            id: (await grants())[0]!.id,
+            kind: 'oauth',
+            name: 'Agente de teste',
+            user_id: owner.id,
+          },
+        ],
       });
       const mail = await asOwner(
         `SELECT 1 FROM email_outbox WHERE template = 'agente_autorizado' AND to_email = $1`,

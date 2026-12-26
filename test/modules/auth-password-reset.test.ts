@@ -80,6 +80,8 @@ describe('recuperar a senha (BE-147)', () => {
       [EMAIL, 'Troque a senha do Tudo Acertado'],
       [EMAIL, 'A senha do Tudo Acertado foi trocada'],
     ]);
+    // Trocar a senha não desconecta os agentes: o aviso leva à lista (BE-166).
+    expect(mailer.sent[1]!.text).toContain('http://localhost:5173/configuracoes/agentes');
   });
 
   it('não mexe na conta dos outros', async () => {

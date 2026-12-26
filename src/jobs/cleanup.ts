@@ -43,6 +43,8 @@ const TARGETS: Target[] = [
   rows('refresh_tokens', `expires_at <= now() - interval '30 days'`),
   rows('user_tokens', `expires_at <= now() - interval '30 days'`),
   rows('agent_grants', `least(expires_at, revoked_at) <= now() - interval '30 days'`),
+  // O de renovação já trocado fica até vencer: é ele que denuncia uma cópia (BE-166).
+  rows('agent_tokens', `expires_at <= now() - interval '1 day'`),
   rows('oauth_requests', `expires_at <= now() - interval '1 day'`),
   rows('oauth_codes', `expires_at <= now() - interval '1 day'`),
   rows('signup_invites', `least(expires_at, used_at) <= now() - interval '90 days'`),

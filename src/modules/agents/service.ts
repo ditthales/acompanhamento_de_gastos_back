@@ -18,6 +18,7 @@ import {
   type GrantRow,
 } from './repository.js';
 import type { AgentGrantBody, CreateAgentGrantInput, CreatedAgentGrantBody } from './schemas.js';
+import { OAUTH_IDLE_DAYS } from './oauth-tokens.js';
 import { AGENT_TOKEN_PREFIX, createAgentToken, hashAgentToken } from './token.js';
 
 /** Acessos ativos por pessoa em cada espaço. */
@@ -83,9 +84,6 @@ export async function notifyGrant(
     link: `${appUrl}/configuracoes/agentes`,
   });
 }
-
-/** Um acesso por OAuth acaba depois de tantos dias sem uso. */
-export const OAUTH_IDLE_DAYS = 30;
 
 /** Acesso autorizado por OAuth (BE-165). O aviso já saiu quando a pessoa autorizou. */
 export async function createOauthGrant(
