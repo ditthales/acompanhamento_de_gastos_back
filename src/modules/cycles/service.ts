@@ -30,6 +30,7 @@ import {
   closeCycle,
   findCycleSummaries,
   listChecklistItems,
+  findExpenseAdjustments,
   listCategoryTotals,
   type ChecklistItemRow,
   reopenCycle as reopenCycleRow,
@@ -216,7 +217,8 @@ export async function getCycleChecklist(
 /**
  * `GET {ws}/cycles/{id}/category-totals` (BE-060): despesas por categoria (ou por categoria-pai),
  * ordenadas e com `percent` pelo valor do `share` escolhido, mais a fatia "Saldo positivo" do
- * resumo. Ciclo inexistente: `404`.
+ * resumo. `reconciliation` (BE-191) liga o total cheio ao total de despesas do resumo e não muda com
+ * a consulta. Ciclo inexistente: `404`.
  */
 export async function getCategoryTotals(
   tx: Tx,
@@ -227,6 +229,7 @@ export async function getCategoryTotals(
   const [summary] = await findCycleSummaries(tx, workspaceId, [cycleId]);
   if (!summary) throw notFound();
   const rows = await listCategoryTotals(tx, workspaceId, cycleId, query.group_by === 'parent');
+  const adjustments = await findExpenseAdjustments(tx, workspaceId, cycleId);
   const value = (r: (typeof rows)[number]) =>
     query.share === 'mine' ? r.my_amount_cents : r.amount_cents;
   const total = rows.reduce((sum, r) => sum + value(r), 0);
@@ -252,6 +255,11 @@ export async function getCategoryTotals(
     total_cents: total,
     positive_balance_cents: Math.max(summary.projected_balance_cents, 0),
     budget_reserved_cents: summary.budget_reserved_cents,
+    reconciliation: {
+      expenses_cents: rows.reduce((sum, r) => sum + r.amount_cents, 0),
+      ...adjustments,
+      total_expense_cents: summary.total_expense_cents,
+    },
   };
 }
 
