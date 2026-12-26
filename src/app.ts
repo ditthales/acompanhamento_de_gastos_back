@@ -10,6 +10,7 @@ import type { Config } from './config.js';
 import { databasePlugin } from './db/lifecycle.js';
 import { AccessLogController, loggerOptions } from './lib/logging.js';
 import { accountRoutes } from './modules/accounts/routes.js';
+import { agentRoutes } from './modules/agents/routes.js';
 import { authRoutes } from './modules/auth/routes.js';
 import { budgetRoutes } from './modules/budgets/routes.js';
 import { categoryRoutes } from './modules/categories/routes.js';
@@ -146,6 +147,9 @@ export async function buildApp(config: Config, options: BuildAppOptions = {}) {
 
   // BE-161: {ws}/reports.
   await app.register(reportRoutes);
+
+  // BE-162: {ws}/agent-grants.
+  await app.register(agentRoutes);
 
   // Rotas de /v1 (BE-022 em diante) são registradas aqui pelas próximas issues.
 

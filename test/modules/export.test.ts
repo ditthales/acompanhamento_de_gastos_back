@@ -53,6 +53,9 @@ describe('GET {ws}/export (BE-149)', () => {
       .map((line) => line.split(';'));
   const toCents = (money: string) => Number(money.replace(',', ''));
 
+  /** Acessos de agentes são credenciais, não dados do espaço (BE-162). */
+  const NOT_EXPORTED = ['agent_grants'];
+
   it('a lista de tabelas tem todas as que têm workspace_id no banco', async () => {
     const { rows } = await asOwner<{ name: string }>(
       `SELECT c.table_name AS name FROM information_schema.columns c
@@ -63,7 +66,12 @@ describe('GET {ws}/export (BE-149)', () => {
     expect(
       [...EXPORTED_TABLES].sort(),
       'tabela nova: ponha em EXPORTED_TABLES, ou aqui se ela não deve ser exportada',
-    ).toEqual(rows.map((r) => r.name).sort());
+    ).toEqual(
+      rows
+        .map((r) => r.name)
+        .filter((name) => !NOT_EXPORTED.includes(name))
+        .sort(),
+    );
   });
 
   it('JSON: dados de todas as tabelas, com arquivados e excluídos', async () => {

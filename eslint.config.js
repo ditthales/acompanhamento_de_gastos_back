@@ -33,10 +33,11 @@ export default tseslint.config(
   },
   {
     // BE-004: o pool e withAnonTx() só podem ser usados dentro de src/db/**, src/modules/auth/** e
-    // src/modules/email/** (a fila de e-mails não tem usuário, BE-146).
+    // src/modules/email/** (a fila de e-mails não tem usuário, BE-146) e src/modules/agents/** (o token do
+    // agente é conferido antes de haver usuário, BE-162).
     // Todo o resto passa por withUserTx() (src/db/tx.ts).
     files: ['src/**/*.ts'],
-    ignores: ['src/db/**', 'src/modules/auth/**', 'src/modules/email/**'],
+    ignores: ['src/db/**', 'src/modules/auth/**', 'src/modules/email/**', 'src/modules/agents/**'],
     rules: {
       'no-restricted-imports': [
         'error',
@@ -55,6 +56,24 @@ export default tseslint.config(
             },
           ],
         },
+      ],
+    },
+  },
+  {
+    // BE-162: agent_grants não tem RLS, então só src/modules/agents/** a consulta (e a limpeza diária,
+    // que roda como dona do banco).
+    files: ['src/**/*.ts'],
+    ignores: ['src/modules/agents/**', 'src/jobs/cleanup.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...[
+          'Literal[value=/\\bagent_grants\\b/]',
+          'TemplateElement[value.raw=/\\bagent_grants\\b/]',
+        ].map((selector) => ({
+          selector,
+          message: 'agent_grants não tem RLS: use as funções de src/modules/agents (BE-162).',
+        })),
       ],
     },
   },

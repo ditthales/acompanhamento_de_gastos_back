@@ -22,6 +22,7 @@ export const REDACT_PATHS = [
   '*.new_password',
   '*.refresh_token',
   '*.access_token',
+  '*.token',
   '*.email',
   '*.invite_code',
 ];

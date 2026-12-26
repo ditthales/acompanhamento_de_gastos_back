@@ -34,6 +34,7 @@ const NOTHING = {
   users: 0,
   refresh_tokens: 0,
   user_tokens: 0,
+  agent_grants: 0,
   signup_invites: 0,
   email_outbox: 0,
   transactions: 0,
@@ -103,6 +104,20 @@ describe('limpeza diária (BE-151)', () => {
             [days, ana.id],
           ),
       ],
+      ...(['expires_at', 'revoked_at'] as const).map(
+        (column): [string, number, (days: number) => Promise<unknown>] => [
+          'agent_grants',
+          30,
+          (days) =>
+            asOwner(
+              `INSERT INTO agent_grants (workspace_id, user_id, kind, name, scopes, token_hash,
+                                         expires_at, revoked_at)
+               VALUES ($1, $2, 'token', 'x', ARRAY['finance:read'], '\\x01',
+                       now() + make_interval(days => $3), now() - make_interval(days => $4))`,
+              column === 'expires_at' ? [ws.id, ana.id, -days, null] : [ws.id, ana.id, 90, days],
+            ),
+        ],
+      ),
       ...(['sent_at', 'failed_at'] as const).map(
         (column): [string, number, (days: number) => Promise<unknown>] => [
           'email_outbox',

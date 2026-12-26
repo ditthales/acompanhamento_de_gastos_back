@@ -127,6 +127,10 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   arquivo sai em partes, de uma transação `snapshot` com cursor (`src/db/cursor.ts`), e no máximo 2 saem
   ao mesmo tempo. Tabela nova com `workspace_id` precisa entrar em `EXPORTED_TABLES`
   (`src/modules/export/repository.ts`): um teste cobra.
+- **Acessos de agentes de IA** (BE-162): `{ws}/agent-grants` cria, lista e revoga tokens (`agt_…`) presos
+  a uma pessoa e a um espaço. O token aparece só na criação; o banco guarda o hash. `agent_grants` não
+  tem RLS, então só `src/modules/agents/` a consulta (regra de lint). Quem sai do espaço perde os
+  tokens junto (chave estrangeira para `workspace_members`).
 - **Requisito de implantação**: por causa do `SameSite=Strict`, o app e a API precisam ficar no
   **mesmo site** (mesmo domínio registrável, por exemplo `app.tudoacertado.com.br` e
   `api.tudoacertado.com.br`, com `COOKIE_DOMAIN=tudoacertado.com.br`). Em domínios
