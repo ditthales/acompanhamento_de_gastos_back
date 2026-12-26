@@ -1,11 +1,10 @@
 import { z } from 'zod';
-import { decodeCursor } from '../../../lib/cursor.js';
 import { listTransactions } from '../../transactions/service.js';
 import {
   amount,
   cursorInput,
   cycleInput,
-  invalidCursor,
+  dateCursor,
   isoDate,
   money,
   PAGE_SIZE,
@@ -92,19 +91,14 @@ export const buscarLancamentos = defineTool({
           .array(z.object({ person: z.string(), amount: amount('A parte dela.') }))
           .describe('Com quem foi dividido.'),
         installment: z.string().nullable().describe('`3 de 12`, se for parcela.'),
+        is_recurring: z.boolean().describe('Veio de um recorrente (`recorrentes`).'),
       }),
     ),
     ...pageFields,
   }),
   async run(ctx, input) {
     const { tx, ws } = ctx;
-    if (input.cursor !== undefined) {
-      try {
-        decodeCursor(input.cursor);
-      } catch {
-        throw invalidCursor();
-      }
-    }
+    const cursor = dateCursor(input.cursor);
     const categories = await categoriesById(ctx);
     const accounts = await accountsById(ctx);
     const people = await peopleById(ctx);
@@ -137,7 +131,7 @@ export const buscarLancamentos = defineTool({
       ...(input.type ? { type: input.type } : {}),
       ...(input.from === undefined ? {} : { from: input.from }),
       ...(input.to === undefined ? {} : { to: input.to }),
-      ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
+      ...cursor,
     });
 
     const personName = (id: string | null) => (id ? (people.get(id)?.name ?? null) : null);
@@ -176,6 +170,7 @@ export const buscarLancamentos = defineTool({
           t.installment_number !== null && t.installments_count !== null
             ? `${t.installment_number} de ${t.installments_count}`
             : null,
+        is_recurring: t.recurring_template_id !== null,
       })),
       total_items: found.totals.count,
       next_cursor: found.next_cursor,

@@ -153,7 +153,7 @@ describe('de onde vem o saldo da pessoa: extrato e people-balances (BE-115)', ()
 
     const after = await statement(s);
     expect(after.total_balance_cents).toBe(140000);
-    const nothing = { i_owe_cents: 0, agreed_cents: null, forecast_in_cents: 0 };
+    const nothing = { i_owe_cents: 0, agreed_cents: null, forecast_in_cents: 0, deferred_cents: 0 };
     expect(after.cycles).toEqual([
       {
         cycle_id: s.dec.id,

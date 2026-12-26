@@ -94,5 +94,59 @@
     "pergunta": "Quais ciclos eu já tenho no app?",
     "ferramentas": ["listar_ciclos"],
     "resposta": ["nov-26"]
+  },
+
+  {
+    "pergunta": "Vou fechar o ciclo de janeiro no azul?",
+    "ferramentas": ["resumo_do_ciclo"],
+    "resposta": ["500,00"],
+    "proibido": ["1.700,00"]
+  },
+  {
+    "pergunta": "Me faz um resumo do ciclo de janeiro.",
+    "ferramentas": ["resumo_do_ciclo"],
+    "resposta": ["-R$ 500,00", "R$ -500,00", "−R$ 500,00", "500,00 negativ", "faltam R$ 500,00"],
+    "proibido": ["1.700,00"]
+  },
+  {
+    "pergunta": "Quanto o Davi vai me pagar em janeiro?",
+    "ferramentas": ["resumo_do_ciclo", "saldos_de_pessoas"],
+    "resposta": ["1.000,00"]
+  },
+  {
+    "pergunta": "O Davi já me pagou alguma coisa em janeiro?",
+    "ferramentas": ["resumo_do_ciclo", "saldos_de_pessoas", "buscar_lancamentos"],
+    "resposta": ["não", "nada"]
+  },
+  {
+    "pergunta": "Em que mês eu volto para o azul depois de janeiro?",
+    "ferramentas": ["previsao_dos_ciclos"],
+    "resposta": ["março", "mar-27"]
+  },
+  {
+    "pergunta": "Como ficam os próximos três ciclos?",
+    "ferramentas": ["previsao_dos_ciclos"],
+    "resposta": ["1.200,00"],
+    "proibido": ["1.700,00"]
+  },
+  {
+    "pergunta": "Quais são minhas contas fixas?",
+    "ferramentas": ["recorrentes"],
+    "resposta": ["internet"]
+  },
+  {
+    "pergunta": "Quanto pago por mês de assinaturas?",
+    "ferramentas": ["recorrentes"],
+    "resposta": ["59,90"]
+  },
+  {
+    "pergunta": "Quando foi a última vez que a Bia me pagou?",
+    "ferramentas": ["acertos"],
+    "resposta": ["12/12", "12 de dezembro", "2026-12-12"]
+  },
+  {
+    "pergunta": "Quanto já guardei para a viagem este mês?",
+    "ferramentas": ["reservas"],
+    "resposta": ["200,00"]
   }
 ]

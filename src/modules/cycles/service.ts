@@ -28,7 +28,7 @@ import {
 import { realignDueDates } from './realign.js';
 import {
   closeCycle,
-  findCycleSummary,
+  findCycleSummaries,
   listChecklistItems,
   listCategoryTotals,
   type ChecklistItemRow,
@@ -109,9 +109,20 @@ export async function getCycleSummary(
   workspaceId: string,
   cycleId: string,
 ): Promise<CycleSummaryBody> {
-  const row = await findCycleSummary(tx, workspaceId, cycleId);
+  const [row] = await findCycleSummaries(tx, workspaceId, [cycleId]);
   if (!row) throw notFound();
-  return { cycle_id: cycleId, ...row };
+  return row;
+}
+
+/** O Resumo do mês de vários ciclos de uma vez, na ordem pedida. */
+export async function getCycleSummaries(
+  tx: Tx,
+  workspaceId: string,
+  cycleIds: string[],
+): Promise<CycleSummaryBody[]> {
+  const rows = await findCycleSummaries(tx, workspaceId, cycleIds);
+  const byId = new Map(rows.map((row) => [row.cycle_id, row]));
+  return cycleIds.flatMap((id) => byId.get(id) ?? []);
 }
 
 /** Linha do checklist → item da API, só com os campos extras do seu `item_kind`. */
@@ -155,7 +166,9 @@ function toChecklistItem(row: ChecklistItemRow): ChecklistItemBody {
         ...base,
         owed_cents: row.owed_cents ?? 0,
         settled_cents: row.settled_cents ?? 0,
+        received_cents: row.received_cents ?? 0,
         agreed_cents: row.agreed_cents,
+        deferred_cents: row.deferred_cents ?? 0,
         carried_in_cents: row.carried_in_cents ?? 0,
         forecast_in_cents: row.forecast_in_cents ?? 0,
       };
@@ -211,7 +224,7 @@ export async function getCategoryTotals(
   cycleId: string,
   query: CategoryTotalsQueryInput,
 ): Promise<CategoryTotalsBody> {
-  const summary = await findCycleSummary(tx, workspaceId, cycleId);
+  const [summary] = await findCycleSummaries(tx, workspaceId, [cycleId]);
   if (!summary) throw notFound();
   const rows = await listCategoryTotals(tx, workspaceId, cycleId, query.group_by === 'parent');
   const value = (r: (typeof rows)[number]) =>

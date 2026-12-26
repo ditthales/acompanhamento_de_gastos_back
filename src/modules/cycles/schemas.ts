@@ -580,8 +580,14 @@ export const CycleSummary = z
       'Despesas ainda não pagas (faturas, contas, o que eu devo a pessoas e o reservado nos orçamentos).',
     ),
     projected_balance_cents: cents('`pending_income_cents − pending_expense_cents`.'),
-    total_income_cents: cents('Todas as receitas do ciclo, recebidas ou não.'),
+    total_income_cents: cents(
+      'As receitas do ciclo, recebidas ou não. De quem combinou um valor, conta o que já pagou mais o ' +
+        'que falta do combinado: o resto está em `deferred_income_cents`.',
+    ),
     total_expense_cents: cents('Todas as despesas do ciclo, pagas ou não.'),
+    deferred_income_cents: cents(
+      'O que passa dos valores combinados e fica para o próximo ciclo. Não está nas receitas acima.',
+    ),
     budget_reserved_cents: cents(
       'O que falta gastar dos orçamentos abertos. Já está nas despesas acima.',
     ),
@@ -601,6 +607,7 @@ export const CycleSummary = z
         projected_balance_cents: 270000,
         total_income_cents: 1400000,
         total_expense_cents: 1210000,
+        deferred_income_cents: 0,
         budget_reserved_cents: 8000,
         pending_count: 9,
         items_count: 17,
@@ -696,6 +703,16 @@ export const ChecklistTransactionItem = z
 
 /** O combinado e o que veio do ciclo anterior, nos itens de pessoa (BE-114). */
 const expectedFields = {
+  received_cents: z
+    .number()
+    .int()
+    .describe('O que ela já me pagou no ciclo: acertos e receitas com ela.'),
+  deferred_cents: z
+    .number()
+    .int()
+    .describe(
+      'O que passa do combinado e fica previsto no próximo ciclo. Não foi recebido; 0 sem combinado.',
+    ),
   agreed_cents: z
     .number()
     .int()
@@ -1221,6 +1238,12 @@ export const personCycleFields = {
       'Previsto do ciclo anterior ainda não fechado: o que passa do combinado lá, inclusive o ' +
         'que já tinha chegado previsto nele. Não está em `balance_cents`, porque ainda pode mudar.',
     ),
+  deferred_cents: z
+    .number()
+    .int()
+    .describe(
+      'O que passa do combinado e fica previsto no próximo ciclo. Não foi recebido; 0 sem combinado.',
+    ),
   pending_cents: z
     .number()
     .int()
@@ -1273,6 +1296,7 @@ export const CyclePeopleBalances = z
             balance_cents: 48210,
             agreed_cents: null,
             forecast_in_cents: 0,
+            deferred_cents: 0,
             pending_cents: 48210,
             previous_balance_cents: 50000,
           },
@@ -1289,6 +1313,7 @@ export const CyclePeopleBalances = z
             balance_cents: 31540,
             agreed_cents: null,
             forecast_in_cents: 0,
+            deferred_cents: 0,
             pending_cents: 31540,
             previous_balance_cents: 0,
           },

@@ -137,29 +137,34 @@ export interface CycleSummaryRow {
   projected_balance_cents: number;
   total_income_cents: number;
   total_expense_cents: number;
+  deferred_income_cents: number;
   budget_reserved_cents: number;
   pending_count: number;
   items_count: number;
 }
 
 /**
- * Resumo do ciclo (BE-058) a partir das views `cycle_summary` e `cycle_checklist`. `undefined` se o
- * ciclo não existe no workspace (as views não distinguem ciclo vazio de ciclo inexistente).
+ * Resumo de cada ciclo (BE-058) a partir das views `cycle_summary` e `cycle_checklist`, em qualquer
+ * ordem. Ciclo que não existe no workspace fica de fora (as views não o distinguem de um ciclo vazio).
  */
-export async function findCycleSummary(
+export async function findCycleSummaries(
   tx: Tx,
   workspaceId: string,
-  cycleId: string,
-): Promise<CycleSummaryRow | undefined> {
-  const { rows } = await tx.query<CycleSummaryRow>(
-    `SELECT COALESCE(s.pending_income_cents, 0)::int8    AS pending_income_cents,
+  cycleIds: string[],
+): Promise<(CycleSummaryRow & { cycle_id: string })[]> {
+  // Com igualdade, o Postgres filtra o ciclo já dentro das views; com `ANY`, calcula todos antes
+  const wanted = cycleIds.length === 1 ? 'c.id = ($2::uuid[])[1]' : 'c.id = ANY($2::uuid[])';
+  const { rows } = await tx.query<CycleSummaryRow & { cycle_id: string }>(
+    `SELECT c.id AS cycle_id,
+            COALESCE(s.pending_income_cents, 0)::int8    AS pending_income_cents,
             COALESCE(s.pending_expense_cents, 0)::int8   AS pending_expense_cents,
             COALESCE(s.projected_balance_cents, 0)::int8 AS projected_balance_cents,
-            k.total_income_cents, k.total_expense_cents, k.budget_reserved_cents, k.pending_count, k.items_count
+            k.income_cents - d.deferred_income_cents AS total_income_cents, k.total_expense_cents,
+            d.deferred_income_cents, k.budget_reserved_cents, k.pending_count, k.items_count
        FROM cycles c
        LEFT JOIN cycle_summary s ON s.workspace_id = c.workspace_id AND s.cycle_id = c.id
        CROSS JOIN LATERAL (
-         SELECT COALESCE(SUM(amount_cents) FILTER (WHERE type = 'income'), 0)::int8  AS total_income_cents,
+         SELECT COALESCE(SUM(amount_cents) FILTER (WHERE type = 'income'), 0)::int8  AS income_cents,
                 COALESCE(SUM(amount_cents) FILTER (WHERE type = 'expense'), 0)::int8 AS total_expense_cents,
                 COALESCE(SUM(amount_cents) FILTER (WHERE item_kind = 'budget'), 0)::int8 AS budget_reserved_cents,
                 (count(*) FILTER (WHERE NOT is_settled))::int                         AS pending_count,
@@ -167,10 +172,16 @@ export async function findCycleSummary(
            FROM cycle_checklist
           WHERE workspace_id = c.workspace_id AND cycle_id = c.id
        ) k
-      WHERE c.workspace_id = $1 AND c.id = $2`,
-    [workspaceId, cycleId],
+       -- O item da pessoa vale tudo o que ela deve; o que passa do combinado é receita do próximo ciclo
+       CROSS JOIN LATERAL (
+         SELECT COALESCE(SUM(deferred_cents), 0)::int8 AS deferred_income_cents
+           FROM person_cycle_expected
+          WHERE workspace_id = c.workspace_id AND cycle_id = c.id
+       ) d
+      WHERE c.workspace_id = $1 AND ${wanted}`,
+    [workspaceId, cycleIds],
   );
-  return rows[0];
+  return rows;
 }
 
 /** Total de despesas de uma categoria no ciclo (BE-060). `category_id = null`: sem categoria. */
@@ -237,7 +248,9 @@ export interface ChecklistItemRow extends Omit<PendingItemRow, 'item_kind'> {
   category_id: string | null;
   owed_cents: number | null;
   settled_cents: number | null;
+  received_cents: number | null;
   agreed_cents: number | null;
+  deferred_cents: number | null;
   carried_in_cents: number | null;
   carried_out_cents: number | null;
   forecast_in_cents: number | null;
@@ -269,6 +282,7 @@ export async function listChecklistItems(
             t.category_id, COALESCE(t.custom_amount, false) AS custom_amount, t.recurring_template_id,
             t.installment_plan_id,
             e.owed_cents::int8 AS owed_cents, e.settled_cents::int8 AS settled_cents,
+            e.received_cents::int8 AS received_cents, e.deferred_cents::int8 AS deferred_cents,
             e.agreed_cents, COALESCE(s.carried_in_cents, e.carried_in_cents)::int8 AS carried_in_cents,
             s.carried_out_cents,
             e.forecast_in_cents::int8 AS forecast_in_cents,
@@ -705,6 +719,7 @@ export interface CyclePersonBalanceRow {
   balance_cents: number;
   agreed_cents: number | null;
   forecast_in_cents: number;
+  deferred_cents: number;
   pending_cents: number;
   previous_balance_cents: number;
 }
@@ -742,6 +757,7 @@ export async function listCyclePeopleBalances(
             COALESCE(cur.balance_cents, 0)::int8 AS balance_cents,
             a.amount_cents AS agreed_cents,
             COALESCE(cur.forecast_in_cents, 0)::int8 AS forecast_in_cents,
+            COALESCE(cur.deferred_cents, 0)::int8 AS deferred_cents,
             COALESCE(cur.pending_cents, 0)::int8 AS pending_cents,
             COALESCE(prev.previous_balance_cents, 0)::int8 AS previous_balance_cents
        FROM people p

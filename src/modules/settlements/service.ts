@@ -9,6 +9,7 @@ import {
   findPersonForSettlement,
   findSettlement,
   insertSettlement,
+  countSettlementRows,
   listSettlementRows,
   personCycleBalance,
   todayForUser,
@@ -111,6 +112,14 @@ export async function listSettlements(
         : null,
   };
 }
+
+/** Quantos acertos há com estes filtros, em todas as páginas. */
+export const countSettlements = (
+  tx: Tx,
+  workspaceId: string,
+  filters: Pick<ListSettlementsInput, 'person_id' | 'cycle_id'>,
+): Promise<number> =>
+  countSettlementRows(tx, workspaceId, { personId: filters.person_id, cycleId: filters.cycle_id });
 
 /**
  * `DELETE {ws}/settlements/{id}` (BE-102): apaga de vez um acerto lançado errado; o saldo da

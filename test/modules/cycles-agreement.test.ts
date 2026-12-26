@@ -168,6 +168,85 @@ describe('PUT e DELETE {ws}/cycles/{id}/people/{personId}/agreement (BE-114)', (
     });
   });
 
+  describe('total de receitas do ciclo (BE-186)', () => {
+    const summary = async (s: Setup, cycle: { id: string }) =>
+      (await call(s, 'GET', `/cycles/${cycle.id}/summary`)).json<Record<string, number>>();
+
+    it('conta só o combinado, e o resto entra uma vez só, no próximo ciclo', async () => {
+      const s = await setup();
+      await makeTransaction(s.ws, { cycle: s.nov, type: 'income', amount_cents: 500000 });
+      await makeTransaction(s.ws, { cycle: s.nov, amount_cents: 650000 });
+      const before = await summary(s, s.nov);
+      expect(before).toMatchObject({ total_income_cents: 730000, deferred_income_cents: 0 });
+
+      await agree(s, s.nov, 100000);
+
+      expect(await summary(s, s.nov)).toEqual({
+        ...before,
+        pending_income_cents: 600000,
+        projected_balance_cents: -50000,
+        total_income_cents: 600000,
+        deferred_income_cents: 130000,
+      });
+      expect(await summary(s, s.dec)).toMatchObject({
+        total_income_cents: 130000,
+        deferred_income_cents: 0,
+      });
+
+      // Dois combinados seguidos: 1.000 + 400 + 900, a dívida inteira, sem repetir.
+      const jan = await makeCycle(s.ws, { start_date: '2027-01-05', end_date: '2027-02-04' });
+      await agree(s, s.dec, 40000);
+      expect(await summary(s, s.dec)).toMatchObject({
+        total_income_cents: 40000,
+        deferred_income_cents: 90000,
+      });
+      expect(await summary(s, jan)).toMatchObject({ total_income_cents: 90000 });
+    });
+
+    it('receber o combinado não muda o total; receber a mais soma só o excedente', async () => {
+      const s = await setup();
+      await agree(s, s.nov, 100000);
+
+      await receive(s, s.nov, 100000);
+      expect(await summary(s, s.nov)).toMatchObject({
+        pending_income_cents: 0,
+        total_income_cents: 100000,
+        deferred_income_cents: 130000,
+      });
+
+      await receive(s, s.nov, 30000);
+      expect(await summary(s, s.nov)).toMatchObject({
+        total_income_cents: 130000,
+        deferred_income_cents: 100000,
+      });
+    });
+
+    it('fechar não muda o total, e o que eu devo a alguém não entra no desconto', async () => {
+      const s = await setup();
+      const mae = await makePerson(s.ws, { name: 'Mãe' });
+      const bought = await call(s, 'POST', '/transactions', {
+        type: 'expense',
+        cycle_id: s.nov.id,
+        description: 'Farmácia',
+        amount_cents: 7000,
+        occurred_on: '2026-11-10',
+        paid_by_person_id: mae.id,
+      });
+      expect(bought.statusCode, bought.body).toBe(201);
+      const path = agreementPath(s.nov, mae.id);
+      expect((await call(s, 'PUT', path, { amount_cents: 1000 })).statusCode).toBe(200);
+      await agree(s, s.nov, 100000);
+      await receive(s, s.nov, 100000);
+      const open = { total_income_cents: 100000, deferred_income_cents: 130000 };
+      expect(await summary(s, s.nov)).toMatchObject(open);
+
+      await close(s, s.nov);
+
+      expect(await summary(s, s.nov)).toMatchObject({ ...open, deferred_income_cents: 0 });
+      expect(await summary(s, s.dec)).toMatchObject({ total_income_cents: 130000 });
+    });
+  });
+
   it('recebimento parcial: falta o resto do combinado, e a previsão não muda', async () => {
     const s = await setup();
     await agree(s, s.nov, 140000);

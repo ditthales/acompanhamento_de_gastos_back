@@ -20,6 +20,8 @@ interface Question {
   ferramentas: string[];
   /** Qualquer um destes textos na resposta serve. */
   resposta: string[];
+  /** Nenhum destes pode aparecer: o número errado a que o modelo já chegou (BE-187). */
+  proibido?: string[];
 }
 
 const API = process.env.MCP_EVAL_API ?? 'http://localhost:3000';
@@ -33,7 +35,11 @@ if (!['localhost', '127.0.0.1'].includes(new URL(API).hostname)) {
 
 type Id = { id: string };
 
-/** Uma conta nova com dois ciclos (nov-26 e dez-26, este aberto) e um pouco de tudo. */
+/**
+ * Uma conta nova com cinco ciclos (nov-26, dez-26 aberto e três planejados) e um pouco de tudo. O jan-27 e
+ * o fev-27 fecham no vermelho, e o jan-27 tem um valor combinado; o que é deles não muda as respostas
+ * dos outros dois.
+ */
 async function seed(): Promise<{ url: string; token: string }> {
   let auth = '';
   let ws = '';
@@ -120,12 +126,39 @@ async function seed(): Promise<{ url: string; token: string }> {
     category_id: fun,
     shares: [{ person_id: bia, amount_cents: 10_000 }],
   });
+  // Dividida e já paga pela Bia, em duas vezes: o que ela deve continua sendo só o jantar.
+  await add(dec, 'Farmácia', 8_000, '2026-12-07', {
+    shares: [{ person_id: bia, amount_cents: 4_000 }],
+  });
+  for (const [settled_on, amount_cents] of [
+    ['2026-12-08', 1_500],
+    ['2026-12-12', 2_500],
+  ] as const) {
+    await post('{ws}/settlements', { person_id: bia, cycle_id: dec, amount_cents, settled_on });
+  }
   await add(dec, 'Ingresso de cinema', 3_000, '2026-12-07', {
     account_id: null,
     category_id: fun,
     settled: undefined,
     paid_by_person_id: caio,
   });
+  // Saldo projetado: 5.000 + 1.000 combinados − 5.600 − 250 do notebook − 650 dos orçamentos = −500.
+  const jan = idOf(await cycle('jan-27', '2027-01-01', '2027-01-31', 'planned'));
+  const davi = (await post('{ws}/people', { name: 'Davi' })).id;
+  await add(jan, 'Salário', 500_000, '2027-01-01', { type: 'income', settled: false });
+  await add(jan, 'Empréstimo para o Davi', 320_000, '2027-01-05', {
+    type: 'income',
+    counterparty_person_id: davi,
+    settled: false,
+  });
+  await add(jan, 'Reforma', 560_000, '2027-01-10', { settled: false });
+  await send('PUT', `{ws}/cycles/${jan}/people/${davi}/agreement`, { amount_cents: 100_000 });
+  // 5.000 + 2.200 do Davi, que ficaram de janeiro, − 7.500 − 250 − 650 = −1.200. Março: +4.100.
+  const feb = idOf(await cycle('fev-27', '2027-02-01', '2027-02-28', 'planned'));
+  await add(feb, 'Salário', 500_000, '2027-02-01', { type: 'income', settled: false });
+  await add(feb, 'Seguro do carro', 750_000, '2027-02-05', { settled: false });
+  const mar = idOf(await cycle('mar-27', '2027-03-01', '2027-03-31', 'planned'));
+  await add(mar, 'Salário', 500_000, '2027-03-01', { type: 'income', settled: false });
   await send('PUT', `{ws}/budgets/${market}`, { amount_cents: 60_000 });
   await send('PUT', `{ws}/budgets/${fun}`, { amount_cents: 5_000 });
   await post('{ws}/installment-plans', {
@@ -135,11 +168,31 @@ async function seed(): Promise<{ url: string; token: string }> {
     installment_amount_cents: 25_000,
     first_reference_month: '2026-11-01',
   });
-  await post('{ws}/goals', {
+  const trip = await post('{ws}/goals', {
     name: 'Viagem',
     target_cents: 500_000,
-    initial_balance_cents: 150_000,
+    initial_balance_cents: 130_000,
   });
+  await post(`{ws}/goals/${trip.id}/movements`, {
+    cycle_id: dec,
+    amount_cents: 20_000,
+    occurred_on: '2026-12-03',
+  });
+
+  // Só o cadastro: sem lançamento nos ciclos, não mudam os números das outras perguntas.
+  const monthly = (description: string, amount_cents: number) =>
+    post('{ws}/recurring-templates', {
+      type: 'expense',
+      description,
+      amount_cents,
+      account_id: checking,
+      day_of_month: 10,
+      starts_on_month: '2026-12-01',
+      apply_to_open_cycles: false,
+    });
+  await monthly('Internet de casa', 11_000);
+  await monthly('Assinatura de filmes', 3_990);
+  await monthly('Assinatura de música', 2_000);
 
   const { token } = await post<{ token: string }>('{ws}/agent-grants', { name: 'Avaliação' });
   return { url: `${API}/mcp/workspaces/${ws}`, token };
@@ -209,13 +262,18 @@ await Promise.all(
       const [index, q] = next;
       const { tools, answer } = await ask(q.pergunta, server);
       const rightTool = tools.some((tool) => q.ferramentas.includes(tool));
-      const rightAnswer = q.resposta.some((text) => plain(answer).includes(plain(text)));
+      const says = (text: string) => plain(answer).includes(plain(text));
+      const wrong = q.proibido?.filter(says) ?? [];
+      const rightAnswer = q.resposta.some(says) && wrong.length === 0;
       results[index] = { rightTool, rightAnswer };
       console.log(
         `${rightTool ? 'ok  ' : 'ERRO'} ferramenta  ${rightAnswer ? 'ok  ' : 'ERRO'} resposta  ` +
           `${q.pergunta}  [${tools.join(', ')}]`,
       );
-      if (!rightAnswer) console.log(`     esperava ${q.resposta.join(' ou ')}: ${plain(answer)}`);
+      if (!rightAnswer) {
+        const without = wrong.length > 0 ? `, sem ${wrong.join(' nem ')}` : '';
+        console.log(`     esperava ${q.resposta.join(' ou ')}${without}: ${plain(answer)}`);
+      }
     }
   }),
 );

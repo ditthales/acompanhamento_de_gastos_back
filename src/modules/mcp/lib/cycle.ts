@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import type { CycleBody } from '../../cycles/schemas.js';
-import { isoDate } from './fields.js';
+import type { CycleBody, CycleSummaryBody } from '../../cycles/schemas.js';
+import { amount, isoDate, money } from './fields.js';
 
 /** O ciclo a que uma resposta se refere: o agente confere se é o que a pessoa pediu. */
 export const CycleOut = z.object({
@@ -21,4 +21,27 @@ export const cycleOut = (cycle: CycleBody): z.output<typeof CycleOut> => ({
   start_date: cycle.start_date,
   end_date: cycle.end_date,
   status: cycle.status,
+});
+
+/** Como um ciclo fecha: os mesmos números, com a mesma explicação, no resumo e na previsão. */
+export const outlookFields = {
+  projected_balance: amount(
+    'O resultado do ciclo, o mesmo "Saldo projetado" da tela: use este para dizer se vai sobrar ou ' +
+      'faltar. Negativo: falta dinheiro. É o que falta receber menos o que falta pagar, já só com o ' +
+      'combinado com cada pessoa. O que já entrou ou saiu não está nele.',
+  ),
+  pending_income: amount('Falta receber. De quem combinou um valor, só o combinado.'),
+  pending_expense: amount('Falta pagar, já com o reservado dos orçamentos.'),
+  deferred_income: amount(
+    'Ficou para o próximo ciclo por passar do combinado. Não foi recebido e não conta neste ciclo.',
+  ),
+  budget_reserved: amount('O que ainda se pode gastar dos orçamentos. Já está em falta pagar.'),
+};
+
+export const outlookOut = (summary: CycleSummaryBody) => ({
+  projected_balance: money(summary.projected_balance_cents),
+  pending_income: money(summary.pending_income_cents),
+  pending_expense: money(summary.pending_expense_cents),
+  deferred_income: money(summary.deferred_income_cents),
+  budget_reserved: money(summary.budget_reserved_cents),
 });

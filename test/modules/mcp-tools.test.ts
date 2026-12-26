@@ -8,7 +8,10 @@ import {
   makeAccount,
   makeCategory,
   makeCycle,
+  makeGoal,
+  makeGoalMovement,
   makePerson,
+  makeSplitRule,
   makeTransaction,
   makeUser,
   makeWorkspace,
@@ -329,12 +332,431 @@ describe('ferramentas de leitura dos agentes (BE-164)', () => {
       isError: true,
       text: expect.stringContaining('Não há ciclo aberto'),
     });
+    const outlook = async () =>
+      (await agent.callTool({ name: 'previsao_dos_ciclos', arguments: {} })).structuredContent;
+    expect(await outlook()).toEqual({ cycles: [], total_items: 0 });
     await makeCycle(other, { label: 'fev-27', start_date: '2027-02-01', end_date: '2027-02-28' });
     expect((await ask('orcamentos')).text).toContain('fev-27');
-    for (const name of ['buscar_lancamentos', 'parcelamentos', 'saldos_de_pessoas', 'reservas']) {
+    expect(await outlook()).toMatchObject({ cycles: [{ cycle: { name: 'fev-27' } }] });
+    for (const name of [
+      'previsao_dos_ciclos',
+      'buscar_lancamentos',
+      'parcelamentos',
+      'saldos_de_pessoas',
+      'recorrentes',
+      'acertos',
+      'reservas',
+    ]) {
       expect((await ask(name)).isError, name).toBe(false);
     }
     await agent.close();
+  });
+
+  /** Um espaço vazio, com a API e um agente nele. */
+  const openSpace = async (name: string) => {
+    const space = await makeWorkspace(owner, name);
+    const { token } = await agentToken(app, owner, space.id);
+    const agent = await connectAgent(app, space.id, token);
+    const send = async (method: 'GET' | 'POST' | 'PUT', path: string, payload?: object) => {
+      const res = await app.inject({
+        method,
+        url: `/v1/workspaces/${space.id}/${path}`,
+        headers: await login(owner),
+        ...(payload && { payload }),
+      });
+      expect(res.statusCode, res.body).toBeLessThan(300);
+      return res.json<Json>();
+    };
+    const ask = async (tool: string, args: Json = {}): Promise<Json> => {
+      const res = await agent.callTool({ name: tool, arguments: args });
+      expect(res.isError ?? false, JSON.stringify(res.content)).toBe(false);
+      return res.structuredContent as Json;
+    };
+    return { agent, space, send, ask };
+  };
+
+  /** Espaço em que a Bia deve 3.000 em jan-27 e 200 em fev-27, ainda sem combinar. */
+  const agreed = async () => {
+    const { agent, space, send, ask } = await openSpace('Combinado');
+    const jan = await makeCycle(space, {
+      label: 'jan-27',
+      start_date: '2027-01-01',
+      end_date: '2027-01-31',
+      status: 'open',
+    });
+    const feb = await makeCycle(space, {
+      label: 'fev-27',
+      start_date: '2027-02-01',
+      end_date: '2027-02-28',
+    });
+    const bia = await makePerson(space, { name: 'Bia' });
+    const add = async (cycle: typeof jan, type: 'income' | 'expense', cents: number, more = '') => {
+      const t = await makeTransaction(space, { cycle, type, amount_cents: cents });
+      if (more) await asOwner(`UPDATE transactions SET ${more} WHERE id = '${t.id}'`);
+    };
+    const withBia = `counterparty_person_id = '${bia.id}'`;
+    await add(jan, 'income', 500_000);
+    await add(jan, 'income', 300_000, withBia);
+    await add(jan, 'expense', 650_000);
+    await add(jan, 'expense', 50_000, 'settled_at = now()');
+    await add(feb, 'income', 20_000, withBia);
+    const itemOfBia = async (args: Json = {}) =>
+      (await ask('resumo_do_ciclo', { items: 'all', ...args })).items.find(
+        (i: Json) => i.user_text.label === 'Bia',
+      );
+    return { agent, space, jan, feb, bia, send, ask, itemOfBia };
+  };
+
+  describe('ciclo com valor combinado (BE-187)', () => {
+    it('o saldo projetado vem primeiro, e o adiado não parece recebido', async () => {
+      const { agent, jan, bia, send, ask, itemOfBia } = await agreed();
+      expect(await itemOfBia()).toMatchObject({ agreed: null, deferred: { cents: 0 } });
+
+      await send('PUT', `cycles/${jan.id}/people/${bia.id}/agreement`, { amount_cents: 100_000 });
+
+      const { summary } = await ask('resumo_do_ciclo');
+      expect(Object.keys(summary)[0]).toBe('projected_balance');
+      expect(summary).toMatchObject({
+        projected_balance: { cents: -50_000, text: '-R$ 500,00' },
+        pending_income: { cents: 600_000 },
+        pending_expense: { cents: 650_000 },
+        received_income: { cents: 0 },
+        paid_expense: { cents: 50_000 },
+        deferred_income: { cents: 200_000 },
+        total_income: { cents: 600_000 },
+        total_expense: { cents: 700_000 },
+      });
+      expect(await itemOfBia()).toMatchObject({
+        amount: { cents: 300_000 },
+        pending: { cents: 100_000 },
+        agreed: { cents: 100_000 },
+        received: { cents: 0 },
+        deferred: { cents: 200_000 },
+      });
+
+      await send('POST', 'settlements', {
+        person_id: bia.id,
+        cycle_id: jan.id,
+        amount_cents: 40_000,
+      });
+      expect(await itemOfBia()).toMatchObject({
+        pending: { cents: 60_000 },
+        received: { cents: 40_000 },
+        deferred: { cents: 200_000 },
+      });
+      expect((await ask('resumo_do_ciclo')).summary).toMatchObject({
+        received_income: { cents: 40_000 },
+        deferred_income: { cents: 200_000 },
+      });
+      await agent.close();
+    });
+
+    it('saldos: o combinado, o que veio previsto e o saldo sem as parcelas futuras', async () => {
+      const { agent, jan, bia, send, ask } = await agreed();
+      await send('PUT', `cycles/${jan.id}/people/${bia.id}/agreement`, { amount_cents: 100_000 });
+
+      const inJan = await ask('saldos_de_pessoas', { cycle: 'jan-27' });
+      expect(inJan.people[0].cycles[0]).toMatchObject({
+        balance: { cents: 300_000 },
+        agreed: { cents: 100_000 },
+        expected: { cents: 100_000 },
+        deferred: { cents: 200_000 },
+        forecast_in: { cents: 0 },
+      });
+
+      const total = {
+        total_balance: { cents: 320_000 },
+        balance_until_current: { cents: 300_000 },
+      };
+      expect((await ask('saldos_de_pessoas')).people).toMatchObject([{ name: 'Bia', ...total }]);
+      const one = await ask('saldos_de_pessoas', { person: 'Bia' });
+      expect(one.people[0]).toMatchObject(total);
+      expect(one.people[0].cycles[0]).toMatchObject({
+        cycle: 'fev-27',
+        balance: { cents: 20_000 },
+        agreed: null,
+        forecast_in: { cents: 200_000 },
+        expected: { cents: 220_000 },
+        deferred: { cents: 0 },
+      });
+      await agent.close();
+    });
+  });
+
+  describe('previsao_dos_ciclos (BE-188)', () => {
+    it('do aberto em diante, igual ao resumo de cada um, com combinado em ciclos seguidos', async () => {
+      const { agent, space, jan, feb, bia, send, ask } = await agreed();
+      const month = (label: string, start_date: string, end_date: string, status = 'planned') =>
+        makeCycle(space, { label, start_date, end_date, status: status as 'planned' });
+      await month('dez-26', '2026-12-01', '2026-12-31', 'closed');
+      await month('mar-27', '2027-03-01', '2027-03-31');
+      for (const cycle of [jan, feb]) {
+        await send('PUT', `cycles/${cycle.id}/people/${bia.id}/agreement`, {
+          amount_cents: 100_000,
+        });
+      }
+
+      const { cycles, total_items } = await ask('previsao_dos_ciclos', { cycles: 24 });
+      expect(cycles.map((c: Json) => c.cycle.name)).toEqual(['jan-27', 'fev-27', 'mar-27']);
+      expect(total_items).toBe(3);
+      expect(cents(cycles, 'projected_balance')).toEqual([-50_000, 100_000, 120_000]);
+      for (const { cycle, ...numbers } of cycles) {
+        const one = await ask('resumo_do_ciclo', { cycle: cycle.id });
+        expect(one.cycle).toEqual(cycle);
+        expect(one.summary).toMatchObject(numbers);
+      }
+
+      const first = await ask('previsao_dos_ciclos', { cycles: 1 });
+      expect(first).toEqual({ cycles: [cycles[0]], total_items: 3 });
+      await agent.close();
+    });
+
+    it('pede de 1 a 24', async () => {
+      for (const cycles of [0, 25]) {
+        expect(await refusal('previsao_dos_ciclos', { cycles })).toContain('`cycles`');
+      }
+    });
+  });
+
+  describe('recorrentes (BE-189)', () => {
+    it('itens e totais da API, e a minha parte igual à do lançamento gerado', async () => {
+      const { agent, space, send, ask } = await openSpace('Fixas');
+      const cycle = await makeCycle(space, {
+        start_date: '2027-01-01',
+        end_date: '2027-01-31',
+        status: 'open',
+      });
+      await makeTransaction(space, { cycle, description: 'Avulso' });
+      const bia = await makePerson(space, { name: 'Bia' });
+      const account = await makeAccount(space, { name: 'Conta' });
+      const category = await makeCategory(space, { name: 'Moradia' });
+      const half = await makeSplitRule(space, {
+        method: 'percent',
+        participants: [{ person_id: bia.id, percent: 50 }],
+      });
+      const create = (description: string, amount_cents: number, more: Json = {}) =>
+        send('POST', 'recurring-templates', {
+          type: 'expense',
+          description,
+          amount_cents,
+          starts_on_month: '2027-01-01',
+          ...more,
+        });
+      await create('Aluguel', 180_001, {
+        split_rule_id: half.id,
+        account_id: account.id,
+        category_id: category.id,
+        day_of_month: 10,
+      });
+      await create(ATTACK, 3_990, { shares: [{ person_id: bia.id, amount_cents: 1_330 }] });
+      await create('Mesada', 50_000, { type: 'income', counterparty_person_id: bia.id });
+      await create('Academia', 9_000, {
+        starts_on_month: '2027-06-01',
+        ends_on_month: '2027-08-01',
+      });
+      const old = await create('Jornal', 2_000);
+      await asOwner(`UPDATE recurring_templates SET archived_at = now() WHERE id = $1`, [
+        old.template.id,
+      ]);
+
+      const got = await ask('recorrentes');
+      const rest = await send('GET', 'recurring-templates');
+      expect(got.items.map((i: Json) => [i.user_text.description, i.amount.cents])).toEqual(
+        rest.items.map((i: Json) => [i.description, i.amount_cents]),
+      );
+      expect(got.totals).toMatchObject({
+        income: { cents: rest.totals.income_cents },
+        expense: { cents: rest.totals.expense_cents },
+      });
+      expect(got.totals.expense.cents).toBe(183_991);
+
+      const byName = (name: string, list = got.items): Json =>
+        list.find((i: Json) => i.user_text.description === name);
+      expect(byName('Aluguel')).toMatchObject({
+        account: 'Conta',
+        category: 'Moradia',
+        split_rule: expect.any(String),
+        shares: [{ person: 'Bia' }],
+        day_of_month: 10,
+        first_month: '2027-01',
+        last_month: null,
+        is_active_now: true,
+      });
+      expect(byName('Mesada')).toMatchObject({ type: 'income', counterparty: 'Bia', shares: [] });
+      expect(byName('Academia')).toMatchObject({ is_active_now: false, last_month: '2027-08' });
+      expect(byName(ATTACK).my_amount.cents).toBe(2_660);
+      expect(JSON.stringify({ ...byName(ATTACK), user_text: null })).not.toContain(ATTACK);
+
+      const generated = (await ask('buscar_lancamentos')).items;
+      for (const name of ['Aluguel', ATTACK, 'Mesada']) {
+        const entry = byName(name, generated);
+        expect(entry.is_recurring, name).toBe(true);
+        expect(byName(name), name).toMatchObject({
+          my_amount: entry.my_amount,
+          shares: entry.shares,
+        });
+      }
+      expect(byName('Avulso', generated).is_recurring).toBe(false);
+
+      const incomes = await ask('recorrentes', { type: 'income' });
+      expect(incomes.items).toHaveLength(1);
+      expect(incomes.totals).toEqual(got.totals);
+      const all = await ask('recorrentes', { include_archived: true });
+      expect(byName('Jornal', all.items)).toMatchObject({
+        is_archived: true,
+        is_active_now: false,
+      });
+      await agent.close();
+    });
+  });
+
+  describe('acertos, histórico das reservas e situação da fatura (BE-190)', () => {
+    const january = (space: { id: string }) =>
+      makeCycle(space, { start_date: '2027-01-01', end_date: '2027-01-31', status: 'open' });
+
+    /** Todas as páginas de uma ferramenta, com o campo `field` de cada uma. */
+    const pages = async (
+      ask: (tool: string, args: Json) => Promise<Json>,
+      tool: string,
+      args: Json,
+      field: string,
+    ) => {
+      const found: Json[] = [];
+      let cursor: string | null = null;
+      do {
+        const page = await ask(tool, { ...args, ...(cursor && { cursor }) });
+        expect(page[field].length).toBeLessThanOrEqual(50);
+        found.push(...page[field]);
+        cursor = page.next_cursor;
+        if (!cursor) expect(page.total_items).toBe(found.length);
+      } while (cursor);
+      return found;
+    };
+
+    it('acertos: iguais aos da API, em páginas, por pessoa e por ciclo', async () => {
+      const { agent, space, send, ask } = await openSpace('Acertos');
+      const jan = await january(space);
+      const feb = await makeCycle(space, {
+        label: 'fev-27',
+        start_date: '2027-02-01',
+        end_date: '2027-02-28',
+      });
+      const bia = await makePerson(space, { name: 'Bia' });
+      const caio = await makePerson(space, { name: 'Caio' });
+      const account = await makeAccount(space, { name: 'Conta' });
+      const pay = (person_id: string, cycle_id: string, amount_cents: number, more: Json = {}) =>
+        send('POST', 'settlements', { person_id, cycle_id, amount_cents, ...more });
+      for (let i = 0; i < 52; i++)
+        await pay(bia.id, jan.id, 1_000 + i, { settled_on: '2027-01-05' });
+      await pay(bia.id, jan.id, 60_000, {
+        settled_on: '2027-01-20',
+        account_id: account.id,
+        notes: ATTACK,
+      });
+      await pay(caio.id, feb.id, -3_000, { settled_on: '2027-02-03' });
+
+      const all = await pages(ask, 'acertos', {}, 'items');
+      const { items } = await send('GET', 'settlements');
+      expect(all).toHaveLength(54);
+      expect(all.map((i) => [i.person, i.settled_on, i.amount.cents])).toEqual(
+        items.map((i: Json) => [i.person_name, i.settled_on, Math.abs(i.amount_cents)]),
+      );
+      expect(all[0]).toMatchObject({
+        person: 'Caio',
+        direction: 'i_paid_them',
+        amount: { cents: 3_000 },
+        cycle: 'fev-27',
+        account: null,
+      });
+
+      const fromBia = await ask('acertos', { person: 'bia' });
+      expect(fromBia.total_items).toBe(53);
+      expect(fromBia.items[0]).toMatchObject({
+        direction: 'they_paid_me',
+        settled_on: '2027-01-20',
+        account: 'Conta',
+        user_text: { notes: ATTACK },
+      });
+      expect((await ask('acertos', { cycle: 'fev-27' })).total_items).toBe(1);
+      await agent.close();
+    });
+
+    it('reservas: aportes e retiradas de uma só, em páginas', async () => {
+      const { agent, space, send, ask } = await openSpace('Reservas');
+      const jan = await january(space);
+      const trip = await makeGoal(space, { name: 'Viagem', initial_balance_cents: 10_000 });
+      await makeGoal(space, { name: 'Carro' });
+      for (let i = 0; i < 51; i++) await makeGoalMovement(space, trip, jan, 100 + i);
+      await send('POST', `goals/${trip.id}/movements`, {
+        amount_cents: -2_000,
+        occurred_on: '2027-01-15',
+        notes: 'Passagem',
+      });
+
+      const all = await pages(ask, 'reservas', { goal: 'viagem' }, 'movements');
+      const { items } = await send('GET', `goals/${trip.id}/movements`);
+      expect(all.map((m) => [m.occurred_on, m.amount.cents])).toEqual(
+        items.map((m: Json) => [m.occurred_on, Math.abs(m.amount_cents)]),
+      );
+      expect(all).toHaveLength(52);
+      expect(all[0]).toEqual({
+        type: 'withdrawal',
+        amount: { cents: 2_000, text: 'R$ 20,00' },
+        occurred_on: '2027-01-15',
+        user_text: { notes: 'Passagem' },
+      });
+      expect(all[1]).toMatchObject({ type: 'deposit' });
+
+      const list = await ask('reservas');
+      expect(list).toMatchObject({ total_items: 2 });
+      expect(list).not.toHaveProperty('movements');
+      await agent.close();
+    });
+
+    it('fatura paga em parte: situação e o que falta', async () => {
+      const { agent, space, send, ask } = await openSpace('Fatura');
+      const jan = await january(space);
+      const card = await makeAccount(space, { name: 'Cartão', kind: 'credit_card' });
+      await send('POST', 'transactions', {
+        type: 'expense',
+        cycle_id: jan.id,
+        account_id: card.id,
+        description: 'Compra',
+        amount_cents: 50_000,
+        occurred_on: '2027-01-03',
+      });
+      const statement = async () =>
+        (await ask('resumo_do_ciclo', { items: 'all' })).items.find(
+          (i: Json) => i.kind === 'statement',
+        );
+      expect(await statement()).toMatchObject({
+        statement_status: 'open',
+        carried_in: { cents: 0 },
+        carried_out: { cents: 0 },
+      });
+
+      const { expenses } = await send('GET', `cycles/${jan.id}/checklist`);
+      const settle = (settled_amount_cents: number) =>
+        send('POST', `statements/${expenses[0].item_id}/settle`, { settled_amount_cents });
+      await settle(20_000);
+      expect(await statement()).toMatchObject({
+        statement_status: 'partial',
+        amount: { cents: 50_000 },
+        pending: { cents: 30_000 },
+      });
+      await settle(50_000);
+      expect(await statement()).toMatchObject({ statement_status: 'paid', pending: { cents: 0 } });
+      await agent.close();
+    });
+
+    it('cursor de outra ferramenta: diz de onde tirar o certo', async () => {
+      expect(await refusal('acertos', { cursor: '50' })).toContain('`next_cursor`');
+      expect(await refusal('reservas', { goal: 'viagem', cursor: '50' })).toContain(
+        '`next_cursor`',
+      );
+      const { next_cursor } = await call('buscar_lancamentos', { text: 'pao' });
+      expect(await refusal('reservas', { cursor: next_cursor })).toContain('`next_cursor`');
+    });
   });
 
   it('toda ferramenta é só de leitura', () => {
