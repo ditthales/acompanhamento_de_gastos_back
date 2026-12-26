@@ -329,70 +329,72 @@ describe('ferramentas de leitura dos agentes (BE-164)', () => {
       isError: true,
       text: expect.stringContaining('Não há ciclo aberto'),
     });
+    const outlook = async () =>
+      (await agent.callTool({ name: 'previsao_dos_ciclos', arguments: {} })).structuredContent;
+    expect(await outlook()).toEqual({ cycles: [], total_items: 0 });
     await makeCycle(other, { label: 'fev-27', start_date: '2027-02-01', end_date: '2027-02-28' });
     expect((await ask('orcamentos')).text).toContain('fev-27');
-    for (const name of ['buscar_lancamentos', 'parcelamentos', 'saldos_de_pessoas', 'reservas']) {
+    expect(await outlook()).toMatchObject({ cycles: [{ cycle: { name: 'fev-27' } }] });
+    for (const name of [
+      'previsao_dos_ciclos',
+      'buscar_lancamentos',
+      'parcelamentos',
+      'saldos_de_pessoas',
+      'reservas',
+    ]) {
       expect((await ask(name)).isError, name).toBe(false);
     }
     await agent.close();
   });
 
-  describe('ciclo com valor combinado (BE-187)', () => {
-    const agreed = async () => {
-      const space = await makeWorkspace(owner, 'Combinado');
-      const agent = await connectAgent(
-        app,
-        space.id,
-        (await agentToken(app, owner, space.id)).token,
-      );
-      const jan = await makeCycle(space, {
-        label: 'jan-27',
-        start_date: '2027-01-01',
-        end_date: '2027-01-31',
-        status: 'open',
-      });
-      const feb = await makeCycle(space, {
-        label: 'fev-27',
-        start_date: '2027-02-01',
-        end_date: '2027-02-28',
-      });
-      const bia = await makePerson(space, { name: 'Bia' });
-      const add = async (
-        cycle: typeof jan,
-        type: 'income' | 'expense',
-        cents: number,
-        more = '',
-      ) => {
-        const t = await makeTransaction(space, { cycle, type, amount_cents: cents });
-        if (more) await asOwner(`UPDATE transactions SET ${more} WHERE id = '${t.id}'`);
-      };
-      const withBia = `counterparty_person_id = '${bia.id}'`;
-      await add(jan, 'income', 500_000);
-      await add(jan, 'income', 300_000, withBia);
-      await add(jan, 'expense', 650_000);
-      await add(jan, 'expense', 50_000, 'settled_at = now()');
-      await add(feb, 'income', 20_000, withBia);
-      const send = async (method: 'PUT' | 'POST', path: string, payload: object) => {
-        const res = await app.inject({
-          method,
-          url: `/v1/workspaces/${space.id}/${path}`,
-          headers: await login(owner),
-          payload,
-        });
-        expect(res.statusCode, res.body).toBeLessThan(300);
-      };
-      const ask = async (name: string, args: Json = {}): Promise<Json> => {
-        const res = await agent.callTool({ name, arguments: args });
-        expect(res.isError ?? false, JSON.stringify(res.content)).toBe(false);
-        return res.structuredContent as Json;
-      };
-      const itemOfBia = async (args: Json = {}) =>
-        (await ask('resumo_do_ciclo', { items: 'all', ...args })).items.find(
-          (i: Json) => i.user_text.label === 'Bia',
-        );
-      return { agent, jan, bia, send, ask, itemOfBia };
+  /** Espaço em que a Bia deve 3.000 em jan-27 e 200 em fev-27, ainda sem combinar. */
+  const agreed = async () => {
+    const space = await makeWorkspace(owner, 'Combinado');
+    const agent = await connectAgent(app, space.id, (await agentToken(app, owner, space.id)).token);
+    const jan = await makeCycle(space, {
+      label: 'jan-27',
+      start_date: '2027-01-01',
+      end_date: '2027-01-31',
+      status: 'open',
+    });
+    const feb = await makeCycle(space, {
+      label: 'fev-27',
+      start_date: '2027-02-01',
+      end_date: '2027-02-28',
+    });
+    const bia = await makePerson(space, { name: 'Bia' });
+    const add = async (cycle: typeof jan, type: 'income' | 'expense', cents: number, more = '') => {
+      const t = await makeTransaction(space, { cycle, type, amount_cents: cents });
+      if (more) await asOwner(`UPDATE transactions SET ${more} WHERE id = '${t.id}'`);
     };
+    const withBia = `counterparty_person_id = '${bia.id}'`;
+    await add(jan, 'income', 500_000);
+    await add(jan, 'income', 300_000, withBia);
+    await add(jan, 'expense', 650_000);
+    await add(jan, 'expense', 50_000, 'settled_at = now()');
+    await add(feb, 'income', 20_000, withBia);
+    const send = async (method: 'PUT' | 'POST', path: string, payload: object) => {
+      const res = await app.inject({
+        method,
+        url: `/v1/workspaces/${space.id}/${path}`,
+        headers: await login(owner),
+        payload,
+      });
+      expect(res.statusCode, res.body).toBeLessThan(300);
+    };
+    const ask = async (name: string, args: Json = {}): Promise<Json> => {
+      const res = await agent.callTool({ name, arguments: args });
+      expect(res.isError ?? false, JSON.stringify(res.content)).toBe(false);
+      return res.structuredContent as Json;
+    };
+    const itemOfBia = async (args: Json = {}) =>
+      (await ask('resumo_do_ciclo', { items: 'all', ...args })).items.find(
+        (i: Json) => i.user_text.label === 'Bia',
+      );
+    return { agent, space, jan, feb, bia, send, ask, itemOfBia };
+  };
 
+  describe('ciclo com valor combinado (BE-187)', () => {
     it('o saldo projetado vem primeiro, e o adiado não parece recebido', async () => {
       const { agent, jan, bia, send, ask, itemOfBia } = await agreed();
       expect(await itemOfBia()).toMatchObject({ agreed: null, deferred: { cents: 0 } });
@@ -465,6 +467,41 @@ describe('ferramentas de leitura dos agentes (BE-164)', () => {
         deferred: { cents: 0 },
       });
       await agent.close();
+    });
+  });
+
+  describe('previsao_dos_ciclos (BE-188)', () => {
+    it('do aberto em diante, igual ao resumo de cada um, com combinado em ciclos seguidos', async () => {
+      const { agent, space, jan, feb, bia, send, ask } = await agreed();
+      const month = (label: string, start_date: string, end_date: string, status = 'planned') =>
+        makeCycle(space, { label, start_date, end_date, status: status as 'planned' });
+      await month('dez-26', '2026-12-01', '2026-12-31', 'closed');
+      await month('mar-27', '2027-03-01', '2027-03-31');
+      for (const cycle of [jan, feb]) {
+        await send('PUT', `cycles/${cycle.id}/people/${bia.id}/agreement`, {
+          amount_cents: 100_000,
+        });
+      }
+
+      const { cycles, total_items } = await ask('previsao_dos_ciclos', { cycles: 24 });
+      expect(cycles.map((c: Json) => c.cycle.name)).toEqual(['jan-27', 'fev-27', 'mar-27']);
+      expect(total_items).toBe(3);
+      expect(cents(cycles, 'projected_balance')).toEqual([-50_000, 100_000, 120_000]);
+      for (const { cycle, ...numbers } of cycles) {
+        const one = await ask('resumo_do_ciclo', { cycle: cycle.id });
+        expect(one.cycle).toEqual(cycle);
+        expect(one.summary).toMatchObject(numbers);
+      }
+
+      const first = await ask('previsao_dos_ciclos', { cycles: 1 });
+      expect(first).toEqual({ cycles: [cycles[0]], total_items: 3 });
+      await agent.close();
+    });
+
+    it('pede de 1 a 24', async () => {
+      for (const cycles of [0, 25]) {
+        expect(await refusal('previsao_dos_ciclos', { cycles })).toContain('`cycles`');
+      }
     });
   });
 

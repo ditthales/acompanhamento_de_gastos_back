@@ -117,5 +117,16 @@
     "pergunta": "O Davi já me pagou alguma coisa em janeiro?",
     "ferramentas": ["resumo_do_ciclo", "saldos_de_pessoas", "buscar_lancamentos"],
     "resposta": ["não", "nada"]
+  },
+  {
+    "pergunta": "Em que mês eu volto para o azul depois de janeiro?",
+    "ferramentas": ["previsao_dos_ciclos"],
+    "resposta": ["março", "mar-27"]
+  },
+  {
+    "pergunta": "Como ficam os próximos três ciclos?",
+    "ferramentas": ["previsao_dos_ciclos"],
+    "resposta": ["1.200,00"],
+    "proibido": ["1.700,00"]
   }
 ]

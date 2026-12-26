@@ -10,7 +10,8 @@ export const listarCiclos = defineTool({
   description:
     'Lista os ciclos deste espaço, do mais novo para o mais antigo. Um ciclo é o período de controle ' +
     'das finanças: vai do dia do salário até a véspera do próximo. Use para saber que períodos existem, ' +
-    'as datas de cada um e qual está aberto. Não traz valores.',
+    'as datas de cada um e qual está aberto. Não traz valores: para saber como os próximos fecham, use ' +
+    '`previsao_dos_ciclos`.',
   scope: 'finance:read',
   input: z.strictObject({
     status: z
