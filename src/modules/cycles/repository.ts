@@ -137,6 +137,7 @@ export interface CycleSummaryRow {
   projected_balance_cents: number;
   total_income_cents: number;
   total_expense_cents: number;
+  deferred_income_cents: number;
   budget_reserved_cents: number;
   pending_count: number;
   items_count: number;
@@ -155,11 +156,12 @@ export async function findCycleSummary(
     `SELECT COALESCE(s.pending_income_cents, 0)::int8    AS pending_income_cents,
             COALESCE(s.pending_expense_cents, 0)::int8   AS pending_expense_cents,
             COALESCE(s.projected_balance_cents, 0)::int8 AS projected_balance_cents,
-            k.total_income_cents, k.total_expense_cents, k.budget_reserved_cents, k.pending_count, k.items_count
+            k.income_cents - d.deferred_income_cents AS total_income_cents, k.total_expense_cents,
+            d.deferred_income_cents, k.budget_reserved_cents, k.pending_count, k.items_count
        FROM cycles c
        LEFT JOIN cycle_summary s ON s.workspace_id = c.workspace_id AND s.cycle_id = c.id
        CROSS JOIN LATERAL (
-         SELECT COALESCE(SUM(amount_cents) FILTER (WHERE type = 'income'), 0)::int8  AS total_income_cents,
+         SELECT COALESCE(SUM(amount_cents) FILTER (WHERE type = 'income'), 0)::int8  AS income_cents,
                 COALESCE(SUM(amount_cents) FILTER (WHERE type = 'expense'), 0)::int8 AS total_expense_cents,
                 COALESCE(SUM(amount_cents) FILTER (WHERE item_kind = 'budget'), 0)::int8 AS budget_reserved_cents,
                 (count(*) FILTER (WHERE NOT is_settled))::int                         AS pending_count,
@@ -167,6 +169,12 @@ export async function findCycleSummary(
            FROM cycle_checklist
           WHERE workspace_id = c.workspace_id AND cycle_id = c.id
        ) k
+       -- O item da pessoa vale tudo o que ela deve; o que passa do combinado é receita do próximo ciclo
+       CROSS JOIN LATERAL (
+         SELECT COALESCE(SUM(deferred_cents), 0)::int8 AS deferred_income_cents
+           FROM person_cycle_expected
+          WHERE workspace_id = c.workspace_id AND cycle_id = c.id
+       ) d
       WHERE c.workspace_id = $1 AND c.id = $2`,
     [workspaceId, cycleId],
   );
