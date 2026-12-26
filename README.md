@@ -88,6 +88,10 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   Responde sempre `204`, mesmo quando descarta (corpo acima de 8 KB, inválido, ou mais de 10 por
   minuto por IP). E-mail, token, valor em reais e query string que vierem no texto são trocados
   (`src/lib/scrub.ts`).
+- **Isolamento entre espaços (RLS)**: cada política compara `workspace_id` com `my_workspaces()`, a lista
+  de espaços do usuário, calculada uma vez por consulta (BE-160). Tabela nova usa a mesma forma: um
+  teste cobra. O JIT do PostgreSQL fica desligado nas conexões da API (`src/db/pool.ts`), porque
+  compilar as consultas levava mais tempo que rodá-las.
 - **Queda do banco** (BE-144): conexão que cai vira uma linha `warn` e o pool abre outra. Enquanto o
   banco está fora, as rotas respondem `500` e o `/health`, `503`.
 - **CORS**: só as origens de `CORS_ORIGINS`, com credenciais (cookie de refresh).
