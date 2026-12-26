@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { buildApp, type App } from '../../src/app.js';
 import { defineTool, runTool, type ToolSession } from '../../src/modules/mcp/tool.js';
+import { TOOLS } from '../../src/modules/mcp/tools/index.js';
 import type { WsCtx } from '../../src/plugins/workspace.js';
 import { login, testConfig } from '../helpers/app.js';
 import { asOwner, resetDb } from '../helpers/db.js';
@@ -73,7 +74,7 @@ describe('/mcp/workspaces/{id} (BE-163)', () => {
 
     const client = await connectAgent(app, ws.id, grant.token);
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(9);
+    expect(tools).toHaveLength(TOOLS.length);
     expect(tools.every((t) => t.annotations?.readOnlyHint === true)).toBe(true);
     expect(JSON.stringify(tools)).not.toContain('workspace_id');
 

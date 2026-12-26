@@ -1,6 +1,7 @@
 import { auth, type OAuthClientProvider, type OAuthTokens } from '@modelcontextprotocol/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { App } from '../../src/app.js';
+import { TOOLS } from '../../src/modules/mcp/tools/index.js';
 import { buildTestApp, login } from '../helpers/app.js';
 import { asOwner, resetDb } from '../helpers/db.js';
 import { makeUser, makeWorkspace } from '../helpers/factories.js';
@@ -131,7 +132,7 @@ describe('OAuth: tokens (BE-166)', () => {
     ).toBe('AUTHORIZED');
     const first = saved!.access_token;
     const client = await connectAgent(app, ws.id, first);
-    expect((await client.listTools()).tools).toHaveLength(9);
+    expect((await client.listTools()).tools).toHaveLength(TOOLS.length);
     await client.close();
 
     expect(await auth(provider, options)).toBe('AUTHORIZED');

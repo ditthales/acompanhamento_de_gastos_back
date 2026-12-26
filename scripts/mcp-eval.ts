@@ -36,8 +36,9 @@ if (!['localhost', '127.0.0.1'].includes(new URL(API).hostname)) {
 type Id = { id: string };
 
 /**
- * Uma conta nova com três ciclos (nov-26, dez-26 aberto e jan-27 planejado) e um pouco de tudo. O jan-27
- * fecha no vermelho e tem um valor combinado; o que é dele não muda as respostas dos outros dois.
+ * Uma conta nova com cinco ciclos (nov-26, dez-26 aberto e três planejados) e um pouco de tudo. O jan-27 e
+ * o fev-27 fecham no vermelho, e o jan-27 tem um valor combinado; o que é deles não muda as respostas
+ * dos outros dois.
  */
 async function seed(): Promise<{ url: string; token: string }> {
   let auth = '';
@@ -142,6 +143,12 @@ async function seed(): Promise<{ url: string; token: string }> {
   });
   await add(jan, 'Reforma', 560_000, '2027-01-10', { settled: false });
   await send('PUT', `{ws}/cycles/${jan}/people/${davi}/agreement`, { amount_cents: 100_000 });
+  // 5.000 + 2.200 do Davi, que ficaram de janeiro, − 7.500 − 250 − 650 = −1.200. Março: +4.100.
+  const feb = idOf(await cycle('fev-27', '2027-02-01', '2027-02-28', 'planned'));
+  await add(feb, 'Salário', 500_000, '2027-02-01', { type: 'income', settled: false });
+  await add(feb, 'Seguro do carro', 750_000, '2027-02-05', { settled: false });
+  const mar = idOf(await cycle('mar-27', '2027-03-01', '2027-03-31', 'planned'));
+  await add(mar, 'Salário', 500_000, '2027-03-01', { type: 'income', settled: false });
   await send('PUT', `{ws}/budgets/${market}`, { amount_cents: 60_000 });
   await send('PUT', `{ws}/budgets/${fun}`, { amount_cents: 5_000 });
   await post('{ws}/installment-plans', {

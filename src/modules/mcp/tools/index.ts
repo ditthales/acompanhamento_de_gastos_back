@@ -5,6 +5,7 @@ import { listarCadastros } from './listar-cadastros.js';
 import { listarCiclos } from './listar-ciclos.js';
 import { orcamentos } from './orcamentos.js';
 import { parcelamentos } from './parcelamentos.js';
+import { previsaoDosCiclos } from './previsao-dos-ciclos.js';
 import { reservas } from './reservas.js';
 import { resumoDoCiclo } from './resumo-do-ciclo.js';
 import { saldosDePessoas } from './saldos-de-pessoas.js';
@@ -12,6 +13,7 @@ import { saldosDePessoas } from './saldos-de-pessoas.js';
 /** Todas as ferramentas, na ordem em que o agente as vê. */
 export const TOOLS: readonly Tool[] = [
   resumoDoCiclo,
+  previsaoDosCiclos,
   buscarLancamentos,
   gastosPorCategoria,
   orcamentos,

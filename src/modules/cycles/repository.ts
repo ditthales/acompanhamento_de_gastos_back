@@ -144,16 +144,19 @@ export interface CycleSummaryRow {
 }
 
 /**
- * Resumo do ciclo (BE-058) a partir das views `cycle_summary` e `cycle_checklist`. `undefined` se o
- * ciclo não existe no workspace (as views não distinguem ciclo vazio de ciclo inexistente).
+ * Resumo de cada ciclo (BE-058) a partir das views `cycle_summary` e `cycle_checklist`, em qualquer
+ * ordem. Ciclo que não existe no workspace fica de fora (as views não o distinguem de um ciclo vazio).
  */
-export async function findCycleSummary(
+export async function findCycleSummaries(
   tx: Tx,
   workspaceId: string,
-  cycleId: string,
-): Promise<CycleSummaryRow | undefined> {
-  const { rows } = await tx.query<CycleSummaryRow>(
-    `SELECT COALESCE(s.pending_income_cents, 0)::int8    AS pending_income_cents,
+  cycleIds: string[],
+): Promise<(CycleSummaryRow & { cycle_id: string })[]> {
+  // Com igualdade, o Postgres filtra o ciclo já dentro das views; com `ANY`, calcula todos antes
+  const wanted = cycleIds.length === 1 ? 'c.id = ($2::uuid[])[1]' : 'c.id = ANY($2::uuid[])';
+  const { rows } = await tx.query<CycleSummaryRow & { cycle_id: string }>(
+    `SELECT c.id AS cycle_id,
+            COALESCE(s.pending_income_cents, 0)::int8    AS pending_income_cents,
             COALESCE(s.pending_expense_cents, 0)::int8   AS pending_expense_cents,
             COALESCE(s.projected_balance_cents, 0)::int8 AS projected_balance_cents,
             k.income_cents - d.deferred_income_cents AS total_income_cents, k.total_expense_cents,
@@ -175,10 +178,10 @@ export async function findCycleSummary(
            FROM person_cycle_expected
           WHERE workspace_id = c.workspace_id AND cycle_id = c.id
        ) d
-      WHERE c.workspace_id = $1 AND c.id = $2`,
-    [workspaceId, cycleId],
+      WHERE c.workspace_id = $1 AND ${wanted}`,
+    [workspaceId, cycleIds],
   );
-  return rows[0];
+  return rows;
 }
 
 /** Total de despesas de uma categoria no ciclo (BE-060). `category_id = null`: sem categoria. */

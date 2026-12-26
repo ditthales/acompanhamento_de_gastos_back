@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { getCycleChecklist, getCycleSummary } from '../../cycles/service.js';
-import { CycleOut, cycleOut } from '../lib/cycle.js';
+import { CycleOut, cycleOut, outlookFields, outlookOut } from '../lib/cycle.js';
 import {
   amount,
   cursorInput,
@@ -23,7 +23,8 @@ export const resumoDoCiclo = defineTool({
     'O saldo projetado de um ciclo, quanto falta pagar e receber e a lista do que está em aberto: ' +
     'faturas de cartão, contas, valores com pessoas, reservas e orçamentos. Use para "vou fechar no ' +
     'azul?", "vai sobrar dinheiro?", "quanto falta pagar este mês?" e "o que vence esta semana?". Para ' +
-    'dizer se sobra ou falta, a resposta é `projected_balance`.' +
+    'dizer se sobra ou falta, a resposta é `projected_balance`. Para comparar os próximos ciclos, use ' +
+    '`previsao_dos_ciclos`.' +
     USER_TEXT_WARNING,
   scope: 'finance:read',
   input: z.strictObject({
@@ -41,19 +42,9 @@ export const resumoDoCiclo = defineTool({
   output: z.object({
     cycle: CycleOut,
     summary: z.object({
-      projected_balance: amount(
-        'O resultado do ciclo, o mesmo "Saldo projetado" da tela: use este para dizer se vai sobrar ou ' +
-          'faltar. Negativo: falta dinheiro. É o que falta receber menos o que falta pagar, já só com o ' +
-          'combinado com cada pessoa. O que já entrou ou saiu não está nele.',
-      ),
-      pending_income: amount('Falta receber. De quem combinou um valor, só o combinado.'),
-      pending_expense: amount('Falta pagar, já com o reservado dos orçamentos.'),
+      ...outlookFields,
       received_income: amount('Já recebido.'),
       paid_expense: amount('Já pago.'),
-      deferred_income: amount(
-        'Ficou para o próximo ciclo por passar do combinado. Não foi recebido e não conta neste ciclo.',
-      ),
-      budget_reserved: amount('O que ainda se pode gastar dos orçamentos. Já está em falta pagar.'),
       total_income: amount(
         'Recebido mais a receber, para contexto. Não subtraia `total_expense` dele para saber o ' +
           'resultado: use `projected_balance`.',
@@ -101,13 +92,9 @@ export const resumoDoCiclo = defineTool({
     return {
       cycle: cycleOut(cycle),
       summary: {
-        projected_balance: money(s.projected_balance_cents),
-        pending_income: money(s.pending_income_cents),
-        pending_expense: money(s.pending_expense_cents),
+        ...outlookOut(s),
         received_income: money(s.total_income_cents - s.pending_income_cents),
         paid_expense: money(s.total_expense_cents - s.pending_expense_cents),
-        deferred_income: money(s.deferred_income_cents),
-        budget_reserved: money(s.budget_reserved_cents),
         total_income: money(s.total_income_cents),
         total_expense: money(s.total_expense_cents),
         pending_count: s.pending_count,
