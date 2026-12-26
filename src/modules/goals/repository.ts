@@ -273,6 +273,15 @@ export async function listMovements(
   return rows;
 }
 
+/** Quantos movimentos a reserva tem ao todo. */
+export async function countMovements(tx: Tx, workspaceId: string, goalId: string): Promise<number> {
+  const { rows } = await tx.query<{ n: number }>(
+    'SELECT count(*)::int AS n FROM goal_movements WHERE workspace_id = $1 AND goal_id = $2',
+    [workspaceId, goalId],
+  );
+  return rows[0]!.n;
+}
+
 /** Exclusão definitiva do movimento. */
 export async function deleteMovement(tx: Tx, workspaceId: string, id: string): Promise<void> {
   await tx.query('DELETE FROM goal_movements WHERE workspace_id = $1 AND id = $2', [

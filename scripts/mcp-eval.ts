@@ -126,6 +126,16 @@ async function seed(): Promise<{ url: string; token: string }> {
     category_id: fun,
     shares: [{ person_id: bia, amount_cents: 10_000 }],
   });
+  // Dividida e já paga pela Bia, em duas vezes: o que ela deve continua sendo só o jantar.
+  await add(dec, 'Farmácia', 8_000, '2026-12-07', {
+    shares: [{ person_id: bia, amount_cents: 4_000 }],
+  });
+  for (const [settled_on, amount_cents] of [
+    ['2026-12-08', 1_500],
+    ['2026-12-12', 2_500],
+  ] as const) {
+    await post('{ws}/settlements', { person_id: bia, cycle_id: dec, amount_cents, settled_on });
+  }
   await add(dec, 'Ingresso de cinema', 3_000, '2026-12-07', {
     account_id: null,
     category_id: fun,
@@ -158,10 +168,15 @@ async function seed(): Promise<{ url: string; token: string }> {
     installment_amount_cents: 25_000,
     first_reference_month: '2026-11-01',
   });
-  await post('{ws}/goals', {
+  const trip = await post('{ws}/goals', {
     name: 'Viagem',
     target_cents: 500_000,
-    initial_balance_cents: 150_000,
+    initial_balance_cents: 130_000,
+  });
+  await post(`{ws}/goals/${trip.id}/movements`, {
+    cycle_id: dec,
+    amount_cents: 20_000,
+    occurred_on: '2026-12-03',
   });
 
   // Só o cadastro: sem lançamento nos ciclos, não mudam os números das outras perguntas.

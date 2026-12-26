@@ -138,5 +138,15 @@
     "pergunta": "Quanto pago por mês de assinaturas?",
     "ferramentas": ["recorrentes"],
     "resposta": ["59,90"]
+  },
+  {
+    "pergunta": "Quando foi a última vez que a Bia me pagou?",
+    "ferramentas": ["acertos"],
+    "resposta": ["12/12", "12 de dezembro", "2026-12-12"]
+  },
+  {
+    "pergunta": "Quanto já guardei para a viagem este mês?",
+    "ferramentas": ["reservas"],
+    "resposta": ["200,00"]
   }
 ]

@@ -1,11 +1,14 @@
 import { z } from 'zod';
+import { countMovements, listMovements } from '../../goals/movements.js';
 import type { GoalBody } from '../../goals/schemas.js';
 import {
   amount,
   cursorInput,
+  dateCursor,
   isoDate,
   Money,
   money,
+  PAGE_SIZE,
   pageFields,
   paginate,
   USER_TEXT_WARNING,
@@ -19,11 +22,15 @@ export const reservas = defineTool({
   title: 'Reservas e metas',
   description:
     'Dinheiro guardado para um objetivo: quanto já tem, quanto falta, o aporte por ciclo e quando chega ' +
-    'ao alvo. Use para "quanto já juntei para a viagem?" e "quando completo a reserva de emergência?".' +
+    'ao alvo. Use para "quanto já juntei para a viagem?" e "quando completo a reserva de emergência?". ' +
+    'Com `goal`, traz também os aportes e as retiradas dela, para "quanto guardei em novembro?".' +
     USER_TEXT_WARNING,
   scope: 'finance:read',
   input: z.strictObject({
-    goal: z.string().optional().describe('Só esta reserva, pelo nome. Sem ele, todas as ativas.'),
+    goal: z
+      .string()
+      .optional()
+      .describe('Só esta reserva, pelo nome, com `movements`. Sem ele, todas as ativas.'),
     cursor: cursorInput,
   }),
   output: z.object({
@@ -48,16 +55,48 @@ export const reservas = defineTool({
         is_archived: z.boolean(),
       }),
     ),
+    movements: z
+      .array(
+        z.object({
+          type: z
+            .enum(['deposit', 'withdrawal'])
+            .describe('`deposit`: guardei. `withdrawal`: tirei.'),
+          amount: amount('Sempre positivo.'),
+          occurred_on: isoDate,
+          user_text: userText({ notes: z.string().nullable() }),
+        }),
+      )
+      .optional()
+      .describe(
+        'Aportes e retiradas, do mais recente para o mais antigo. Só com `goal`, e aí `total_items` e ' +
+          '`next_cursor` são deles. O saldo inicial da reserva não é um aporte.',
+      ),
     ...pageFields,
   }),
   async run(ctx, { goal, cursor }) {
+    const { tx, ws } = ctx;
     const goals = await allGoals(ctx);
-    const wanted =
-      goal === undefined
-        ? goals.filter((g) => g.archived_at === null)
-        : [pickNamed('a reserva', goal, goals)];
-    const { page, paging } = paginate(wanted, cursor);
-    return { goals: page.map(toGoalOut), ...paging };
+    if (goal === undefined) {
+      const active = goals.filter((g) => g.archived_at === null);
+      const { page, paging } = paginate(active, cursor);
+      return { goals: page.map(toGoalOut), ...paging };
+    }
+    const wanted = pickNamed('a reserva', goal, goals);
+    const found = await listMovements(tx, ws.id, wanted.id, {
+      ...dateCursor(cursor),
+      limit: PAGE_SIZE,
+    });
+    return {
+      goals: [toGoalOut(wanted)],
+      movements: found.items.map((m) => ({
+        type: m.amount_cents > 0 ? ('deposit' as const) : ('withdrawal' as const),
+        amount: money(Math.abs(m.amount_cents)),
+        occurred_on: m.occurred_on,
+        user_text: { notes: m.notes },
+      })),
+      total_items: await countMovements(tx, ws.id, wanted.id),
+      next_cursor: found.next_cursor,
+    };
   },
 });
 

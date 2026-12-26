@@ -176,6 +176,22 @@ export async function listSettlementRows(
   return rows;
 }
 
+/** Quantos acertos os mesmos filtros trazem ao todo. */
+export async function countSettlementRows(
+  tx: Tx,
+  workspaceId: string,
+  filters: { personId: string | undefined; cycleId: string | undefined },
+): Promise<number> {
+  const { rows } = await tx.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM settlements
+      WHERE workspace_id = $1
+        AND ($2::uuid IS NULL OR person_id = $2::uuid)
+        AND ($3::uuid IS NULL OR cycle_id = $3::uuid)`,
+    [workspaceId, filters.personId ?? null, filters.cycleId ?? null],
+  );
+  return rows[0]!.n;
+}
+
 /** `DELETE {ws}/settlements/{id}` (BE-102): exclusão definitiva (a tabela não tem `deleted_at`). */
 export async function deleteSettlement(tx: Tx, workspaceId: string, id: string): Promise<void> {
   await tx.query(`DELETE FROM settlements WHERE workspace_id = $1 AND id = $2`, [workspaceId, id]);

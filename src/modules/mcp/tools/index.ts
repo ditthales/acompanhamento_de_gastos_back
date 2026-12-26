@@ -1,4 +1,5 @@
 import type { Tool } from '../tool.js';
+import { acertos } from './acertos.js';
 import { buscarLancamentos } from './buscar-lancamentos.js';
 import { gastosPorCategoria } from './gastos-por-categoria.js';
 import { listarCadastros } from './listar-cadastros.js';
@@ -21,6 +22,7 @@ export const TOOLS: readonly Tool[] = [
   recorrentes,
   parcelamentos,
   saldosDePessoas,
+  acertos,
   reservas,
   listarCiclos,
   listarCadastros,
