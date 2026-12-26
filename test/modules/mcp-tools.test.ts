@@ -8,6 +8,8 @@ import {
   makeAccount,
   makeCategory,
   makeCycle,
+  makeGoal,
+  makeGoalMovement,
   makePerson,
   makeSplitRule,
   makeTransaction,
@@ -341,6 +343,8 @@ describe('ferramentas de leitura dos agentes (BE-164)', () => {
       'buscar_lancamentos',
       'parcelamentos',
       'saldos_de_pessoas',
+      'recorrentes',
+      'acertos',
       'reservas',
     ]) {
       expect((await ask(name)).isError, name).toBe(false);
@@ -348,10 +352,32 @@ describe('ferramentas de leitura dos agentes (BE-164)', () => {
     await agent.close();
   });
 
+  /** Um espaço vazio, com a API e um agente nele. */
+  const openSpace = async (name: string) => {
+    const space = await makeWorkspace(owner, name);
+    const { token } = await agentToken(app, owner, space.id);
+    const agent = await connectAgent(app, space.id, token);
+    const send = async (method: 'GET' | 'POST' | 'PUT', path: string, payload?: object) => {
+      const res = await app.inject({
+        method,
+        url: `/v1/workspaces/${space.id}/${path}`,
+        headers: await login(owner),
+        ...(payload && { payload }),
+      });
+      expect(res.statusCode, res.body).toBeLessThan(300);
+      return res.json<Json>();
+    };
+    const ask = async (tool: string, args: Json = {}): Promise<Json> => {
+      const res = await agent.callTool({ name: tool, arguments: args });
+      expect(res.isError ?? false, JSON.stringify(res.content)).toBe(false);
+      return res.structuredContent as Json;
+    };
+    return { agent, space, send, ask };
+  };
+
   /** Espaço em que a Bia deve 3.000 em jan-27 e 200 em fev-27, ainda sem combinar. */
   const agreed = async () => {
-    const space = await makeWorkspace(owner, 'Combinado');
-    const agent = await connectAgent(app, space.id, (await agentToken(app, owner, space.id)).token);
+    const { agent, space, send, ask } = await openSpace('Combinado');
     const jan = await makeCycle(space, {
       label: 'jan-27',
       start_date: '2027-01-01',
@@ -374,20 +400,6 @@ describe('ferramentas de leitura dos agentes (BE-164)', () => {
     await add(jan, 'expense', 650_000);
     await add(jan, 'expense', 50_000, 'settled_at = now()');
     await add(feb, 'income', 20_000, withBia);
-    const send = async (method: 'PUT' | 'POST', path: string, payload: object) => {
-      const res = await app.inject({
-        method,
-        url: `/v1/workspaces/${space.id}/${path}`,
-        headers: await login(owner),
-        payload,
-      });
-      expect(res.statusCode, res.body).toBeLessThan(300);
-    };
-    const ask = async (name: string, args: Json = {}): Promise<Json> => {
-      const res = await agent.callTool({ name, arguments: args });
-      expect(res.isError ?? false, JSON.stringify(res.content)).toBe(false);
-      return res.structuredContent as Json;
-    };
     const itemOfBia = async (args: Json = {}) =>
       (await ask('resumo_do_ciclo', { items: 'all', ...args })).items.find(
         (i: Json) => i.user_text.label === 'Bia',
@@ -508,24 +520,7 @@ describe('ferramentas de leitura dos agentes (BE-164)', () => {
 
   describe('recorrentes (BE-189)', () => {
     it('itens e totais da API, e a minha parte igual à do lançamento gerado', async () => {
-      const space = await makeWorkspace(owner, 'Fixas');
-      const { token } = await agentToken(app, owner, space.id);
-      const agent = await connectAgent(app, space.id, token);
-      const send = async (method: 'GET' | 'POST', path: string, payload?: object) => {
-        const res = await app.inject({
-          method,
-          url: `/v1/workspaces/${space.id}/${path}`,
-          headers: await login(owner),
-          ...(payload && { payload }),
-        });
-        expect(res.statusCode, res.body).toBeLessThan(300);
-        return res.json<Json>();
-      };
-      const ask = async (name: string, args: Json = {}): Promise<Json> => {
-        const res = await agent.callTool({ name, arguments: args });
-        expect(res.isError ?? false, JSON.stringify(res.content)).toBe(false);
-        return res.structuredContent as Json;
-      };
+      const { agent, space, send, ask } = await openSpace('Fixas');
       const cycle = await makeCycle(space, {
         start_date: '2027-01-01',
         end_date: '2027-01-31',
@@ -612,6 +607,155 @@ describe('ferramentas de leitura dos agentes (BE-164)', () => {
         is_active_now: false,
       });
       await agent.close();
+    });
+  });
+
+  describe('acertos, histórico das reservas e situação da fatura (BE-190)', () => {
+    const january = (space: { id: string }) =>
+      makeCycle(space, { start_date: '2027-01-01', end_date: '2027-01-31', status: 'open' });
+
+    /** Todas as páginas de uma ferramenta, com o campo `field` de cada uma. */
+    const pages = async (
+      ask: (tool: string, args: Json) => Promise<Json>,
+      tool: string,
+      args: Json,
+      field: string,
+    ) => {
+      const found: Json[] = [];
+      let cursor: string | null = null;
+      do {
+        const page = await ask(tool, { ...args, ...(cursor && { cursor }) });
+        expect(page[field].length).toBeLessThanOrEqual(50);
+        found.push(...page[field]);
+        cursor = page.next_cursor;
+        if (!cursor) expect(page.total_items).toBe(found.length);
+      } while (cursor);
+      return found;
+    };
+
+    it('acertos: iguais aos da API, em páginas, por pessoa e por ciclo', async () => {
+      const { agent, space, send, ask } = await openSpace('Acertos');
+      const jan = await january(space);
+      const feb = await makeCycle(space, {
+        label: 'fev-27',
+        start_date: '2027-02-01',
+        end_date: '2027-02-28',
+      });
+      const bia = await makePerson(space, { name: 'Bia' });
+      const caio = await makePerson(space, { name: 'Caio' });
+      const account = await makeAccount(space, { name: 'Conta' });
+      const pay = (person_id: string, cycle_id: string, amount_cents: number, more: Json = {}) =>
+        send('POST', 'settlements', { person_id, cycle_id, amount_cents, ...more });
+      for (let i = 0; i < 52; i++)
+        await pay(bia.id, jan.id, 1_000 + i, { settled_on: '2027-01-05' });
+      await pay(bia.id, jan.id, 60_000, {
+        settled_on: '2027-01-20',
+        account_id: account.id,
+        notes: ATTACK,
+      });
+      await pay(caio.id, feb.id, -3_000, { settled_on: '2027-02-03' });
+
+      const all = await pages(ask, 'acertos', {}, 'items');
+      const { items } = await send('GET', 'settlements');
+      expect(all).toHaveLength(54);
+      expect(all.map((i) => [i.person, i.settled_on, i.amount.cents])).toEqual(
+        items.map((i: Json) => [i.person_name, i.settled_on, Math.abs(i.amount_cents)]),
+      );
+      expect(all[0]).toMatchObject({
+        person: 'Caio',
+        direction: 'i_paid_them',
+        amount: { cents: 3_000 },
+        cycle: 'fev-27',
+        account: null,
+      });
+
+      const fromBia = await ask('acertos', { person: 'bia' });
+      expect(fromBia.total_items).toBe(53);
+      expect(fromBia.items[0]).toMatchObject({
+        direction: 'they_paid_me',
+        settled_on: '2027-01-20',
+        account: 'Conta',
+        user_text: { notes: ATTACK },
+      });
+      expect((await ask('acertos', { cycle: 'fev-27' })).total_items).toBe(1);
+      await agent.close();
+    });
+
+    it('reservas: aportes e retiradas de uma só, em páginas', async () => {
+      const { agent, space, send, ask } = await openSpace('Reservas');
+      const jan = await january(space);
+      const trip = await makeGoal(space, { name: 'Viagem', initial_balance_cents: 10_000 });
+      await makeGoal(space, { name: 'Carro' });
+      for (let i = 0; i < 51; i++) await makeGoalMovement(space, trip, jan, 100 + i);
+      await send('POST', `goals/${trip.id}/movements`, {
+        amount_cents: -2_000,
+        occurred_on: '2027-01-15',
+        notes: 'Passagem',
+      });
+
+      const all = await pages(ask, 'reservas', { goal: 'viagem' }, 'movements');
+      const { items } = await send('GET', `goals/${trip.id}/movements`);
+      expect(all.map((m) => [m.occurred_on, m.amount.cents])).toEqual(
+        items.map((m: Json) => [m.occurred_on, Math.abs(m.amount_cents)]),
+      );
+      expect(all).toHaveLength(52);
+      expect(all[0]).toEqual({
+        type: 'withdrawal',
+        amount: { cents: 2_000, text: 'R$ 20,00' },
+        occurred_on: '2027-01-15',
+        user_text: { notes: 'Passagem' },
+      });
+      expect(all[1]).toMatchObject({ type: 'deposit' });
+
+      const list = await ask('reservas');
+      expect(list).toMatchObject({ total_items: 2 });
+      expect(list).not.toHaveProperty('movements');
+      await agent.close();
+    });
+
+    it('fatura paga em parte: situação e o que falta', async () => {
+      const { agent, space, send, ask } = await openSpace('Fatura');
+      const jan = await january(space);
+      const card = await makeAccount(space, { name: 'Cartão', kind: 'credit_card' });
+      await send('POST', 'transactions', {
+        type: 'expense',
+        cycle_id: jan.id,
+        account_id: card.id,
+        description: 'Compra',
+        amount_cents: 50_000,
+        occurred_on: '2027-01-03',
+      });
+      const statement = async () =>
+        (await ask('resumo_do_ciclo', { items: 'all' })).items.find(
+          (i: Json) => i.kind === 'statement',
+        );
+      expect(await statement()).toMatchObject({
+        statement_status: 'open',
+        carried_in: { cents: 0 },
+        carried_out: { cents: 0 },
+      });
+
+      const { expenses } = await send('GET', `cycles/${jan.id}/checklist`);
+      const settle = (settled_amount_cents: number) =>
+        send('POST', `statements/${expenses[0].item_id}/settle`, { settled_amount_cents });
+      await settle(20_000);
+      expect(await statement()).toMatchObject({
+        statement_status: 'partial',
+        amount: { cents: 50_000 },
+        pending: { cents: 30_000 },
+      });
+      await settle(50_000);
+      expect(await statement()).toMatchObject({ statement_status: 'paid', pending: { cents: 0 } });
+      await agent.close();
+    });
+
+    it('cursor de outra ferramenta: diz de onde tirar o certo', async () => {
+      expect(await refusal('acertos', { cursor: '50' })).toContain('`next_cursor`');
+      expect(await refusal('reservas', { goal: 'viagem', cursor: '50' })).toContain(
+        '`next_cursor`',
+      );
+      const { next_cursor } = await call('buscar_lancamentos', { text: 'pao' });
+      expect(await refusal('reservas', { cursor: next_cursor })).toContain('`next_cursor`');
     });
   });
 

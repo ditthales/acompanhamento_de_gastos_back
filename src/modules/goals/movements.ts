@@ -6,6 +6,7 @@ import { assertCycleWritable } from '../cycles/guard.js';
 import { findCycleContaining } from '../cycles/repository.js';
 import { todayForUser } from '../settlements/repository.js';
 import {
+  countMovements as countMovementRows,
   deleteMovement as deleteMovementRow,
   findGoal,
   findGoalForUpdate,
@@ -108,6 +109,10 @@ export async function listMovements(
         : null,
   };
 }
+
+/** Quantos aportes e retiradas a reserva tem, em todas as páginas. */
+export const countMovements = (tx: Tx, workspaceId: string, goalId: string): Promise<number> =>
+  countMovementRows(tx, workspaceId, goalId);
 
 /**
  * `DELETE {ws}/goal-movements/{id}`: apaga de vez um movimento lançado errado, também de reserva

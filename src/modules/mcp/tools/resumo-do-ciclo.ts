@@ -75,6 +75,19 @@ export const resumoDoCiclo = defineTool({
         deferred: amount(
           'Passa do combinado e fica para o próximo ciclo; não foi recebido. Só em `receivable`.',
         ).optional(),
+        statement_status: z
+          .enum(['open', 'partial', 'paid'])
+          .optional()
+          .describe(
+            '`open`: nada pago. `partial`: paga em parte, falta `pending`. `paid`: quitada. Só em ' +
+              '`statement`.',
+          ),
+        carried_in: amount(
+          'Resto da fatura anterior, já somado em `amount`. Só em `statement`.',
+        ).optional(),
+        carried_out: amount(
+          'Resto que passou para a fatura seguinte quando o ciclo fechou. Só em `statement`.',
+        ).optional(),
         is_settled: z.boolean(),
       }),
     ),
@@ -111,6 +124,11 @@ export const resumoDoCiclo = defineTool({
           agreed: item.agreed_cents === null ? null : money(item.agreed_cents),
           received: money(item.received_cents),
           deferred: money(item.deferred_cents),
+        }),
+        ...(item.item_kind === 'statement' && {
+          statement_status: item.status,
+          carried_in: money(item.carried_in_cents),
+          carried_out: money(item.carried_out_cents),
         }),
         is_settled: item.is_settled,
       })),

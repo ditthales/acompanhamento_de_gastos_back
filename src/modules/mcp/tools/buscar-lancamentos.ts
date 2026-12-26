@@ -1,11 +1,10 @@
 import { z } from 'zod';
-import { decodeCursor } from '../../../lib/cursor.js';
 import { listTransactions } from '../../transactions/service.js';
 import {
   amount,
   cursorInput,
   cycleInput,
-  invalidCursor,
+  dateCursor,
   isoDate,
   money,
   PAGE_SIZE,
@@ -99,13 +98,7 @@ export const buscarLancamentos = defineTool({
   }),
   async run(ctx, input) {
     const { tx, ws } = ctx;
-    if (input.cursor !== undefined) {
-      try {
-        decodeCursor(input.cursor);
-      } catch {
-        throw invalidCursor();
-      }
-    }
+    const cursor = dateCursor(input.cursor);
     const categories = await categoriesById(ctx);
     const accounts = await accountsById(ctx);
     const people = await peopleById(ctx);
@@ -138,7 +131,7 @@ export const buscarLancamentos = defineTool({
       ...(input.type ? { type: input.type } : {}),
       ...(input.from === undefined ? {} : { from: input.from }),
       ...(input.to === undefined ? {} : { to: input.to }),
-      ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
+      ...cursor,
     });
 
     const personName = (id: string | null) => (id ? (people.get(id)?.name ?? null) : null);

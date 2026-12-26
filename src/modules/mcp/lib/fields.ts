@@ -1,5 +1,6 @@
 // Os formatos que se repetem na entrada e na saída das ferramentas.
 import { z } from 'zod';
+import { decodeCursor } from '../../../lib/cursor.js';
 import { ApiError } from '../../../lib/errors.js';
 
 const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -55,12 +56,23 @@ export const pageFields = {
     .describe('Há mais itens: chame de novo com este `cursor`. `null`: acabou.'),
 };
 
-export const invalidCursor = () =>
+const invalidCursor = () =>
   new ApiError(
     400,
     'VALIDATION_ERROR',
     'O `cursor` não vale. Use o `next_cursor` da resposta anterior ou chame sem ele.',
   );
+
+/** O cursor das listas que o serviço pagina por data, já conferido e pronto para a query dele. */
+export function dateCursor(cursor: string | undefined): { cursor?: string } {
+  if (cursor === undefined) return {};
+  try {
+    decodeCursor(cursor);
+  } catch {
+    throw invalidCursor();
+  }
+  return { cursor };
+}
 
 /** Uma página de uma lista que o serviço devolve inteira. O cursor é a posição na lista. */
 export function paginate<T>(items: T[], cursor: string | undefined) {
