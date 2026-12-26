@@ -107,10 +107,14 @@ describe('receitas e despesas com uma pessoa entram na conta dela (BE-168)', () 
     const list = (await call(s, 'GET', `/cycles/${cycle.id}/checklist`)).json<Checklist>();
     const sum = (items: Item[], k: 'amount_cents' | 'pending_cents') =>
       items.reduce((n, i) => n + i[k], 0);
-    expect((await call(s, 'GET', `/cycles/${cycle.id}/summary`)).json()).toMatchObject({
+    const summary = (await call(s, 'GET', `/cycles/${cycle.id}/summary`)).json<{
+      deferred_income_cents: number;
+    }>();
+    expect(summary).toMatchObject({
       pending_income_cents: sum(list.incomes, 'pending_cents'),
       pending_expense_cents: sum(list.expenses, 'pending_cents'),
-      total_income_cents: sum(list.incomes, 'amount_cents'),
+      // O item vale tudo o que ela deve; o que passa do combinado não é receita deste ciclo (D-031).
+      total_income_cents: sum(list.incomes, 'amount_cents') - summary.deferred_income_cents,
       total_expense_cents: sum(list.expenses, 'amount_cents'),
     });
     return list;

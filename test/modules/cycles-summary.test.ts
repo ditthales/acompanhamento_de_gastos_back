@@ -19,6 +19,7 @@ interface Summary {
   projected_balance_cents: number;
   total_income_cents: number;
   total_expense_cents: number;
+  deferred_income_cents: number;
   pending_count: number;
   items_count: number;
 }
@@ -90,6 +91,7 @@ describe('GET {ws}/cycles/{id}/summary (BE-058)', () => {
       projected_balance_cents: 0,
       total_income_cents: 0,
       total_expense_cents: 0,
+      deferred_income_cents: 0,
       budget_reserved_cents: 0,
       pending_count: 0,
       items_count: 0,
@@ -109,6 +111,7 @@ describe('GET {ws}/cycles/{id}/summary (BE-058)', () => {
       projected_balance_cents: 858765,
       total_income_cents: 900000,
       total_expense_cents: 106235,
+      deferred_income_cents: 0,
       budget_reserved_cents: 0,
       pending_count: 2,
       items_count: 3,

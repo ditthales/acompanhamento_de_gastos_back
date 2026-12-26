@@ -399,6 +399,14 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   clientes com segredo, a biblioteca volta à mesa antes de crescer isto. Muda BE-165 e BE-166. Migrações
   `037` e `038`.
 
+- **D-031 · O total de receitas do ciclo conta só o combinado (BE-186).** `total_income_cents` somava tudo
+  o que a pessoa devia no ciclo, inclusive o que passava do combinado e já contava como previsto no ciclo
+  seguinte: o mesmo dinheiro em dois totais, e receitas menos despesas davam um saldo melhor que o real.
+  Agora conta o que ela já pagou mais o que falta do combinado, e o resto vem em `deferred_income_cents`.
+  Por isso `total_income_cents − pending_income_cents` é sempre o que já entrou. O saldo projetado, o que
+  falta receber e o item da pessoa no checklist não mudam. Muda BE-058. Sem migração. Código:
+  `findCycleSummary` em `src/modules/cycles/repository.ts`.
+
 ## Produção
 
 O passo a passo do servidor está em [`deploy/README.md`](deploy/README.md) (M10).
