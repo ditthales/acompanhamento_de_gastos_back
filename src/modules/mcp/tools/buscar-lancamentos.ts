@@ -92,6 +92,7 @@ export const buscarLancamentos = defineTool({
           .array(z.object({ person: z.string(), amount: amount('A parte dela.') }))
           .describe('Com quem foi dividido.'),
         installment: z.string().nullable().describe('`3 de 12`, se for parcela.'),
+        is_recurring: z.boolean().describe('Veio de um recorrente (`recorrentes`).'),
       }),
     ),
     ...pageFields,
@@ -176,6 +177,7 @@ export const buscarLancamentos = defineTool({
           t.installment_number !== null && t.installments_count !== null
             ? `${t.installment_number} de ${t.installments_count}`
             : null,
+        is_recurring: t.recurring_template_id !== null,
       })),
       total_items: found.totals.count,
       next_cursor: found.next_cursor,

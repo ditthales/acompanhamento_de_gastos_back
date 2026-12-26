@@ -164,6 +164,21 @@ async function seed(): Promise<{ url: string; token: string }> {
     initial_balance_cents: 150_000,
   });
 
+  // Só o cadastro: sem lançamento nos ciclos, não mudam os números das outras perguntas.
+  const monthly = (description: string, amount_cents: number) =>
+    post('{ws}/recurring-templates', {
+      type: 'expense',
+      description,
+      amount_cents,
+      account_id: checking,
+      day_of_month: 10,
+      starts_on_month: '2026-12-01',
+      apply_to_open_cycles: false,
+    });
+  await monthly('Internet de casa', 11_000);
+  await monthly('Assinatura de filmes', 3_990);
+  await monthly('Assinatura de música', 2_000);
+
   const { token } = await post<{ token: string }>('{ws}/agent-grants', { name: 'Avaliação' });
   return { url: `${API}/mcp/workspaces/${ws}`, token };
 }
