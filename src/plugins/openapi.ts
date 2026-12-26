@@ -28,6 +28,7 @@ export const OPENAPI_TAGS = [
   { name: 'recurring', description: 'Recorrentes' },
   { name: 'settlements', description: 'Acertos e saldos' },
   { name: 'goals', description: 'Metas e reservas' },
+  { name: 'reports', description: 'Relatórios' },
 ] as const;
 
 export type OpenApiTag = (typeof OPENAPI_TAGS)[number]['name'];

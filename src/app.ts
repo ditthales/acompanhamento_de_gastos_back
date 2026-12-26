@@ -23,6 +23,7 @@ import { installmentRoutes } from './modules/installments/routes.js';
 import { meRoutes } from './modules/me/routes.js';
 import { peopleRoutes } from './modules/people/routes.js';
 import { recurringRoutes } from './modules/recurring/routes.js';
+import { reportRoutes } from './modules/reports/routes.js';
 import { settlementRoutes } from './modules/settlements/routes.js';
 import { splitRuleRoutes } from './modules/split-rules/routes.js';
 import { transactionRoutes } from './modules/transactions/routes.js';
@@ -142,6 +143,9 @@ export async function buildApp(config: Config, options: BuildAppOptions = {}) {
 
   // BE-124: {ws}/goals e {ws}/goal-movements.
   await app.register(goalRoutes);
+
+  // BE-161: {ws}/reports.
+  await app.register(reportRoutes);
 
   // Rotas de /v1 (BE-022 em diante) são registradas aqui pelas próximas issues.
 
