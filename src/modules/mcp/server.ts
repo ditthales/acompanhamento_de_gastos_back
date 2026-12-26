@@ -1,4 +1,5 @@
 import { McpServer } from '@modelcontextprotocol/server';
+import type { z } from 'zod';
 import { APP_VERSION } from '../../lib/version.js';
 import { runTool, type ToolSession } from './tool.js';
 import { TOOLS } from './tools/index.js';
@@ -22,7 +23,7 @@ export function createMcpServer(session: ToolSession): McpServer {
       {
         title: tool.title,
         description: tool.description,
-        inputSchema: tool.input,
+        inputSchema: unchecked(tool.input),
         outputSchema: tool.output,
         annotations: { readOnlyHint: tool.scope === 'finance:read', openWorldHint: false },
       },
@@ -40,3 +41,8 @@ export function createMcpServer(session: ToolSession): McpServer {
   }
   return server;
 }
+
+/** O schema como o agente o vê, sem conferir nada: `runTool` confere e responde em português. */
+const unchecked = (schema: z.ZodObject) => ({
+  '~standard': { ...schema['~standard'], validate: (value: unknown) => ({ value }) },
+});

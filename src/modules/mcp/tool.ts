@@ -1,5 +1,5 @@
 import type { FastifyBaseLogger } from 'fastify';
-import type { z } from 'zod';
+import { z } from 'zod';
 import type { Tx } from '../../db/tx.js';
 import { ApiError, MESSAGES } from '../../lib/errors.js';
 import { runInWorkspace, type WsCtx } from '../../plugins/workspace.js';
@@ -25,6 +25,9 @@ export interface Tool<I extends z.ZodObject = z.ZodObject, O extends z.ZodObject
 export const defineTool = <I extends z.ZodObject, O extends z.ZodObject>(tool: Tool<I, O>): Tool =>
   tool;
 
+/** Os erros de validação em português. O resto da API os dá em inglês, para o frontend traduzir. */
+const PT_ERRORS = z.locales.pt().localeError;
+
 /** Quem está chamando e onde anotar como terminou (a rota escreve a linha de log). */
 export interface ToolSession {
   agent: ActiveGrant;
@@ -37,15 +40,25 @@ export interface ToolSession {
  * Roda uma ferramenta numa transação da pessoa que autorizou o agente, com o RLS e o papel dela. As de
  * leitura rodam em transação só de leitura: uma gravação por engano falha no banco.
  *
+ * Os argumentos são conferidos aqui, e não pelo SDK, para o erro dizer em português o que corrigir.
+ *
  * Passou do tempo: o agente recebe o erro na hora, e a transação para na consulta seguinte.
  */
 export async function runTool(
   tool: Tool,
   session: ToolSession,
-  input: Record<string, unknown>,
+  input: unknown,
   timeoutMs = TOOL_TIMEOUT_MS,
 ): Promise<{ data: Record<string, unknown> } | { error: string }> {
   const readOnly = tool.scope === 'finance:read';
+  const args = tool.input.safeParse(input ?? {}, { error: PT_ERRORS });
+  if (!args.success) {
+    session.result = 'VALIDATION_ERROR';
+    const problems = args.error.issues.map(({ path, message }) =>
+      path.length > 0 ? `\`${path.join('.')}\`: ${message}` : message,
+    );
+    return { error: `Corrija os argumentos. ${problems.join('. ')}.` };
+  }
   const expired = AbortSignal.timeout(timeoutMs);
   const timeout = new Promise<never>((_resolve, reject) => {
     expired.addEventListener('abort', () => reject(new ApiError(503, 'TIMEOUT')));
@@ -57,7 +70,7 @@ export async function runTool(
       minRole: readOnly ? 'viewer' : 'editor',
       readOnly,
     },
-    (ctx) => tool.run({ ...ctx, tx: stopWhen(expired, ctx.tx) }, input),
+    (ctx) => tool.run({ ...ctx, tx: stopWhen(expired, ctx.tx) }, args.data),
   );
   try {
     const data = await Promise.race([work, timeout]);

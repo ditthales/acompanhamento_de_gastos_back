@@ -73,14 +73,14 @@ describe('/mcp/workspaces/{id} (BE-163)', () => {
 
     const client = await connectAgent(app, ws.id, grant.token);
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name)).toEqual(['listar_ciclos']);
-    expect(tools[0]!.annotations?.readOnlyHint).toBe(true);
+    expect(tools).toHaveLength(9);
+    expect(tools.every((t) => t.annotations?.readOnlyHint === true)).toBe(true);
     expect(JSON.stringify(tools)).not.toContain('workspace_id');
 
     const res = await client.callTool({ name: 'listar_ciclos', arguments: { status: 'open' } });
     expect(res.isError ?? false).toBe(false);
     expect(res.structuredContent).toMatchObject({
-      cycles: [{ id: dez.id, label: 'dez-26', status: 'open' }],
+      cycles: [{ id: dez.id, name: 'dez-26', status: 'open' }],
     });
     expect(res.content).toEqual([{ type: 'text', text: JSON.stringify(res.structuredContent) }]);
     await client.close();
@@ -207,7 +207,7 @@ describe('/mcp/workspaces/{id} (BE-163)', () => {
       .map((l) => JSON.parse(l) as Record<string, unknown>);
     expect(lines.filter((l) => l.msg === 'ferramenta de agente')).toMatchObject([
       { grant_id: grant.id, tool: 'listar_ciclos', ms: expect.any(Number) as number, result: 'ok' },
-      { grant_id: grant.id, tool: 'listar_ciclos', result: 'refused' },
+      { grant_id: grant.id, tool: 'listar_ciclos', result: 'VALIDATION_ERROR' },
       { grant_id: grant.id, tool: 'desconhecida', result: 'refused' },
     ]);
     expect(raw).not.toContain('secreto');
