@@ -64,10 +64,14 @@ export async function withWorkspace<T>(
     throw new Error(`Rota ${req.routeOptions.url} sem :workspaceId (BE-007)`);
   }
 
-  return runInWorkspace({ userId: req.user.id, workspaceId, minRole, ...options }, (ctx) => {
-    req.workspace = ctx.ws;
-    return fn(ctx);
-  });
+  const origin = { requestId: req.id };
+  return runInWorkspace(
+    { userId: req.user.id, workspaceId, minRole, origin, ...options },
+    (ctx) => {
+      req.workspace = ctx.ws;
+      return fn(ctx);
+    },
+  );
 }
 
 /**

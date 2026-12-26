@@ -37,7 +37,7 @@ export const mcpRoutes: FastifyPluginCallback = (app, _opts, done) => {
         throw new ApiError(400, 'VALIDATION_ERROR', undefined, [{ issue: 'batch_not_supported' }]);
       }
 
-      const session: ToolSession = { agent: req.agent, log: req.log };
+      const session: ToolSession = { agent: req.agent, log: req.log, requestId: req.id };
       const handler = createMcpHandler(() => createMcpServer(session), {
         responseMode: 'json',
         // Sem canais abertos: nada muda no meio da conexão para o servidor avisar.

@@ -356,6 +356,7 @@ Todo dia às 4h30, se o backup do dia terminou bem, o servidor apaga de vez:
 | Convites vencidos ou usados                               | 90 dias   |
 | Lançamentos excluídos, menos os gerados por um recorrente | 90 dias   |
 | Parcelamentos excluídos, com as parcelas                  | 90 dias   |
+| Histórico de alterações                                   | 24 meses  |
 
 As cópias do backup ainda guardam esses dados até elas mesmas vencerem (seção 4).
 

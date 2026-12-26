@@ -32,6 +32,7 @@ const PT_ERRORS = z.locales.pt().localeError;
 export interface ToolSession {
   agent: ActiveGrant;
   log: FastifyBaseLogger;
+  requestId: string;
   /** `ok` ou o `code` do erro. Fica vazio se a chamada foi recusada antes de chegar à ferramenta. */
   result?: string;
 }
@@ -69,6 +70,7 @@ export async function runTool(
       workspaceId: session.agent.workspace_id,
       minRole: readOnly ? 'viewer' : 'editor',
       readOnly,
+      origin: { requestId: session.requestId, grantId: session.agent.id },
     },
     (ctx) => tool.run({ ...ctx, tx: stopWhen(expired, ctx.tx) }, args.data),
   );

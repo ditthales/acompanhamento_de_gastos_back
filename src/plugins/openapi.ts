@@ -30,6 +30,7 @@ export const OPENAPI_TAGS = [
   { name: 'goals', description: 'Metas e reservas' },
   { name: 'reports', description: 'Relatórios' },
   { name: 'agents', description: 'Agentes de IA' },
+  { name: 'audit', description: 'Histórico de alterações' },
 ] as const;
 
 export type OpenApiTag = (typeof OPENAPI_TAGS)[number]['name'];

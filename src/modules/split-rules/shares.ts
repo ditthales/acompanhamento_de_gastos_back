@@ -31,9 +31,10 @@ export async function computeShares(
 }
 
 /**
- * Apaga as partes do lançamento e grava as novas: com regra, as de `computeShares`; sem ela, as de
+ * Troca as partes do lançamento: com regra, as de `computeShares`; sem ela, as de
  * `manual`; sem regra e sem `manual`, o lançamento fica 100% de "eu" (sem
- * partes). Só as partes dos outros são gravadas, e as de valor 0 não.
+ * partes). Só as partes dos outros são gravadas, e as de valor 0 não. A parte que não mudou não é
+ * regravada, para não aparecer no histórico (BE-170).
  */
 export async function replaceShares(
   tx: Tx,
@@ -43,21 +44,24 @@ export async function replaceShares(
   ruleId: string | null,
   manual?: OtherShare[],
 ): Promise<void> {
-  await tx.query('DELETE FROM transaction_shares WHERE workspace_id = $1 AND transaction_id = $2', [
-    workspaceId,
-    transactionId,
-  ]);
   const others = ruleId
     ? (await computeShares(tx, workspaceId, amountCents, ruleId)).others
     : (manual ?? []);
   const rows = others
     .filter((o) => o.amountCents !== 0)
     .map((o) => ({ person_id: o.personId, amount_cents: o.amountCents }));
+  await tx.query(
+    `DELETE FROM transaction_shares
+      WHERE workspace_id = $1 AND transaction_id = $2 AND person_id <> ALL ($3::uuid[])`,
+    [workspaceId, transactionId, rows.map((r) => r.person_id)],
+  );
   if (rows.length === 0) return;
   await tx.query(
     `INSERT INTO transaction_shares (workspace_id, transaction_id, person_id, amount_cents)
      SELECT $1, $2, x.person_id, x.amount_cents
-       FROM jsonb_to_recordset($3::jsonb) AS x(person_id uuid, amount_cents bigint)`,
+       FROM jsonb_to_recordset($3::jsonb) AS x(person_id uuid, amount_cents bigint)
+     ON CONFLICT (transaction_id, person_id) DO UPDATE SET amount_cents = EXCLUDED.amount_cents
+      WHERE transaction_shares.amount_cents <> EXCLUDED.amount_cents`,
     [workspaceId, transactionId, JSON.stringify(rows)],
   );
 }

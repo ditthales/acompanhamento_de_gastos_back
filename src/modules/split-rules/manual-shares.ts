@@ -28,7 +28,7 @@ export const manualSharesColumn = (table: SharesTable, ownerId: string) =>
                FROM ${table} ms JOIN people mp ON mp.id = ms.person_id
               WHERE ms.${OWNER_COLUMN[table]} = ${ownerId}), '[]') AS shares`;
 
-/** Troca as partes do cadastro pelas novas. */
+/** Troca as partes do cadastro pelas novas, sem regravar a que não mudou (BE-170). */
 export async function saveManualShares(
   tx: Tx,
   table: SharesTable,
@@ -37,15 +37,18 @@ export async function saveManualShares(
   shares: readonly ShareInputValue[],
 ): Promise<void> {
   const owner = OWNER_COLUMN[table];
-  await tx.query(`DELETE FROM ${table} WHERE workspace_id = $1 AND ${owner} = $2`, [
-    workspaceId,
-    ownerId,
-  ]);
+  await tx.query(
+    `DELETE FROM ${table}
+      WHERE workspace_id = $1 AND ${owner} = $2 AND person_id <> ALL ($3::uuid[])`,
+    [workspaceId, ownerId, shares.map((s) => s.person_id)],
+  );
   if (shares.length === 0) return;
   await tx.query(
     `INSERT INTO ${table} (workspace_id, ${owner}, person_id, amount_cents)
      SELECT $1, $2, x.person_id, x.amount_cents
-       FROM jsonb_to_recordset($3::jsonb) AS x(person_id uuid, amount_cents bigint)`,
+       FROM jsonb_to_recordset($3::jsonb) AS x(person_id uuid, amount_cents bigint)
+     ON CONFLICT (${owner}, person_id) DO UPDATE SET amount_cents = EXCLUDED.amount_cents
+      WHERE ${table}.amount_cents <> EXCLUDED.amount_cents`,
     [workspaceId, ownerId, JSON.stringify(shares)],
   );
 }
