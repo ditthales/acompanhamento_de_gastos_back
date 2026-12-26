@@ -46,6 +46,16 @@ export const TEMPLATES = {
     ],
   }),
 
+  /** Aviso de acesso dado a um agente de IA (BE-162). */
+  agente_autorizado: (p: { name: string; workspace: string; link: string }): Content => ({
+    subject: 'Um agente de IA ganhou acesso ao Tudo Acertado',
+    paragraphs: [
+      `"${p.name}" agora pode ler os dados do espaço "${p.workspace}". Ele não altera nada.`,
+      'Se não foi você, revogue o acesso na lista de agentes e troque a sua senha.',
+    ],
+    action: { label: 'Ver agentes com acesso', url: p.link },
+  }),
+
   /** Aviso depois de excluir a conta (BE-150). `until` já vem como dia/mês/ano. */
   conta_excluida: ({ until }: { until: string }): Content => ({
     subject: 'Sua conta do Tudo Acertado foi excluída',

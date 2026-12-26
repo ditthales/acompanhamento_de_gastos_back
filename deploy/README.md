@@ -350,6 +350,7 @@ Todo dia às 4h30, se o backup do dia terminou bem, o servidor apaga de vez:
 | O quê                                                     | Depois de |
 | --------------------------------------------------------- | --------- |
 | Sessões e links de e-mail vencidos                        | 30 dias   |
+| Acessos de agentes vencidos ou revogados                  | 30 dias   |
 | E-mails enviados ou que desistiram                        | 30 dias   |
 | Contas excluídas, com os espaços que eram só delas        | 30 dias   |
 | Convites vencidos ou usados                               | 90 dias   |

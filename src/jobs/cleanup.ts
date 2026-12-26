@@ -42,6 +42,7 @@ const TARGETS: Target[] = [
   },
   rows('refresh_tokens', `expires_at <= now() - interval '30 days'`),
   rows('user_tokens', `expires_at <= now() - interval '30 days'`),
+  rows('agent_grants', `least(expires_at, revoked_at) <= now() - interval '30 days'`),
   rows('signup_invites', `least(expires_at, used_at) <= now() - interval '90 days'`),
   rows('email_outbox', `coalesce(sent_at, failed_at) <= now() - interval '30 days'`),
   // A linha de um recorrente fica: é ela que impede o item apagado de voltar ao ciclo (BE-094).
