@@ -30,6 +30,7 @@ export const EXPORTED_TABLES = [
   'goals',
   'goal_cycle_plans',
   'goal_movements',
+  'audit_log',
 ] as const;
 
 export interface ExportHeader {

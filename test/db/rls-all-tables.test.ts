@@ -15,6 +15,10 @@ async function protectedTables(): Promise<{ name: string; column: string }[]> {
   return rows;
 }
 
+/** O histórico só o owner lê, e ninguém grava (test/db/audit.test.ts). */
+const openToViewer = async () =>
+  (await protectedTables()).filter(({ name }) => name !== 'audit_log');
+
 describe('isolamento em todas as tabelas com RLS (BE-160)', () => {
   let ws: { id: string };
   let owner: { id: string };
@@ -50,7 +54,7 @@ describe('isolamento em todas as tabelas com RLS (BE-160)', () => {
   it('viewer lê tudo e não altera nem apaga nada', async () => {
     const viewer = await makeUser();
     await addMember(ws, viewer, 'viewer');
-    for (const table of await protectedTables()) {
+    for (const table of await openToViewer()) {
       expect(await visible(viewer, table), table.name).toBeGreaterThan(0);
       await asAppUser(viewer.id, async (client) => {
         const updated = await client.query(

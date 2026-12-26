@@ -42,6 +42,7 @@ const NOTHING = {
   email_outbox: 0,
   transactions: 0,
   installment_plans: 0,
+  audit_log: 0,
 };
 
 const count = async (table: string, where = 'true', params: unknown[] = []) =>
@@ -189,6 +190,17 @@ describe('limpeza diária (BE-151)', () => {
           );
           await owner.query('COMMIT');
         },
+      ],
+      [
+        'audit_log',
+        730,
+        (days) =>
+          asOwner(
+            `INSERT INTO audit_log (workspace_id, source, table_name, row_id, action, item, after, at)
+             VALUES ($1, 'app', 'goals', gen_random_uuid(), 'INSERT', '{}', '{}',
+                     now() - make_interval(days => $2))`,
+            [ws.id, days],
+          ),
       ],
       ['users', 30, (days) => deleteAccount(ana, days)],
     ];
