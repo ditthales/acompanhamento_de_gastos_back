@@ -275,6 +275,7 @@ const expectedFunctions = [
   'guard_cycle_closed',
   'installment_status',
   'is_member',
+  'my_workspaces',
   'plan_self_ratio',
   'purge_workspace',
   'self_ratio',

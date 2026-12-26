@@ -405,6 +405,10 @@ describe('GET {ws}/transactions (BE-070)', () => {
       expect(await descriptions(s, `?q=${encodeURIComponent('50%')}`)).toEqual(['Avulso 50% off']);
       expect(await descriptions(s, `?q=${encodeURIComponent('%')}`)).toEqual(['Avulso 50% off']);
       expect(await descriptions(s, '?q=_')).toEqual([]);
+      expect(await descriptions(s, `?q=${encodeURIComponent('\\')}`)).toEqual([]);
+      await insertTx(s.ws, { cycle_id: s.dec.id, description: 'a_b\\c' });
+      expect(await descriptions(s, '?q=a_b')).toEqual(['a_b\\c']);
+      expect(await descriptions(s, `?q=${encodeURIComponent('B\\C')}`)).toEqual(['a_b\\c']);
     });
 
     it('from e to', async () => {
