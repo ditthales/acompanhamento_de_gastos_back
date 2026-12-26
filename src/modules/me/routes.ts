@@ -35,6 +35,7 @@ export const meRoutes: FastifyPluginCallback = (instance, _opts, done) => {
   app.patch(
     '/v1/me',
     {
+      config: { demo: 'blocked' },
       schema: {
         summary: 'Alterar o usuário logado',
         description:
@@ -42,12 +43,12 @@ export const meRoutes: FastifyPluginCallback = (instance, _opts, done) => {
           'por aqui. O nome novo também vale para a pessoa "eu" de cada workspace em que o ' +
           'usuário é owner. Para trocar a senha, mande `current_password` e `new_password` ' +
           'juntos: senha atual errada devolve `401 INVALID_CREDENTIALS`, e a troca derruba as ' +
-          'outras sessões (os refresh tokens delas param de valer), mantendo a atual.',
+          'outras sessões (os refresh tokens delas param de valer), mantendo a atual. Na conta de demonstração, `403 DEMO_ACCOUNT`.',
         tags: ['me'],
         body: UpdateMeBody,
         response: {
           200: User,
-          ...errorResponses(400, 401, 409, 429),
+          ...errorResponses(400, 401, 403, 409, 429),
         },
       },
     },
@@ -57,6 +58,7 @@ export const meRoutes: FastifyPluginCallback = (instance, _opts, done) => {
   app.delete(
     '/v1/me',
     {
+      config: { demo: 'blocked' },
       schema: {
         summary: 'Excluir a própria conta',
         description:
@@ -66,12 +68,12 @@ export const meRoutes: FastifyPluginCallback = (instance, _opts, done) => {
           'ocupado; depois, os dados são apagados de vez. Senha errada dá `401 ' +
           'INVALID_CREDENTIALS` e conta para o bloqueio do login (`429`). Espaço com outros membros ' +
           'e sem outro dono dá `409 LAST_OWNER`, com o `workspace_id` e o `name` de cada um em ' +
-          '`details`.',
+          '`details`. Na conta de demonstração, `403 DEMO_ACCOUNT`.',
         tags: ['me'],
         body: DeleteMeBody,
         response: {
           204: z.null().describe('Conta excluída. `Set-Cookie` apaga o `refresh_token`.'),
-          ...errorResponses(400, 401, 409, 429),
+          ...errorResponses(400, 401, 403, 409, 429),
         },
       },
     },
@@ -85,16 +87,17 @@ export const meRoutes: FastifyPluginCallback = (instance, _opts, done) => {
   app.post(
     '/v1/me/email/resend',
     {
+      config: { demo: 'blocked' },
       schema: {
         summary: 'Reenviar a confirmação do e-mail',
         description:
           'Manda outro link de confirmação e cancela o anterior. Limite de 1 por minuto (contando o ' +
           'do cadastro) e 5 reenvios em 24 horas: acima disso, `429 RATE_LIMITED`, com `Retry-After`. ' +
-          'E-mail já confirmado: `204`, sem enviar.',
+          'E-mail já confirmado: `204`, sem enviar. Na conta de demonstração, `403 DEMO_ACCOUNT`.',
         tags: ['me'],
         response: {
           204: z.null().describe('Link a caminho, ou e-mail já confirmado.'),
-          ...errorResponses(401, 429),
+          ...errorResponses(401, 403, 429),
         },
       },
     },

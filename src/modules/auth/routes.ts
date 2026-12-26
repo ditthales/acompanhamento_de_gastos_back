@@ -59,7 +59,7 @@ export const authRoutes: FastifyPluginAsync = async (instance) => {
   app.post(
     '/v1/auth/register',
     {
-      config: { public: true, rateLimit: AUTH_RATE_LIMIT },
+      config: { public: true, demo: 'allowed', rateLimit: AUTH_RATE_LIMIT },
       schema: {
         summary: 'Criar conta',
         description:
@@ -88,7 +88,7 @@ export const authRoutes: FastifyPluginAsync = async (instance) => {
   app.post(
     '/v1/auth/login',
     {
-      config: { public: true, rateLimit: AUTH_RATE_LIMIT },
+      config: { public: true, demo: 'allowed', rateLimit: AUTH_RATE_LIMIT },
       schema: {
         summary: 'Entrar',
         description:
@@ -119,7 +119,7 @@ export const authRoutes: FastifyPluginAsync = async (instance) => {
   app.post(
     '/v1/auth/refresh',
     {
-      config: { public: true },
+      config: { public: true, demo: 'allowed' },
       schema: {
         summary: 'Renovar a sessão',
         description:
@@ -155,13 +155,14 @@ export const authRoutes: FastifyPluginAsync = async (instance) => {
   app.post(
     '/v1/auth/logout',
     {
-      config: { public: true },
+      config: { public: true, demo: 'allowed' },
       schema: {
         summary: 'Sair',
         description:
           'Encerra a sessão deste navegador: revoga o refresh token do cookie `refresh_token` ' +
           '(e os outros da mesma sessão) e apaga o cookie. Com `{ "all_sessions": true }`, ' +
-          'encerra todas as sessões do usuário, em todos os dispositivos. Exige o cabeçalho ' +
+          'encerra todas as sessões do usuário, em todos os dispositivos (na conta de demonstração, só ' +
+          'esta, porque ela é compartilhada). Exige o cabeçalho ' +
           '`X-Requested-With: fetch`. Sempre `204`, mesmo sem cookie ou com cookie inválido. ' +
           'Access tokens já emitidos continuam válidos até vencer (até 15 minutos).',
         tags: ['auth'],
@@ -183,14 +184,14 @@ export const authRoutes: FastifyPluginAsync = async (instance) => {
   app.post(
     '/v1/auth/password/forgot',
     {
-      config: { public: true, rateLimit: FORGOT_RATE_LIMIT },
+      config: { public: true, demo: 'allowed', rateLimit: FORGOT_RATE_LIMIT },
       schema: {
         summary: 'Pedir a troca da senha',
         description:
           'Manda ao e-mail um link para criar outra senha, válido por 1 hora e de uso único; pedir ' +
           'outro cancela o anterior. Sempre `202`, no mesmo tempo, exista ou não a conta. Limites: ' +
           '10 pedidos por hora por IP (`429`) e 3 por hora por conta, acima dos quais a resposta ' +
-          'continua `202`, sem envio.',
+          'continua `202`, sem envio. A conta de demonstração também não recebe.',
         tags: ['auth'],
         body: ForgotPasswordBody,
         response: {
@@ -212,7 +213,7 @@ export const authRoutes: FastifyPluginAsync = async (instance) => {
   app.post(
     '/v1/auth/password/reset',
     {
-      config: { public: true, rateLimit: AUTH_RATE_LIMIT },
+      config: { public: true, demo: 'allowed', rateLimit: AUTH_RATE_LIMIT },
       schema: {
         summary: 'Trocar a senha pelo link',
         description:
@@ -238,7 +239,7 @@ export const authRoutes: FastifyPluginAsync = async (instance) => {
   app.post(
     '/v1/auth/email/verify',
     {
-      config: { public: true, rateLimit: AUTH_RATE_LIMIT },
+      config: { public: true, demo: 'allowed', rateLimit: AUTH_RATE_LIMIT },
       schema: {
         summary: 'Confirmar o e-mail',
         description:

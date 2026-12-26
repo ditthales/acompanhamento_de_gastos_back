@@ -42,6 +42,7 @@ describe('GET /v1/me (BE-015)', () => {
       locale: 'pt-BR',
       timezone: 'America/Sao_Paulo',
       email_verified_at: null,
+      is_demo: false,
       workspaces: [
         { id: ana.workspaceId, name: 'Minhas finanças', currency: 'BRL', role: 'owner' },
       ],

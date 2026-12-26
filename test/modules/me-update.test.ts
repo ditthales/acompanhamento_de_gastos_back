@@ -99,6 +99,7 @@ describe('PATCH /v1/me (BE-016)', () => {
         locale: 'pt-BR',
         timezone: 'America/Sao_Paulo',
         email_verified_at: null,
+        is_demo: false,
       });
       expect((await profile()).display_name).toBe('Ana Souza');
       expect(await selfNames()).toEqual([{ workspace_id: ana.workspaceId, name: 'Ana Souza' }]);

@@ -8,6 +8,8 @@ export interface UserRow {
   locale: string;
   timezone: string;
   email_verified_at: Date | null;
+  /** Conta de demonstração, dividida pelos visitantes (BE-192). */
+  is_demo: boolean;
 }
 
 /**
@@ -69,7 +71,8 @@ export async function setSignupInviteUser(tx: Tx, inviteId: string, userId: stri
 /** Perfil público do usuário (o mesmo formato de `GET /v1/me`). */
 export async function findUserById(tx: Tx, userId: string): Promise<UserRow | undefined> {
   const { rows } = await tx.query<UserRow>(
-    `SELECT id, email::text AS email, display_name, locale, timezone, email_verified_at
+    `SELECT id, email::text AS email, display_name, locale, timezone, email_verified_at,
+            is_demo
        FROM users WHERE id = $1 AND deleted_at IS NULL`,
     [userId],
   );
@@ -83,7 +86,7 @@ export async function findLoginByEmail(
 ): Promise<(UserRow & { password_hash: string }) | undefined> {
   const { rows } = await tx.query<UserRow & { password_hash: string }>(
     `SELECT u.id, u.email::text AS email, u.display_name, u.locale, u.timezone,
-            u.email_verified_at, a.password_hash
+            u.email_verified_at, u.is_demo, a.password_hash
        FROM users u JOIN auth_credentials a ON a.user_id = u.id
       WHERE u.email = $1 AND u.deleted_at IS NULL`,
     [email],
@@ -222,13 +225,15 @@ export async function revokeRefreshFamily(tx: Tx, familyId: string): Promise<voi
   );
 }
 
-/** Dono e família de um refresh token pelo `sha256`, sem checar validade (logout, BE-014). */
+/** Dono (e se é a demonstração) e família de um refresh token pelo `sha256`, sem checar validade (logout, BE-014). */
 export async function findRefreshTokenOwner(
   tx: Tx,
   tokenHash: Buffer,
-): Promise<{ user_id: string; family_id: string } | undefined> {
-  const { rows } = await tx.query<{ user_id: string; family_id: string }>(
-    'SELECT user_id, family_id FROM refresh_tokens WHERE token_hash = $1',
+): Promise<{ user_id: string; family_id: string; is_demo: boolean } | undefined> {
+  const { rows } = await tx.query<{ user_id: string; family_id: string; is_demo: boolean }>(
+    `SELECT t.user_id, t.family_id, u.is_demo
+       FROM refresh_tokens t JOIN users u ON u.id = t.user_id
+      WHERE t.token_hash = $1`,
     [tokenHash],
   );
   return rows[0];
@@ -273,10 +278,16 @@ export async function revokeOtherRefreshTokens(
   } while (revoked);
 }
 
-/** Usuário ativo (não excluído) com o e-mail (já normalizado). */
-export async function findUserIdByEmail(tx: Tx, email: string): Promise<string | undefined> {
+/**
+ * Quem pode recuperar a senha pelo e-mail (já normalizado): usuário ativo, menos a conta de
+ * demonstração (BE-193). Ela sai na mesma consulta, para o tempo não a denunciar.
+ */
+export async function findUserIdForPasswordReset(
+  tx: Tx,
+  email: string,
+): Promise<string | undefined> {
   const { rows } = await tx.query<{ id: string }>(
-    'SELECT id FROM users WHERE email = $1 AND deleted_at IS NULL',
+    'SELECT id FROM users WHERE email = $1 AND deleted_at IS NULL AND NOT is_demo',
     [email],
   );
   return rows[0]?.id;

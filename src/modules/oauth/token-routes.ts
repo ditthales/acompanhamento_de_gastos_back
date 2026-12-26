@@ -84,7 +84,7 @@ export const tokenRoutes: FastifyPluginCallback = (app, _opts, done) => {
     if (body instanceof Form) return body;
     throw new OAuthError('invalid_request', 'body must be application/x-www-form-urlencoded');
   };
-  const config = { public: true, rateLimit: TOKEN_RATE_LIMIT };
+  const config = { public: true, demo: 'allowed' as const, rateLimit: TOKEN_RATE_LIMIT };
 
   app.post('/oauth/token', { config, schema: { hide: true } }, async (req, reply) => {
     const body = form(req.body);

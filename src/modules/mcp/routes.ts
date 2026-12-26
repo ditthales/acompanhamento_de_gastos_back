@@ -23,6 +23,7 @@ export const mcpRoutes: FastifyPluginCallback = (app, _opts, done) => {
     bodyLimit: 64 * 1024,
     config: {
       auth: 'agent',
+      demo: 'allowed',
       rateLimit: {
         max: AGENT_RATE_LIMIT_MAX,
         timeWindow: '1 minute',

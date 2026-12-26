@@ -95,6 +95,11 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   compilar as consultas levava mais tempo que rodá-las.
 - **Queda do banco** (BE-144): conexão que cai vira uma linha `warn` e o pool abre outra. Enquanto o
   banco está fora, as rotas respondem `500` e o `/health`, `503`.
+- **Conta de demonstração** (BE-193): recusa com `403 DEMO_ACCOUNT` o que muda a conta, e não os dados:
+  perfil e senha, exclusão, reenvio da confirmação e acesso de agente. `password/forgot` a trata como
+  e-mail sem conta, e sair com `all_sessions` encerra só a sessão de quem pediu. Rota de escrita fora de
+  `{ws}`, ou em `{ws}/agent-grants`, declara `config.demo` (`allowed` ou `blocked`): um teste cobra.
+  Código: `src/plugins/demo.ts`.
 - **CORS**: só as origens de `CORS_ORIGINS`, com credenciais (cookie de refresh).
 - **Cabeçalhos de segurança**: `@fastify/helmet` com os padrões.
 - **Sessão (BE-011 a BE-013)**: access token de 15 min no `Authorization` e refresh token de 30
@@ -424,7 +429,8 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   assim que se conhece o app, e às 5h o espaço é apagado e refeito com datas contadas a partir de hoje.
   Só leitura mostraria as telas e não as funcionalidades; uma conta por visitante exigiria criação pública
   de contas, limite de abuso e expiração; dados fixos envelhecem e estragam. Limite aceito: duas pessoas ao
-  mesmo tempo veem as mudanças uma da outra. Migração `039`. Código: `src/modules/demo/`.
+  mesmo tempo veem as mudanças uma da outra. O que afeta a conta, como trocar a senha, a API
+  recusa (BE-193): senão um visitante deixaria os outros de fora. Migração `039`. Código: `src/modules/demo/`.
 
 ## Produção
 

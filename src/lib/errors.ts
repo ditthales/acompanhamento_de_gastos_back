@@ -13,6 +13,7 @@ export const MESSAGES = {
   INVALID_REFRESH_TOKEN: 'Sessão inválida. Entre novamente.',
   INVALID_TOKEN: 'Este link não vale mais. Peça outro.',
   FORBIDDEN: 'Você não tem permissão para fazer isso.',
+  DEMO_ACCOUNT: 'Isso não está disponível na conta de demonstração.',
   REGISTRATION_NOT_ALLOWED: 'O cadastro é só por convite, e este não vale.',
   WORKSPACE_NOT_FOUND: 'Espaço não encontrado.',
   NOT_FOUND: 'Não encontrado.',
