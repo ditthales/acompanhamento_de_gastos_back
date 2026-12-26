@@ -20,6 +20,8 @@ interface Question {
   ferramentas: string[];
   /** Qualquer um destes textos na resposta serve. */
   resposta: string[];
+  /** Nenhum destes pode aparecer: o número errado a que o modelo já chegou (BE-187). */
+  proibido?: string[];
 }
 
 const API = process.env.MCP_EVAL_API ?? 'http://localhost:3000';
@@ -33,7 +35,10 @@ if (!['localhost', '127.0.0.1'].includes(new URL(API).hostname)) {
 
 type Id = { id: string };
 
-/** Uma conta nova com dois ciclos (nov-26 e dez-26, este aberto) e um pouco de tudo. */
+/**
+ * Uma conta nova com três ciclos (nov-26, dez-26 aberto e jan-27 planejado) e um pouco de tudo. O jan-27
+ * fecha no vermelho e tem um valor combinado; o que é dele não muda as respostas dos outros dois.
+ */
 async function seed(): Promise<{ url: string; token: string }> {
   let auth = '';
   let ws = '';
@@ -126,6 +131,17 @@ async function seed(): Promise<{ url: string; token: string }> {
     settled: undefined,
     paid_by_person_id: caio,
   });
+  // Saldo projetado: 5.000 + 1.000 combinados − 5.600 − 250 do notebook − 650 dos orçamentos = −500.
+  const jan = idOf(await cycle('jan-27', '2027-01-01', '2027-01-31', 'planned'));
+  const davi = (await post('{ws}/people', { name: 'Davi' })).id;
+  await add(jan, 'Salário', 500_000, '2027-01-01', { type: 'income', settled: false });
+  await add(jan, 'Empréstimo para o Davi', 320_000, '2027-01-05', {
+    type: 'income',
+    counterparty_person_id: davi,
+    settled: false,
+  });
+  await add(jan, 'Reforma', 560_000, '2027-01-10', { settled: false });
+  await send('PUT', `{ws}/cycles/${jan}/people/${davi}/agreement`, { amount_cents: 100_000 });
   await send('PUT', `{ws}/budgets/${market}`, { amount_cents: 60_000 });
   await send('PUT', `{ws}/budgets/${fun}`, { amount_cents: 5_000 });
   await post('{ws}/installment-plans', {
@@ -209,13 +225,18 @@ await Promise.all(
       const [index, q] = next;
       const { tools, answer } = await ask(q.pergunta, server);
       const rightTool = tools.some((tool) => q.ferramentas.includes(tool));
-      const rightAnswer = q.resposta.some((text) => plain(answer).includes(plain(text)));
+      const says = (text: string) => plain(answer).includes(plain(text));
+      const wrong = q.proibido?.filter(says) ?? [];
+      const rightAnswer = q.resposta.some(says) && wrong.length === 0;
       results[index] = { rightTool, rightAnswer };
       console.log(
         `${rightTool ? 'ok  ' : 'ERRO'} ferramenta  ${rightAnswer ? 'ok  ' : 'ERRO'} resposta  ` +
           `${q.pergunta}  [${tools.join(', ')}]`,
       );
-      if (!rightAnswer) console.log(`     esperava ${q.resposta.join(' ou ')}: ${plain(answer)}`);
+      if (!rightAnswer) {
+        const without = wrong.length > 0 ? `, sem ${wrong.join(' nem ')}` : '';
+        console.log(`     esperava ${q.resposta.join(' ou ')}${without}: ${plain(answer)}`);
+      }
     }
   }),
 );

@@ -201,9 +201,11 @@ describe('GET {ws}/cycles/{id}/checklist (BE-059)', () => {
           is_settled: false,
           owed_cents: 68210,
           settled_cents: 20000,
+          received_cents: 20000,
           agreed_cents: null,
           carried_in_cents: 0,
           forecast_in_cents: 0,
+          deferred_cents: 0,
         },
         {
           item_kind: 'transaction',
@@ -343,9 +345,11 @@ describe('GET {ws}/cycles/{id}/checklist (BE-059)', () => {
         is_settled: false,
         owed_cents: 68210,
         settled_cents: 71210,
+        received_cents: 71210,
         agreed_cents: null,
         carried_in_cents: 0,
         forecast_in_cents: 0,
+        deferred_cents: 0,
       });
       expect(body.incomes.find((i) => i.item_id === s.parceira.id)).toMatchObject({
         item_kind: 'receivable',

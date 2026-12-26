@@ -165,6 +165,7 @@ describe('GET {ws}/people/{id}/balances (BE-103)', () => {
         carried_out_cents: 0,
         agreed_cents: null,
         forecast_in_cents: 0,
+        deferred_cents: 0,
         pending_cents: 48210,
       },
       {
@@ -182,6 +183,7 @@ describe('GET {ws}/people/{id}/balances (BE-103)', () => {
         carried_out_cents: 0,
         agreed_cents: null,
         forecast_in_cents: 0,
+        deferred_cents: 0,
         pending_cents: 50000,
       },
     ]);

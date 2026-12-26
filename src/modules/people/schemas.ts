@@ -353,6 +353,7 @@ export const PersonBalances = z
             balance_cents: 48210,
             agreed_cents: null,
             forecast_in_cents: 0,
+            deferred_cents: 0,
             pending_cents: 48210,
           },
           {
@@ -370,6 +371,7 @@ export const PersonBalances = z
             balance_cents: 50000,
             agreed_cents: null,
             forecast_in_cents: 0,
+            deferred_cents: 0,
             pending_cents: 50000,
           },
         ],
