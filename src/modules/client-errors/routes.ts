@@ -23,7 +23,7 @@ export const clientErrorRoutes: FastifyPluginCallback = (instance, _opts, done) 
     '/v1/client-errors',
     {
       bodyLimit: BODY_LIMIT,
-      config: { public: true, rateLimit: AUTH_RATE_LIMIT },
+      config: { public: true, demo: 'allowed', rateLimit: AUTH_RATE_LIMIT },
       schema: {
         summary: 'Registrar erro do navegador',
         description:

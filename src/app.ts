@@ -32,6 +32,7 @@ import { splitRuleRoutes } from './modules/split-rules/routes.js';
 import { transactionRoutes } from './modules/transactions/routes.js';
 import { workspaceRoutes } from './modules/workspaces/routes.js';
 import authPlugin from './plugins/auth.js';
+import demoPlugin from './plugins/demo.js';
 import openapiPlugin from './plugins/openapi.js';
 import { registerErrorHandlers } from './plugins/errors.js';
 import rateLimitPlugin from './plugins/rate-limit.js';
@@ -89,6 +90,9 @@ export async function buildApp(config: Config, options: BuildAppOptions = {}) {
 
   // BE-007: rotas sob /v1/workspaces/:workspaceId usam withWorkspace e declaram config.minRole.
   await app.register(workspacePlugin);
+
+  // BE-193: rotas com config.demo = 'blocked' recusam a conta de demonstração.
+  await app.register(demoPlugin);
 
   // BE-009: OpenAPI gerado dos schemas Zod. Precisa vir antes de qualquer rota.
   await app.register(openapiPlugin, { config });

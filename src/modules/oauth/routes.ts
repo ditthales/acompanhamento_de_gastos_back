@@ -60,13 +60,14 @@ export const oauthRoutes: FastifyPluginCallback = (instance, _opts, done) => {
   app.post(
     '/v1/oauth/consent',
     {
+      config: { demo: 'blocked' },
       schema: {
         summary: 'Autorizar ou recusar um agente',
         description:
           'Responde ao pedido, uma vez só, e devolve para onde mandar o navegador. Ao autorizar, a ' +
           'volta leva um código que o aplicativo troca por acesso em até 60 segundos. Ao recusar, ' +
           'leva `error=access_denied`. Autorizar exige papel `editor` no espaço; com 10 acessos ' +
-          'ativos, `422 too_many_agent_grants`.',
+          'ativos, `422 too_many_agent_grants`. Na conta de demonstração, `403 DEMO_ACCOUNT`.',
         tags: ['agents'],
         body: ConsentBody,
         response: { 200: ConsentResult, ...errorResponses(400, 401, 403, 404, 422, 429) },
