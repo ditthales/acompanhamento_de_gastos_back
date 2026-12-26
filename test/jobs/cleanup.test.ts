@@ -35,6 +35,7 @@ const NOTHING = {
   refresh_tokens: 0,
   user_tokens: 0,
   agent_grants: 0,
+  agent_tokens: 0,
   oauth_requests: 0,
   oauth_codes: 0,
   signup_invites: 0,
@@ -120,6 +121,20 @@ describe('limpeza diária (BE-151)', () => {
             ),
         ],
       ),
+      [
+        'agent_tokens',
+        1,
+        (days) =>
+          asOwner(
+            `WITH g AS (
+               INSERT INTO agent_grants (workspace_id, user_id, kind, name, client_id, scopes, expires_at)
+               VALUES ($1, $2, 'oauth', 'x', 'x', ARRAY['finance:read'], now() + interval '30 days')
+               RETURNING id)
+             INSERT INTO agent_tokens (grant_id, kind, token_hash, expires_at)
+             SELECT id, 'access', '\\x01', now() - make_interval(days => $3) FROM g`,
+            [ws.id, ana.id, days],
+          ),
+      ],
       [
         'oauth_requests',
         1,

@@ -6,12 +6,14 @@ import { AUTH_RATE_LIMIT } from '../../plugins/rate-limit.js';
 import { authorizationServerMetadata, protectedResourceMetadata } from './metadata.js';
 import { ConsentBody, ConsentResult, OAuthRequest, OAuthRequestParams } from './schemas.js';
 import * as service from './service.js';
+import { tokenRoutes } from './token-routes.js';
 
 /** Cada pedido pode baixar um documento de fora, então o limite é por IP e baixo. */
 const AUTHORIZE_RATE_LIMIT = { ...AUTH_RATE_LIMIT, max: 30 };
 
 /** Autorização de agentes de IA por OAuth (BE-165). */
 export const oauthRoutes: FastifyPluginCallback = (instance, _opts, done) => {
+  instance.register(tokenRoutes);
   const app = instance.withTypeProvider<ZodTypeProvider>();
 
   app.get(

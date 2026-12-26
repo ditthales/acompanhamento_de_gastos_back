@@ -131,7 +131,10 @@ export interface ActiveGrant {
   touch: boolean;
 }
 
-/** A autorização de um token que ainda vale: não revogada, não vencida e de conta não excluída. */
+/**
+ * A autorização de um token que ainda vale, criado à mão ou emitido por OAuth (BE-166): não revogada,
+ * não vencida e de conta não excluída.
+ */
 export async function findActiveGrantByToken(
   tx: Tx,
   tokenHash: Buffer,
@@ -140,7 +143,10 @@ export async function findActiveGrantByToken(
     `SELECT g.id, g.workspace_id, g.user_id, g.scopes,
             COALESCE(g.last_used_at < now() - interval '1 minute', true) AS touch
        FROM agent_grants g JOIN users u ON u.id = g.user_id
-      WHERE g.token_hash = $1 AND g.revoked_at IS NULL AND g.expires_at > now()
+      WHERE (g.token_hash = $1
+             OR g.id = (SELECT t.grant_id FROM agent_tokens t
+                         WHERE t.token_hash = $1 AND t.kind = 'access' AND t.expires_at > now()))
+        AND g.revoked_at IS NULL AND g.expires_at > now()
         AND u.deleted_at IS NULL`,
     [tokenHash],
   );
@@ -163,4 +169,63 @@ export async function findGrantNotice(
     [workspaceId, userId],
   );
   return rows[0]!;
+}
+
+export async function insertGrantToken(
+  tx: Tx,
+  grantId: string,
+  kind: 'access' | 'refresh',
+  tokenHash: Buffer,
+  seconds: number,
+): Promise<void> {
+  await tx.query(
+    `INSERT INTO agent_tokens (grant_id, kind, token_hash, expires_at)
+     VALUES ($1, $2, $3, now() + make_interval(secs => $4))`,
+    [grantId, kind, tokenHash, seconds],
+  );
+}
+
+export interface GrantTokenRow {
+  id: string;
+  grant_id: string;
+  kind: 'access' | 'refresh';
+  client_id: string;
+  workspace_id: string;
+  scopes: AgentScope[];
+  /** Token e autorização no prazo, não revogada, de conta não excluída. */
+  active: boolean;
+  used: boolean;
+  used_within_grace: boolean;
+}
+
+/** O token, travado: duas renovações com o mesmo passam uma de cada vez. */
+export async function lockGrantToken(
+  tx: Tx,
+  tokenHash: Buffer,
+  graceSeconds: number,
+): Promise<GrantTokenRow | undefined> {
+  const { rows } = await tx.query<GrantTokenRow>(
+    `SELECT t.id, t.grant_id, t.kind, g.client_id, g.workspace_id, g.scopes,
+            (t.expires_at > now() AND g.expires_at > now() AND g.revoked_at IS NULL
+             AND u.deleted_at IS NULL) AS active,
+            t.used_at IS NOT NULL AS used,
+            COALESCE(now() - t.used_at <= make_interval(secs => $2), false) AS used_within_grace
+       FROM agent_tokens t
+       JOIN agent_grants g ON g.id = t.grant_id
+       JOIN users u ON u.id = g.user_id
+      WHERE t.token_hash = $1 FOR UPDATE OF t`,
+    [tokenHash, graceSeconds],
+  );
+  return rows[0];
+}
+
+export async function markGrantTokenUsed(tx: Tx, tokenId: string): Promise<void> {
+  await tx.query(`UPDATE agent_tokens SET used_at = now() WHERE id = $1`, [tokenId]);
+}
+
+export async function extendGrant(tx: Tx, grantId: string, days: number): Promise<void> {
+  await tx.query(
+    `UPDATE agent_grants SET expires_at = now() + make_interval(days => $2) WHERE id = $1`,
+    [grantId, days],
+  );
 }

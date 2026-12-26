@@ -58,6 +58,7 @@ export async function requestPasswordReset(appUrl: string, email: string): Promi
 export async function resetPassword(
   lockout: Pick<LoginLockout, 'registerSuccess'>,
   input: ResetPasswordInput,
+  appUrl: string,
 ): Promise<void> {
   const tokenHash = hashUserToken(input.token);
   const invalid = () => new ApiError(400, 'INVALID_TOKEN');
@@ -72,7 +73,9 @@ export async function resetPassword(
     await replacePasswordHash(tx, found.user_id, passwordHash);
     await revokeUserRefreshTokens(tx, found.user_id);
     await setEmailVerified(tx, found.user_id); // o link chegou ao e-mail dela (BE-148)
-    await enqueueEmail(tx, found.email, 'senha_alterada', {});
+    await enqueueEmail(tx, found.email, 'senha_alterada', {
+      agentsLink: `${appUrl}/configuracoes/agentes`,
+    });
   });
   lockout.registerSuccess(found.email);
 }

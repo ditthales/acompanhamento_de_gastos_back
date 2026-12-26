@@ -37,6 +37,8 @@ const NOT_IN_CONTRACT = [
   '/.well-known/oauth-authorization-server',
   '/.well-known/oauth-protected-resource/mcp/workspaces/:workspaceId',
   '/oauth/authorize',
+  '/oauth/token',
+  '/oauth/revoke',
 ];
 
 /** Rotas registradas (sem HEAD, que o Fastify cria sozinho para cada GET). */

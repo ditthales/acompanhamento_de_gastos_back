@@ -38,12 +38,14 @@ export const TEMPLATES = {
   }),
 
   /** Aviso depois da troca pelo link (BE-147). */
-  senha_alterada: (): Content => ({
+  senha_alterada: ({ agentsLink }: { agentsLink: string }): Content => ({
     subject: 'A senha do Tudo Acertado foi trocada',
     paragraphs: [
       'A senha da sua conta foi trocada, e todos os aparelhos saíram. Entre com a senha nova.',
       'Se não foi você, peça outra troca em "Esqueci a senha" e troque também a senha deste e-mail.',
+      'Agentes de IA que você conectou continuam com acesso. Para tirar algum, revogue na lista.',
     ],
+    action: { label: 'Ver agentes com acesso', url: agentsLink },
   }),
 
   /** Aviso de acesso dado a um agente de IA (BE-162). */

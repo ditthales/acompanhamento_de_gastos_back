@@ -1,15 +1,15 @@
-// Regras do OAuth (BE-165). Só o fluxo de código com PKCE, para clientes públicos.
+// Regras do OAuth (BE-165, BE-166). Só o fluxo de código com PKCE, para clientes públicos.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Config } from '../../config.js';
 import { withAnonTx } from '../../db/tx.js';
 import { notFound } from '../../lib/errors.js';
 import { runInWorkspace } from '../../plugins/workspace.js';
 import type { AgentScope } from '../agents/repository.js';
+import { issueTokens, OAUTH_IDLE_DAYS, type IssuedTokens } from '../agents/oauth-tokens.js';
 import {
   assertRoomForGrant,
   createOauthGrant,
   notifyGrant,
-  OAUTH_IDLE_DAYS,
   revokeLeakedGrant,
 } from '../agents/service.js';
 import { allowsRedirect, fetchClient, type OAuthClient } from './client.js';
@@ -204,13 +204,8 @@ export interface CodeExchange {
   resource: string;
 }
 
-export interface OAuthGrant {
-  id: string;
-  scopes: AgentScope[];
-}
-
 /**
- * Troca um código por uma autorização em `agent_grants`. `undefined` se ele não vale, sem dizer o motivo.
+ * Troca um código por uma autorização em `agent_grants` e os primeiros tokens dela. `undefined` se ele não vale, sem dizer o motivo.
  *
  * Código usado de novo: alguém o copiou, e não dá para saber quem chegou primeiro. A autorização que ele
  * gerou é revogada.
@@ -218,7 +213,7 @@ export interface OAuthGrant {
 export async function redeemCode(
   config: Config,
   exchange: CodeExchange,
-): Promise<OAuthGrant | undefined> {
+): Promise<IssuedTokens | undefined> {
   return withAnonTx(async (tx) => {
     const code = await lockCode(tx, sha256(exchange.code));
     if (!code) return undefined;
@@ -243,7 +238,7 @@ export async function redeemCode(
       scopes: code.scopes,
     });
     await markCodeUsed(tx, code.id, id);
-    return { id, scopes: code.scopes };
+    return issueTokens(tx, { id, scopes: code.scopes });
   });
 }
 

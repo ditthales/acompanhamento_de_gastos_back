@@ -2,7 +2,7 @@
 import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 
-const AGENT_TABLES = { names: 'agent_grants', module: 'src/modules/agents' };
+const AGENT_TABLES = { names: 'agent_grants|agent_tokens', module: 'src/modules/agents' };
 const OAUTH_TABLES = { names: 'oauth_requests|oauth_codes', module: 'src/modules/oauth' };
 
 /** Proíbe citar as tabelas em `src`, menos nos arquivos de `owners`. */

@@ -253,6 +253,7 @@ const expectedColumns: Record<string, string[]> = {
     'revoked_at',
     'client_id',
   ],
+  agent_tokens: ['id', 'grant_id', 'kind', 'token_hash', 'created_at', 'expires_at', 'used_at'],
   oauth_requests: [
     'id',
     'client_id',
