@@ -100,6 +100,8 @@ export interface ActiveGrant {
   workspace_id: string;
   user_id: string;
   scopes: AgentScope[];
+  /** O último uso anotado tem mais de um minuto (ou não há): hora de anotar de novo. */
+  touch: boolean;
 }
 
 /** A autorização de um token que ainda vale: não revogada, não vencida e de conta não excluída. */
@@ -108,13 +110,18 @@ export async function findActiveGrantByToken(
   tokenHash: Buffer,
 ): Promise<ActiveGrant | undefined> {
   const { rows } = await tx.query<ActiveGrant>(
-    `SELECT g.id, g.workspace_id, g.user_id, g.scopes
+    `SELECT g.id, g.workspace_id, g.user_id, g.scopes,
+            COALESCE(g.last_used_at < now() - interval '1 minute', true) AS touch
        FROM agent_grants g JOIN users u ON u.id = g.user_id
       WHERE g.token_hash = $1 AND g.revoked_at IS NULL AND g.expires_at > now()
         AND u.deleted_at IS NULL`,
     [tokenHash],
   );
   return rows[0];
+}
+
+export async function touchGrant(tx: Tx, grantId: string): Promise<void> {
+  await tx.query(`UPDATE agent_grants SET last_used_at = now() WHERE id = $1`, [grantId]);
 }
 
 /** Para quem avisar que um agente foi autorizado, e como chamar o espaço. */

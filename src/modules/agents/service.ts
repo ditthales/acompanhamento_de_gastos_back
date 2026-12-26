@@ -11,6 +11,7 @@ import {
   listGrants,
   lockGrants,
   revokeGrant,
+  touchGrant,
   type ActiveGrant,
   type GrantRow,
 } from './repository.js';
@@ -81,4 +82,9 @@ export async function verifyAgentToken(
   if (!token.startsWith(AGENT_TOKEN_PREFIX)) return undefined;
   const grant = await withAnonTx((tx) => findActiveGrantByToken(tx, hashAgentToken(token)));
   return grant?.workspace_id === workspaceId ? grant : undefined;
+}
+
+/** Anota o último uso, no máximo uma vez por minuto, para não gravar a cada chamada (BE-163). */
+export async function recordAgentUse(grant: ActiveGrant): Promise<void> {
+  if (grant.touch) await withAnonTx((tx) => touchGrant(tx, grant.id));
 }
