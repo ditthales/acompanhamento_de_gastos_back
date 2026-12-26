@@ -100,6 +100,8 @@ function completion(request: FastifyRequest, reply: FastifyReply) {
     responseTime: reply.elapsedTime,
     // `request.user` é `null` até o hook de autenticação preencher (BE-006).
     user_id: (request.user as { id: string } | null)?.id,
+    // O mesmo para `request.agent`, nas rotas de agente (BE-163).
+    grant_id: (request.agent as { id: string } | null)?.id,
   };
 }
 

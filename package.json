@@ -31,6 +31,7 @@
     "@fastify/rate-limit": "^11.3.0",
     "@fastify/swagger": "^9.10.0",
     "@fastify/swagger-ui": "^6.1.5",
+    "@modelcontextprotocol/server": "^2.6.0",
     "@node-rs/argon2": "^2.2.2",
     "fastify": "^5.12.9",
     "fastify-plugin": "^5.1.0",
@@ -46,6 +47,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@modelcontextprotocol/client": "^2.6.0",
     "@testcontainers/postgresql": "^12.2.3",
     "@types/node": "^26.6.12",
     "@types/nodemailer": "^8.0.2",

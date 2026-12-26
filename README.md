@@ -131,6 +131,19 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   a uma pessoa e a um espaço. O token aparece só na criação; o banco guarda o hash. `agent_grants` não
   tem RLS, então só `src/modules/agents/` a consulta (regra de lint). Quem sai do espaço perde os
   tokens junto (chave estrangeira para `workspace_members`).
+- **Agentes de IA, em MCP** (BE-163): `/mcp/workspaces/{id}` é um servidor MCP sem sessão
+  (`@modelcontextprotocol/server`), um endereço por espaço. Aceita só a credencial de agente
+  (`config: { auth: 'agent' }`), que por sua vez não serve em `/v1`. Cada ferramenta fica em
+  `src/modules/mcp/tools/`, chama os serviços da API e roda com o RLS da pessoa que autorizou, em
+  transação `READ ONLY` e com no máximo 10 s. O log guarda credencial, ferramenta, duração e resultado,
+  nunca argumentos nem respostas. `/mcp` fica fora do OpenAPI: as ferramentas se descrevem no próprio
+  protocolo. Para testar à mão, com um token criado em `{ws}/agent-grants`:
+
+  ```bash
+  npx @modelcontextprotocol/inspector --cli http://localhost:3000/mcp/workspaces/<id> \
+    --transport http --header "Authorization: Bearer agt_…" --method tools/list
+  ```
+
 - **Requisito de implantação**: por causa do `SameSite=Strict`, o app e a API precisam ficar no
   **mesmo site** (mesmo domínio registrável, por exemplo `app.tudoacertado.com.br` e
   `api.tudoacertado.com.br`, com `COOKIE_DOMAIN=tudoacertado.com.br`). Em domínios
@@ -143,6 +156,7 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   - `POST /v1/auth/password/forgot`: 10 por hora por IP e 3 por hora por conta. Este último conta no
     banco e não aparece na resposta.
   - `GET {ws}/export`: 5 por hora por usuário.
+  - `/mcp`: 60 por minuto por credencial de agente, num contador que não mexe no do app.
   - `POST /v1/me/email/resend`: 1 por minuto e 5 por dia por conta, também no banco.
   - 5 falhas seguidas de login do mesmo e-mail bloqueiam o e-mail por 15 min
     (`app.loginLockout`, `src/modules/auth/lockout.ts`).

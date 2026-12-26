@@ -64,8 +64,27 @@ export async function withWorkspace<T>(
     throw new Error(`Rota ${req.routeOptions.url} sem :workspaceId (BE-007)`);
   }
 
+  return runInWorkspace({ userId: req.user.id, workspaceId, minRole, ...options }, (ctx) => {
+    req.workspace = ctx.ws;
+    return fn(ctx);
+  });
+}
+
+/**
+ * A mesma transação e as mesmas conferências de `withWorkspace`, para quem não chega por uma rota de
+ * `{ws}`: as ferramentas dos agentes (BE-163). Rotas usam `withWorkspace`.
+ */
+export async function runInWorkspace<T>(
+  {
+    userId,
+    workspaceId,
+    minRole,
+    ...options
+  }: { userId: string; workspaceId: string; minRole: Role } & TxOptions,
+  fn: (ctx: WsCtx) => T | Promise<T>,
+): Promise<T> {
   return withUserTx(
-    req.user.id,
+    userId,
     async (tx) => {
       const { rows } = await tx.query<{ role: Role }>(
         `SELECT role FROM workspace_members
@@ -76,8 +95,7 @@ export async function withWorkspace<T>(
       if (!role) throw new ApiError(404, 'WORKSPACE_NOT_FOUND');
       if (RANK[role] > RANK[minRole]) throw new ApiError(403, 'FORBIDDEN');
 
-      req.workspace = { id: workspaceId, role };
-      return fn({ tx, ws: req.workspace, userId: req.user.id });
+      return fn({ tx, ws: { id: workspaceId, role }, userId });
     },
     options,
   );

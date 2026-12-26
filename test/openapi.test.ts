@@ -27,10 +27,16 @@ const spec = (app: App) => app.swagger() as unknown as Spec;
 /** `/v1/workspaces/:workspaceId/people/:id` → `/v1/workspaces/{workspaceId}/people/{id}`. */
 const toOpenApiPath = (url: string) => url.replace(/:([A-Za-z0-9_]+)/g, '{$1}');
 
+/**
+ * Fora do contrato de propósito: `/mcp` fala MCP, e os agentes descobrem as ferramentas pelo próprio
+ * protocolo (`tools/list`), não pelo OpenAPI (BE-163).
+ */
+const NOT_IN_CONTRACT = ['/mcp/workspaces/:workspaceId'];
+
 /** Rotas registradas (sem HEAD, que o Fastify cria sozinho para cada GET). */
 const registered = (app: App) =>
   app.registeredRoutes
-    .filter((r) => r.method !== 'HEAD')
+    .filter((r) => r.method !== 'HEAD' && !NOT_IN_CONTRACT.includes(r.url))
     .map((r) => `${r.method} ${toOpenApiPath(r.url)}`)
     .sort();
 
