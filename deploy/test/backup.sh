@@ -86,6 +86,33 @@ else
 fi
 [[ $(old_invites) == 0 ]] || fail 'não apagou o convite vencido'
 
+echo '== conta de demonstração (BE-192)'
+demo() { as_deploy "$COMPOSE_DIR/demo.sh" "$@" >"$tmp/out" 2>&1; }
+demo_cycles() { sql "SELECT string_agg(c.id::text, ',' ORDER BY c.start_date) FROM cycles c JOIN workspaces w ON w.id = c.workspace_id JOIN users u ON u.id = w.created_by WHERE u.is_demo"; }
+others() { sql 'SELECT md5(string_agg(u::text, $$,$$ ORDER BY id)) FROM users u WHERE NOT is_demo'; }
+before=$(others)
+if demo reset; then fail 'refez sem haver conta'; fi
+grep -q '^ERRO: não há conta de demonstração' "$tmp/out" || fail 'mensagem sem conta de demonstração'
+if demo apagar; then fail 'aceitou um comando que não existe'; fi
+demo create || fail 'demo.sh create'
+password=$(sed -n 's/^Senha: *//p' "$tmp/out")
+[[ -n $password ]] || fail 'não mostrou a senha'
+cycles=$(demo_cycles)
+if [[ -d /run/systemd/system ]]; then
+  # shellcheck disable=SC2024 # quem grava a saída é este usuário mesmo
+  sudo bash deploy/setup-demo.sh >"$tmp/out" 2>&1 || fail 'setup-demo.sh'
+  systemctl is-enabled --quiet gastos-demo.timer || fail 'timer da demonstração desligado'
+  sudo systemctl start gastos-demo.service || fail 'demonstração pelo systemd'
+  if sudo journalctl --no-pager -o cat | grep -F "$password" >/dev/null; then fail 'a senha apareceu no log'; fi
+else
+  demo reset || fail 'demo.sh reset'
+fi
+[[ -n $(demo_cycles) && $(demo_cycles) != "$cycles" ]] || fail 'não refez os dados'
+demo password || fail 'demo.sh password'
+grep -q '^Senha: ' "$tmp/out" || fail 'não mostrou a senha nova'
+demo remove || fail 'demo.sh remove'
+[[ -z $(demo_cycles) && $(others) == "$before" ]] || fail 'remover a demonstração'
+
 echo '== restauração recusada'
 users=$(sql 'SELECT count(*) FROM users')
 hash=$(sql 'SELECT md5(string_agg(u::text, $$,$$ ORDER BY id)) FROM users u')

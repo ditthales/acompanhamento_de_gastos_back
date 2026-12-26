@@ -375,3 +375,42 @@ ssh -i ~/.ssh/tudoacertado admin@IP 'sudo journalctl -u gastos-cleanup -n 20 --n
 ```
 
 O primeiro mostra o que seria apagado agora; o segundo, o que as últimas limpezas apagaram.
+
+## 10. Conta de demonstração (BE-192)
+
+Uma conta com dados fictícios, para alguém de fora ver o app. Quem entra pode mexer em tudo nos dados, e
+todo dia às 5h eles voltam ao original, com as datas contadas a partir de hoje.
+
+**Não passe o acesso a ninguém antes de a BE-193 estar publicada:** sem ela, um visitante pode trocar a
+senha ou excluir a conta.
+
+### Ligar (uma vez)
+
+Com a versão nova já publicada no servidor. O primeiro comando mostra o e-mail e a senha **uma única
+vez**; o segundo liga a renovação diária.
+
+```sh
+ssh -i ~/.ssh/tudoacertado admin@IP 'sudo -u deploy /srv/gastos/compose/demo.sh create'
+ssh -i ~/.ssh/tudoacertado admin@IP 'sudo bash /srv/gastos/compose/setup-demo.sh'
+```
+
+### No dia a dia
+
+```sh
+# Deixar tudo limpo antes de mandar o acesso a alguém
+ssh -i ~/.ssh/tudoacertado admin@IP 'sudo -u deploy /srv/gastos/compose/demo.sh reset'
+# Trocar a senha e encerrar as sessões: é como se corta o acesso de quem já viu
+ssh -i ~/.ssh/tudoacertado admin@IP 'sudo -u deploy /srv/gastos/compose/demo.sh password'
+# As últimas renovações
+ssh -i ~/.ssh/tudoacertado admin@IP 'sudo journalctl -u gastos-demo -n 20 --no-pager -o cat'
+```
+
+### Apagar
+
+```sh
+ssh -i ~/.ssh/tudoacertado admin@IP 'sudo systemctl disable --now gastos-demo.timer'
+ssh -i ~/.ssh/tudoacertado admin@IP 'sudo -u deploy /srv/gastos/compose/demo.sh remove'
+```
+
+Se a renovação falhar, o aviso do servidor (seção do monitoramento) diz "refazer a demonstração falhou"
+até uma dar certo.

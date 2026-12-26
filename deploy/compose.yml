@@ -98,7 +98,8 @@ services:
       db:
         condition: service_healthy
 
-  # Limpeza diária (BE-151). Só roda chamada pelo cleanup.sh.
+  # Limpeza diária (BE-151) e conta de demonstração (BE-192). Só roda chamada pelo cleanup.sh e pelo
+  # demo.sh.
   cleanup:
     <<: *hardening
     image: ghcr.io/ditthales/acompanhamento_de_gastos_back:${API_TAG:?}
