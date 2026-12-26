@@ -139,6 +139,13 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   arquivo sai em partes, de uma transação `snapshot` com cursor (`src/db/cursor.ts`), e no máximo 2 saem
   ao mesmo tempo. Tabela nova com `workspace_id` precisa entrar em `EXPORTED_TABLES`
   (`src/modules/export/repository.ts`): um teste cobra.
+- **Histórico de alterações** (BE-170): o gatilho `audit_change()` grava em `audit_log` toda escrita
+  financeira, com o valor antes e depois. Quem, a origem (`app`, `agent` ou `system`) e o `request_id`
+  vêm das chaves `app.*` que `withUserTx` liga na transação (`TxOptions.origin`); sem elas, a origem é
+  `system`. `app_user` só lê, e só como owner do espaço. `GET {ws}/audit-log` junta num evento o que uma
+  transação mudou. Guarda 24 meses. Tabela nova com `workspace_id` ganha o gatilho ou entra em
+  `NOT_AUDITED` (`test/db/audit.test.ts`): um teste cobra. Regravar uma linha igual não aparece, mas
+  apagar e inserir de novo aparece: prefira `ON CONFLICT DO UPDATE`.
 - **Acessos de agentes de IA** (BE-162): `{ws}/agent-grants` cria, lista e revoga tokens (`agt_…`) presos
   a uma pessoa e a um espaço. O token aparece só na criação; o banco guarda o hash. `agent_grants` não
   tem RLS, então só `src/modules/agents/` a consulta (regra de lint). Quem sai do espaço perde os
@@ -431,6 +438,14 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   de contas, limite de abuso e expiração; dados fixos envelhecem e estragam. Limite aceito: duas pessoas ao
   mesmo tempo veem as mudanças uma da outra. O que afeta a conta, como trocar a senha, a API
   recusa (BE-193): senão um visitante deixaria os outros de fora. Migração `039`. Código: `src/modules/demo/`.
+
+- **D-033 · O histórico cobre o dinheiro, e não a limpeza (BE-170).** Ficam de fora os cadastros
+  (pessoas, contas, categorias e regras), os membros e as credenciais. A limpeza diária e a troca dos
+  dados da demonstração também: elas apagam de vez o que já tinha saído de uso, e a exclusão foi
+  registrada quando a pessoa a fez. Além do que a especificação pedia, cada linha guarda `item` (a
+  descrição, o nome ou os ids que dizem qual é o item) e o nome da credencial do agente, para continuar
+  legível depois que o item ou o acesso some. Nas partes, `row_id` é o do lançamento, parcelamento ou
+  recorrente, então filtrar por ele traz tudo. Muda BE-149 e BE-151. Migração `040`.
 
 ## Produção
 

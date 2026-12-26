@@ -252,6 +252,7 @@ describe('/mcp/workspaces/{id} (BE-163)', () => {
       });
     const session = (user = owner): ToolSession => ({
       log: app.log,
+      requestId: 'req-mcp',
       agent: {
         id: grant.id,
         user_id: user.id,

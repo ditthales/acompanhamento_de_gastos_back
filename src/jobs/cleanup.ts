@@ -60,6 +60,12 @@ const TARGETS: Target[] = [
     `deleted_at <= now() - interval '90 days'
        AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.installment_plan_id = installment_plans.id)`,
   ),
+  {
+    name: 'audit_log',
+    expired: `SELECT id FROM audit_log WHERE at <= now() - interval '24 months'`,
+    remove: 'DELETE FROM audit_log WHERE id = ANY($1::bigint[])',
+    batch: CLEANUP_BATCH,
+  },
 ];
 
 /**

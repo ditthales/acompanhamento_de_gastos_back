@@ -19,6 +19,16 @@ export interface TxOptions {
   snapshot?: boolean;
   /** Só leitura: qualquer gravação falha no banco, mesmo por engano do código (BE-163). */
   readOnly?: boolean;
+  /** De onde vem a escrita, para o histórico de alterações (BE-170). Sem ele, `app` sem requisição. */
+  origin?: WriteOrigin;
+}
+
+/** O que o gatilho do histórico (migração 040) grava junto de cada alteração. */
+export interface WriteOrigin {
+  /** Id da requisição: junta tudo o que ela mudou. */
+  requestId?: string;
+  /** Credencial do agente que está chamando; sem ela, a origem é o app. */
+  grantId?: string;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -71,13 +81,23 @@ export async function withUserTx<T>(
   options: TxOptions = {},
 ): Promise<T> {
   if (!UUID.test(userId)) throw new ApiError(401, 'UNAUTHENTICATED');
+  const { origin = {} } = options;
   return runTx(
     async (client) => {
       const { rows } = await client.query<{ active: boolean }>(
         `SELECT set_config('app.user_id', $1::text, true),
               set_config('statement_timeout', $2::text, true),
+              set_config('app.source', $3::text, true),
+              set_config('app.grant_id', $4::text, true),
+              set_config('app.request_id', $5::text, true),
               EXISTS (SELECT 1 FROM users WHERE id = $1::text::uuid AND deleted_at IS NULL) AS active`,
-        [userId, options.snapshot ? SNAPSHOT_STATEMENT_TIMEOUT : STATEMENT_TIMEOUT],
+        [
+          userId,
+          options.snapshot ? SNAPSHOT_STATEMENT_TIMEOUT : STATEMENT_TIMEOUT,
+          origin.grantId ? 'agent' : 'app',
+          origin.grantId ?? '',
+          origin.requestId ?? '',
+        ],
       );
       if (!rows[0]?.active) throw new ApiError(401, 'UNAUTHENTICATED');
     },

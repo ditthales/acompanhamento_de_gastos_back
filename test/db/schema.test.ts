@@ -227,6 +227,22 @@ const expectedColumns: Record<string, string[]> = {
     'notes',
     'created_at',
   ],
+  audit_log: [
+    'id',
+    'workspace_id',
+    'user_id',
+    'source',
+    'grant_id',
+    'grant_name',
+    'request_id',
+    'table_name',
+    'row_id',
+    'action',
+    'item',
+    'before',
+    'after',
+    'at',
+  ],
   budgets: ['id', 'workspace_id', 'category_id', 'cycle_id', 'amount_cents', 'updated_at'],
   budget_closures: ['workspace_id', 'cycle_id', 'category_id', 'closed_at'],
   email_outbox: [
@@ -312,6 +328,7 @@ const expectedViews = [
 
 const expectedFunctions = [
   'assert_cycle_open',
+  'audit_change',
   'bootstrap_user',
   'create_workspace',
   'current_app_user',
