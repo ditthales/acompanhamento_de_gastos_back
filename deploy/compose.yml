@@ -60,6 +60,7 @@ services:
       SMTP_URL: ${SMTP_URL:?rode o setup-email.sh}
       MAIL_FROM: Tudo Acertado <nao-responda@tudoacertado.com.br>
       APP_URL: https://app.tudoacertado.com.br
+      API_URL: https://api.tudoacertado.com.br
       DOCS_ENABLED: 'false'
       LOG_LEVEL: info
       PORT: '3000'

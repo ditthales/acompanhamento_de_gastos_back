@@ -152,6 +152,13 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   nome ou descrição, `npm run mcp:eval` faz as 20 perguntas de `evals/perguntas.json` a um modelo pelo
   Claude Code, contra a API local, e confere a ferramenta escolhida e a resposta. Fica fora do CI.
 
+- **Conectar um agente por OAuth** (BE-165): em vez de colar um token, a pessoa clica em conectar no
+  agente e autoriza na tela `/autorizar` do app. O `401` de `/mcp` leva aos documentos de descoberta
+  (`/.well-known/…`), e `/oauth/authorize` guarda o pedido por 10 minutos. O cliente é a URL de um
+  documento que ele publica (Client ID Metadata Document): não há cadastro de clientes. PKCE S256 é
+  obrigatório, a volta é igual à registrada, e o código vale 60 segundos, uma vez. O documento é baixado
+  sem alcançar a rede interna (`src/modules/oauth/download.ts`). `API_URL` é o endereço público da API,
+  que entra nesses documentos: obrigatória em produção.
 - **Requisito de implantação**: por causa do `SameSite=Strict`, o app e a API precisam ficar no
   **mesmo site** (mesmo domínio registrável, por exemplo `app.tudoacertado.com.br` e
   `api.tudoacertado.com.br`, com `COOKIE_DOMAIN=tudoacertado.com.br`). Em domínios
@@ -165,6 +172,7 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
     banco e não aparece na resposta.
   - `GET {ws}/export`: 5 por hora por usuário.
   - `/mcp`: 60 por minuto por credencial de agente, num contador que não mexe no do app.
+  - `/oauth/authorize`: 30 por minuto por IP.
   - `POST /v1/me/email/resend`: 1 por minuto e 5 por dia por conta, também no banco.
   - 5 falhas seguidas de login do mesmo e-mail bloqueiam o e-mail por 15 min
     (`app.loginLockout`, `src/modules/auth/lockout.ts`).
@@ -372,6 +380,17 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   valor inteiro nele, e nada segue. `deferred_cents` passa a incluir o previsto que veio. O saldo real e
   a passagem ao fechar não mudam. Muda BE-103, BE-104 e BE-114. Código: view `person_cycle_deferred`
   (migração `034`).
+
+- **D-030 · Servidor OAuth próprio, só com o que os agentes usam (BE-165).** Para conectar pelo Claude, a
+  API precisa ser um servidor de autorização. Avaliado o `oidc-provider` 9.16, que é mantido e
+  certificado: traz OpenID Connect, sessões e cookies próprios, um segundo framework (Koa) e uma camada de
+  armazenamento genérica. A sessão, a tela de autorização (que fica no app), o acesso preso a um espaço, a
+  lista de `agent_grants` e a tolerância na renovação teriam que ser escritos do mesmo jeito, em volta
+  dele. Um provedor pronto custaria à parte e guardaria as contas fora daqui. O que se precisa é pouco: um
+  fluxo (código com PKCE), clientes públicos e tokens opacos, sem chaves nem JWT. Fica em
+  `src/modules/oauth/`, sem acrescentar o resto do padrão. Se um dia for preciso login por terceiros ou
+  clientes com segredo, a biblioteca volta à mesa antes de crescer isto. Muda BE-165 e BE-166. Migração
+  `037`.
 
 ## Produção
 

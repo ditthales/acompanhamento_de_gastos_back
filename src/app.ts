@@ -23,6 +23,7 @@ import { healthRoutes } from './modules/health/routes.js';
 import { installmentRoutes } from './modules/installments/routes.js';
 import { mcpRoutes } from './modules/mcp/routes.js';
 import { meRoutes } from './modules/me/routes.js';
+import { oauthRoutes } from './modules/oauth/routes.js';
 import { peopleRoutes } from './modules/people/routes.js';
 import { recurringRoutes } from './modules/recurring/routes.js';
 import { reportRoutes } from './modules/reports/routes.js';
@@ -154,6 +155,9 @@ export async function buildApp(config: Config, options: BuildAppOptions = {}) {
 
   // BE-163: /mcp/workspaces/:workspaceId, para os agentes de IA.
   await app.register(mcpRoutes);
+
+  // BE-165: /.well-known, /oauth e /v1/oauth.
+  await app.register(oauthRoutes);
 
   // Rotas de /v1 (BE-022 em diante) são registradas aqui pelas próximas issues.
 

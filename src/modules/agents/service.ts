@@ -1,5 +1,5 @@
 // Regras de negócio. Recebe o `tx` da transação e chama o repositório.
-import { withAnonTx } from '../../db/tx.js';
+import { withAnonTx, type Tx } from '../../db/tx.js';
 import { businessRule, notFound } from '../../lib/errors.js';
 import type { WsCtx } from '../../plugins/workspace.js';
 import { enqueueEmail } from '../email/outbox.js';
@@ -7,12 +7,14 @@ import {
   countActiveGrants,
   findActiveGrantByToken,
   findGrantNotice,
+  insertOauthGrant,
   insertTokenGrant,
   listGrants,
   lockGrants,
   revokeGrant,
   touchGrant,
   type ActiveGrant,
+  type AgentScope,
   type GrantRow,
 } from './repository.js';
 import type { AgentGrantBody, CreateAgentGrantInput, CreatedAgentGrantBody } from './schemas.js';
@@ -45,10 +47,7 @@ export async function createAgentGrant(
   appUrl: string,
   input: CreateAgentGrantInput,
 ): Promise<CreatedAgentGrantBody> {
-  await lockGrants(tx, ws.id, userId);
-  if ((await countActiveGrants(tx, ws.id, userId)) >= MAX_ACTIVE_GRANTS) {
-    throw businessRule('too_many_agent_grants', { limit: MAX_ACTIVE_GRANTS });
-  }
+  await assertRoomForGrant(tx, ws.id, userId);
   const token = createAgentToken();
   const row = await insertTokenGrant(tx, ws.id, userId, {
     id: input.id,
@@ -57,14 +56,52 @@ export async function createAgentGrant(
     tokenHash: hashAgentToken(token),
     days: input.expires_in_days,
   });
-  const notice = await findGrantNotice(tx, ws.id, userId);
+  await notifyGrant(tx, appUrl, ws.id, userId, row.name);
+  return { ...toGrant(row), token };
+}
+
+/** Já com 10 acessos ativos: `422`. Trava as criações desta pessoa até o fim da transação. */
+export async function assertRoomForGrant(tx: Tx, workspaceId: string, userId: string) {
+  await lockGrants(tx, workspaceId, userId);
+  if ((await countActiveGrants(tx, workspaceId, userId)) >= MAX_ACTIVE_GRANTS) {
+    throw businessRule('too_many_agent_grants', { limit: MAX_ACTIVE_GRANTS });
+  }
+}
+
+/** Avisa a pessoa de que um agente ganhou acesso. Precisa da transação dela: o nome do espaço tem RLS. */
+export async function notifyGrant(
+  tx: Tx,
+  appUrl: string,
+  workspaceId: string,
+  userId: string,
+  name: string,
+): Promise<void> {
+  const notice = await findGrantNotice(tx, workspaceId, userId);
   await enqueueEmail(tx, notice.email, 'agente_autorizado', {
-    name: row.name,
+    name,
     workspace: notice.workspace,
     link: `${appUrl}/configuracoes/agentes`,
   });
-  return { ...toGrant(row), token };
 }
+
+/** Um acesso por OAuth acaba depois de tantos dias sem uso. */
+export const OAUTH_IDLE_DAYS = 30;
+
+/** Acesso autorizado por OAuth (BE-165). O aviso já saiu quando a pessoa autorizou. */
+export async function createOauthGrant(
+  tx: Tx,
+  grant: {
+    workspaceId: string;
+    userId: string;
+    name: string;
+    clientId: string;
+    scopes: AgentScope[];
+  },
+): Promise<string> {
+  return insertOauthGrant(tx, { ...grant, days: OAUTH_IDLE_DAYS });
+}
+
+export { revokeLeakedGrant } from './repository.js';
 
 /** `DELETE {ws}/agent-grants/{id}` (BE-162): vale já na próxima chamada do agente. */
 export async function revokeAgentGrant(ctx: WsCtx, grantId: string): Promise<void> {

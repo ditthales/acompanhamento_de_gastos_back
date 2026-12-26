@@ -31,7 +31,13 @@ const toOpenApiPath = (url: string) => url.replace(/:([A-Za-z0-9_]+)/g, '{$1}');
  * Fora do contrato de propósito: `/mcp` fala MCP, e os agentes descobrem as ferramentas pelo próprio
  * protocolo (`tools/list`), não pelo OpenAPI (BE-163).
  */
-const NOT_IN_CONTRACT = ['/mcp/workspaces/:workspaceId'];
+const NOT_IN_CONTRACT = [
+  '/mcp/workspaces/:workspaceId',
+  // Descoberta e autorização seguem o OAuth, que já define o contrato (BE-165).
+  '/.well-known/oauth-authorization-server',
+  '/.well-known/oauth-protected-resource/mcp/workspaces/:workspaceId',
+  '/oauth/authorize',
+];
 
 /** Rotas registradas (sem HEAD, que o Fastify cria sozinho para cada GET). */
 const registered = (app: App) =>

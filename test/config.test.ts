@@ -59,6 +59,16 @@ describe('parseConfig', () => {
     expect(parseConfig(testEnv()).smtp).toBeUndefined();
   });
 
+  it('API_URL é obrigatória em produção; fora dela, a porta local (BE-165)', () => {
+    expect(problemsOf(testEnv({ NODE_ENV: 'production', API_URL: undefined }))).toEqual([
+      'API_URL: obrigatória em produção',
+    ]);
+    expect(parseConfig(testEnv()).apiUrl).toBe('http://localhost:3000');
+    expect(parseConfig(testEnv({ API_URL: 'https://api.exemplo.com/' })).apiUrl).toBe(
+      'https://api.exemplo.com',
+    );
+  });
+
   it('APP_URL: sem ela, a primeira origem do CORS (BE-146)', () => {
     expect(parseConfig(testEnv()).appUrl).toBe('http://localhost:5173');
     expect(parseConfig(testEnv({ APP_URL: 'https://app.exemplo.com/' })).appUrl).toBe(

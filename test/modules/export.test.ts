@@ -54,7 +54,7 @@ describe('GET {ws}/export (BE-149)', () => {
   const toCents = (money: string) => Number(money.replace(',', ''));
 
   /** Acessos de agentes são credenciais, não dados do espaço (BE-162). */
-  const NOT_EXPORTED = ['agent_grants'];
+  const NOT_EXPORTED = ['agent_grants', 'oauth_codes'];
 
   it('a lista de tabelas tem todas as que têm workspace_id no banco', async () => {
     const { rows } = await asOwner<{ name: string }>(
