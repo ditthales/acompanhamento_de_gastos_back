@@ -2,6 +2,26 @@
 import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 
+const AGENT_TABLES = { names: 'agent_grants', module: 'src/modules/agents' };
+const OAUTH_TABLES = { names: 'oauth_requests|oauth_codes', module: 'src/modules/oauth' };
+
+/** Proíbe citar as tabelas em `src`, menos nos arquivos de `owners`. */
+const onlyOwnersQuery = (owners, tables) => ({
+  files: ['src/**/*.ts'],
+  ignores: [...owners, 'src/jobs/cleanup.ts'],
+  rules: {
+    'no-restricted-syntax': [
+      'error',
+      ...tables.flatMap(({ names, module }) =>
+        ['Literal[value', 'TemplateElement[value.raw'].map((node) => ({
+          selector: `${node}=/\\b(${names})\\b/]`,
+          message: `Tabela sem RLS: use as funções de ${module}.`,
+        })),
+      ),
+    ],
+  },
+});
+
 export default tseslint.config(
   { ignores: ['dist/', 'coverage/', 'node_modules/', 'migrations/'] },
   js.configs.recommended,
@@ -34,10 +54,16 @@ export default tseslint.config(
   {
     // BE-004: o pool e withAnonTx() só podem ser usados dentro de src/db/**, src/modules/auth/** e
     // src/modules/email/** (a fila de e-mails não tem usuário, BE-146) e src/modules/agents/** (o token do
-    // agente é conferido antes de haver usuário, BE-162).
+    // agente é conferido antes de haver usuário, BE-162) e src/modules/oauth/** (idem, BE-165).
     // Todo o resto passa por withUserTx() (src/db/tx.ts).
     files: ['src/**/*.ts'],
-    ignores: ['src/db/**', 'src/modules/auth/**', 'src/modules/email/**', 'src/modules/agents/**'],
+    ignores: [
+      'src/db/**',
+      'src/modules/auth/**',
+      'src/modules/email/**',
+      'src/modules/agents/**',
+      'src/modules/oauth/**',
+    ],
     rules: {
       'no-restricted-imports': [
         'error',
@@ -59,22 +85,9 @@ export default tseslint.config(
       ],
     },
   },
-  {
-    // BE-162: agent_grants não tem RLS, então só src/modules/agents/** a consulta (e a limpeza diária,
-    // que roda como dona do banco).
-    files: ['src/**/*.ts'],
-    ignores: ['src/modules/agents/**', 'src/jobs/cleanup.ts'],
-    rules: {
-      'no-restricted-syntax': [
-        'error',
-        ...[
-          'Literal[value=/\\bagent_grants\\b/]',
-          'TemplateElement[value.raw=/\\bagent_grants\\b/]',
-        ].map((selector) => ({
-          selector,
-          message: 'agent_grants não tem RLS: use as funções de src/modules/agents (BE-162).',
-        })),
-      ],
-    },
-  },
+  // Tabelas sem RLS: só o módulo de cada uma as consulta (BE-162, BE-165), e a limpeza diária, que roda
+  // como dona do banco.
+  onlyOwnersQuery(['src/modules/agents/**', 'src/modules/oauth/**'], [AGENT_TABLES, OAUTH_TABLES]),
+  { ...onlyOwnersQuery([], [OAUTH_TABLES]), files: ['src/modules/agents/**/*.ts'] },
+  { ...onlyOwnersQuery([], [AGENT_TABLES]), files: ['src/modules/oauth/**/*.ts'] },
 );

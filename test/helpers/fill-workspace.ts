@@ -113,5 +113,13 @@ export async function fillWorkspace(ws: { id: string }) {
        FROM workspace_members WHERE workspace_id = $1 LIMIT 1`,
     w,
   );
+  await asOwner(
+    `INSERT INTO oauth_codes (code_hash, client_id, client_name, redirect_uri, code_challenge,
+                              workspace_id, user_id, scopes, expires_at)
+     SELECT sha256(workspace_id::text::bytea), 'x', 'Agente', 'x', 'x', workspace_id, user_id,
+            ARRAY['finance:read'], now()
+       FROM workspace_members WHERE workspace_id = $1 LIMIT 1`,
+    w,
+  );
   return { jan, feb, market, deleted };
 }

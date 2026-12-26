@@ -64,6 +64,7 @@ const envSchema = z
     SMTP_URL: smtpUrl.optional(),
     MAIL_FROM: z.string().regex(/@/, 'deve ter um endereço de e-mail').optional(),
     APP_URL: z.url().optional(),
+    API_URL: z.url().optional(),
   })
   .superRefine((env, ctx) => {
     // BE-146: sem envio, ninguém recupera a senha, e só se descobriria quando alguém precisasse.
@@ -73,6 +74,10 @@ const envSchema = z
         path: ['SMTP_URL'],
         message: 'obrigatória em produção',
       });
+    }
+    // BE-165: é o emissor dos tokens de agente. Errado, nenhum agente conecta.
+    if (env.NODE_ENV === 'production' && !env.API_URL) {
+      ctx.addIssue({ code: 'custom', path: ['API_URL'], message: 'obrigatória em produção' });
     }
     if (env.SMTP_URL && !env.MAIL_FROM) {
       ctx.addIssue({ code: 'custom', path: ['MAIL_FROM'], message: 'obrigatória com SMTP_URL' });
@@ -100,6 +105,8 @@ const envSchema = z
       (env.NODE_ENV === 'production' ? ('invite' as const) : ('open' as const)),
     // BE-146: sem SMTP (fora de produção), o e-mail vai para o log ou para a memória.
     smtp: env.SMTP_URL && env.MAIL_FROM ? { url: env.SMTP_URL, from: env.MAIL_FROM } : undefined,
+    // Endereço público desta API, como os agentes a alcançam.
+    apiUrl: (env.API_URL ?? `http://localhost:${env.PORT}`).replace(/\/$/, ''),
     // Endereço do app nos links. Sem ele, a primeira origem do CORS.
     appUrl: (env.APP_URL ?? env.CORS_ORIGINS[0]!).replace(/\/$/, ''),
   }));

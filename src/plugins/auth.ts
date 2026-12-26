@@ -35,7 +35,7 @@ const authPlugin: FastifyPluginCallback<{ config: Config }> = (app, { config }, 
     if (req.is404) return;
     if (req.routeOptions.config.public === true) return;
     if (req.routeOptions.config.auth === 'agent') {
-      await authenticateAgent(req, reply, config.corsOrigins);
+      await authenticateAgent(req, reply, config);
       return;
     }
 

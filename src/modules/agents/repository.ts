@@ -64,6 +64,25 @@ export async function insertTokenGrant(
   return rows[0]!;
 }
 
+export async function insertOauthGrant(
+  tx: Tx,
+  grant: {
+    workspaceId: string;
+    userId: string;
+    name: string;
+    clientId: string;
+    scopes: AgentScope[];
+    days: number;
+  },
+): Promise<string> {
+  const { rows } = await tx.query<{ id: string }>(
+    `INSERT INTO agent_grants (workspace_id, user_id, kind, name, client_id, scopes, expires_at)
+     VALUES ($1, $2, 'oauth', $3, $4, $5, now() + make_interval(days => $6)) RETURNING id`,
+    [grant.workspaceId, grant.userId, grant.name, grant.clientId, grant.scopes, grant.days],
+  );
+  return rows[0]!.id;
+}
+
 /** As não revogadas, inclusive as vencidas, da mais nova para a mais antiga. Sem `userId`, de todos. */
 export async function listGrants(
   tx: Tx,
@@ -93,6 +112,14 @@ export async function revokeGrant(
     [workspaceId, grantId, userId ?? null],
   );
   return rowCount === 1;
+}
+
+/** Revoga sem conferir de quem é: para o próprio servidor, quando a credencial vazou. */
+export async function revokeLeakedGrant(tx: Tx, grantId: string): Promise<void> {
+  await tx.query(
+    `UPDATE agent_grants SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL`,
+    [grantId],
+  );
 }
 
 export interface ActiveGrant {

@@ -93,14 +93,18 @@ describe('/mcp/workspaces/{id} (BE-163)', () => {
       expect(res.json<{ error: { code: string } }>().error.code).toBe('UNAUTHENTICATED');
       return res.headers['www-authenticate'];
     };
-    const invalid = 'Bearer error="invalid_token", scope="finance:read"';
+    const metadata = (id: string) =>
+      `resource_metadata="http://localhost:3000/.well-known/oauth-protected-resource/mcp/workspaces/${id}"`;
+    const invalid = `Bearer error="invalid_token", ${metadata(ws.id)}, scope="finance:read"`;
 
     expect((await post(bearer())).statusCode).toBe(200);
-    expect(await refused({})).toBe('Bearer scope="finance:read"');
+    expect(await refused({})).toBe(`Bearer ${metadata(ws.id)}, scope="finance:read"`);
     expect(await refused(bearer('agt_nao-existe'))).toBe(invalid);
     const other = await makeWorkspace(owner, 'Outro');
-    expect(await refused(bearer(), other.id)).toBe(invalid);
-    expect(await refused(bearer(), 'nao-e-uuid')).toBe(invalid);
+    expect(await refused(bearer(), other.id)).toBe(invalid.replace(ws.id, other.id));
+    expect(await refused(bearer(), 'nao-e-uuid')).toBe(
+      'Bearer error="invalid_token", scope="finance:read"',
+    );
 
     const expired = await agentToken(app, owner, ws.id);
     await asOwner(
