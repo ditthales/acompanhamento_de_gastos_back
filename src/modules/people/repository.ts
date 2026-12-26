@@ -140,6 +140,28 @@ export async function openBalance(tx: Tx, workspaceId: string, personId: string)
   return rows[0]!.open_balance_cents;
 }
 
+/**
+ * Saldo de cada pessoa até o ciclo aberto, sem as parcelas e contas já lançadas nos planejados
+ * seguintes (BE-187). Sem ciclo aberto, até o último já começado. Quem não tem saldo fica de fora.
+ */
+export async function balancesUntilCurrent(
+  tx: Tx,
+  workspaceId: string,
+): Promise<Map<string, number>> {
+  const { rows } = await tx.query<{ person_id: string; balance_cents: number }>(
+    `SELECT b.person_id, SUM(b.balance_cents)::int8 AS balance_cents
+       FROM person_cycle_balances b
+       JOIN cycles c ON c.workspace_id = b.workspace_id AND c.id = b.cycle_id
+      WHERE b.workspace_id = $1
+        AND c.reference_month <= (SELECT reference_month FROM cycles
+                                   WHERE workspace_id = $1 AND status <> 'planned'
+                                   ORDER BY status = 'open' DESC, reference_month DESC LIMIT 1)
+      GROUP BY b.person_id`,
+    [workspaceId],
+  );
+  return new Map(rows.map((r) => [r.person_id, r.balance_cents]));
+}
+
 /** Arquiva a pessoa. Idempotente: já arquivada, nada muda (mantém o `archived_at` original). */
 export async function archivePerson(tx: Tx, workspaceId: string, personId: string): Promise<void> {
   await tx.query(
@@ -165,6 +187,7 @@ export interface PersonCycleBalanceRow {
   balance_cents: number;
   agreed_cents: number | null;
   forecast_in_cents: number;
+  deferred_cents: number;
   pending_cents: number;
 }
 
@@ -186,7 +209,7 @@ export async function listPersonCycleBalances(
             b.paid_cents::int8 AS paid_cents, b.carried_in_cents::int8 AS carried_in_cents,
             b.carried_out_cents::int8 AS carried_out_cents, b.balance_cents::int8 AS balance_cents,
             b.agreed_cents, b.forecast_in_cents::int8 AS forecast_in_cents,
-            b.pending_cents::int8 AS pending_cents
+            b.deferred_cents::int8 AS deferred_cents, b.pending_cents::int8 AS pending_cents
        FROM person_cycle_expected b
        JOIN cycles c ON c.workspace_id = b.workspace_id AND c.id = b.cycle_id
       WHERE b.workspace_id = $1 AND b.person_id = $2

@@ -245,7 +245,9 @@ export interface ChecklistItemRow extends Omit<PendingItemRow, 'item_kind'> {
   category_id: string | null;
   owed_cents: number | null;
   settled_cents: number | null;
+  received_cents: number | null;
   agreed_cents: number | null;
+  deferred_cents: number | null;
   carried_in_cents: number | null;
   carried_out_cents: number | null;
   forecast_in_cents: number | null;
@@ -277,6 +279,7 @@ export async function listChecklistItems(
             t.category_id, COALESCE(t.custom_amount, false) AS custom_amount, t.recurring_template_id,
             t.installment_plan_id,
             e.owed_cents::int8 AS owed_cents, e.settled_cents::int8 AS settled_cents,
+            e.received_cents::int8 AS received_cents, e.deferred_cents::int8 AS deferred_cents,
             e.agreed_cents, COALESCE(s.carried_in_cents, e.carried_in_cents)::int8 AS carried_in_cents,
             s.carried_out_cents,
             e.forecast_in_cents::int8 AS forecast_in_cents,
@@ -713,6 +716,7 @@ export interface CyclePersonBalanceRow {
   balance_cents: number;
   agreed_cents: number | null;
   forecast_in_cents: number;
+  deferred_cents: number;
   pending_cents: number;
   previous_balance_cents: number;
 }
@@ -750,6 +754,7 @@ export async function listCyclePeopleBalances(
             COALESCE(cur.balance_cents, 0)::int8 AS balance_cents,
             a.amount_cents AS agreed_cents,
             COALESCE(cur.forecast_in_cents, 0)::int8 AS forecast_in_cents,
+            COALESCE(cur.deferred_cents, 0)::int8 AS deferred_cents,
             COALESCE(cur.pending_cents, 0)::int8 AS pending_cents,
             COALESCE(prev.previous_balance_cents, 0)::int8 AS previous_balance_cents
        FROM people p

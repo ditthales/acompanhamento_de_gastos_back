@@ -337,6 +337,137 @@ describe('ferramentas de leitura dos agentes (BE-164)', () => {
     await agent.close();
   });
 
+  describe('ciclo com valor combinado (BE-187)', () => {
+    const agreed = async () => {
+      const space = await makeWorkspace(owner, 'Combinado');
+      const agent = await connectAgent(
+        app,
+        space.id,
+        (await agentToken(app, owner, space.id)).token,
+      );
+      const jan = await makeCycle(space, {
+        label: 'jan-27',
+        start_date: '2027-01-01',
+        end_date: '2027-01-31',
+        status: 'open',
+      });
+      const feb = await makeCycle(space, {
+        label: 'fev-27',
+        start_date: '2027-02-01',
+        end_date: '2027-02-28',
+      });
+      const bia = await makePerson(space, { name: 'Bia' });
+      const add = async (
+        cycle: typeof jan,
+        type: 'income' | 'expense',
+        cents: number,
+        more = '',
+      ) => {
+        const t = await makeTransaction(space, { cycle, type, amount_cents: cents });
+        if (more) await asOwner(`UPDATE transactions SET ${more} WHERE id = '${t.id}'`);
+      };
+      const withBia = `counterparty_person_id = '${bia.id}'`;
+      await add(jan, 'income', 500_000);
+      await add(jan, 'income', 300_000, withBia);
+      await add(jan, 'expense', 650_000);
+      await add(jan, 'expense', 50_000, 'settled_at = now()');
+      await add(feb, 'income', 20_000, withBia);
+      const send = async (method: 'PUT' | 'POST', path: string, payload: object) => {
+        const res = await app.inject({
+          method,
+          url: `/v1/workspaces/${space.id}/${path}`,
+          headers: await login(owner),
+          payload,
+        });
+        expect(res.statusCode, res.body).toBeLessThan(300);
+      };
+      const ask = async (name: string, args: Json = {}): Promise<Json> => {
+        const res = await agent.callTool({ name, arguments: args });
+        expect(res.isError ?? false, JSON.stringify(res.content)).toBe(false);
+        return res.structuredContent as Json;
+      };
+      const itemOfBia = async (args: Json = {}) =>
+        (await ask('resumo_do_ciclo', { items: 'all', ...args })).items.find(
+          (i: Json) => i.user_text.label === 'Bia',
+        );
+      return { agent, jan, bia, send, ask, itemOfBia };
+    };
+
+    it('o saldo projetado vem primeiro, e o adiado não parece recebido', async () => {
+      const { agent, jan, bia, send, ask, itemOfBia } = await agreed();
+      expect(await itemOfBia()).toMatchObject({ agreed: null, deferred: { cents: 0 } });
+
+      await send('PUT', `cycles/${jan.id}/people/${bia.id}/agreement`, { amount_cents: 100_000 });
+
+      const { summary } = await ask('resumo_do_ciclo');
+      expect(Object.keys(summary)[0]).toBe('projected_balance');
+      expect(summary).toMatchObject({
+        projected_balance: { cents: -50_000, text: '-R$ 500,00' },
+        pending_income: { cents: 600_000 },
+        pending_expense: { cents: 650_000 },
+        received_income: { cents: 0 },
+        paid_expense: { cents: 50_000 },
+        deferred_income: { cents: 200_000 },
+        total_income: { cents: 600_000 },
+        total_expense: { cents: 700_000 },
+      });
+      expect(await itemOfBia()).toMatchObject({
+        amount: { cents: 300_000 },
+        pending: { cents: 100_000 },
+        agreed: { cents: 100_000 },
+        received: { cents: 0 },
+        deferred: { cents: 200_000 },
+      });
+
+      await send('POST', 'settlements', {
+        person_id: bia.id,
+        cycle_id: jan.id,
+        amount_cents: 40_000,
+      });
+      expect(await itemOfBia()).toMatchObject({
+        pending: { cents: 60_000 },
+        received: { cents: 40_000 },
+        deferred: { cents: 200_000 },
+      });
+      expect((await ask('resumo_do_ciclo')).summary).toMatchObject({
+        received_income: { cents: 40_000 },
+        deferred_income: { cents: 200_000 },
+      });
+      await agent.close();
+    });
+
+    it('saldos: o combinado, o que veio previsto e o saldo sem as parcelas futuras', async () => {
+      const { agent, jan, bia, send, ask } = await agreed();
+      await send('PUT', `cycles/${jan.id}/people/${bia.id}/agreement`, { amount_cents: 100_000 });
+
+      const inJan = await ask('saldos_de_pessoas', { cycle: 'jan-27' });
+      expect(inJan.people[0].cycles[0]).toMatchObject({
+        balance: { cents: 300_000 },
+        agreed: { cents: 100_000 },
+        expected: { cents: 100_000 },
+        deferred: { cents: 200_000 },
+        forecast_in: { cents: 0 },
+      });
+
+      const total = {
+        total_balance: { cents: 320_000 },
+        balance_until_current: { cents: 300_000 },
+      };
+      expect((await ask('saldos_de_pessoas')).people).toMatchObject([{ name: 'Bia', ...total }]);
+      const one = await ask('saldos_de_pessoas', { person: 'Bia' });
+      expect(one.people[0]).toMatchObject(total);
+      expect(one.people[0].cycles[0]).toMatchObject({
+        cycle: 'fev-27',
+        balance: { cents: 20_000 },
+        agreed: null,
+        forecast_in: { cents: 200_000 },
+        expected: { cents: 220_000 },
+        deferred: { cents: 0 },
+      });
+      await agent.close();
+    });
+  });
+
   it('toda ferramenta é só de leitura', () => {
     expect(TOOLS.map((tool) => tool.scope)).toEqual(TOOLS.map(() => 'finance:read'));
   });

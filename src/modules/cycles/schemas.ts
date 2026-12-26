@@ -703,6 +703,16 @@ export const ChecklistTransactionItem = z
 
 /** O combinado e o que veio do ciclo anterior, nos itens de pessoa (BE-114). */
 const expectedFields = {
+  received_cents: z
+    .number()
+    .int()
+    .describe('O que ela já me pagou no ciclo: acertos e receitas com ela.'),
+  deferred_cents: z
+    .number()
+    .int()
+    .describe(
+      'O que passa do combinado e fica previsto no próximo ciclo. Não foi recebido; 0 sem combinado.',
+    ),
   agreed_cents: z
     .number()
     .int()
@@ -1228,6 +1238,12 @@ export const personCycleFields = {
       'Previsto do ciclo anterior ainda não fechado: o que passa do combinado lá, inclusive o ' +
         'que já tinha chegado previsto nele. Não está em `balance_cents`, porque ainda pode mudar.',
     ),
+  deferred_cents: z
+    .number()
+    .int()
+    .describe(
+      'O que passa do combinado e fica previsto no próximo ciclo. Não foi recebido; 0 sem combinado.',
+    ),
   pending_cents: z
     .number()
     .int()
@@ -1280,6 +1296,7 @@ export const CyclePeopleBalances = z
             balance_cents: 48210,
             agreed_cents: null,
             forecast_in_cents: 0,
+            deferred_cents: 0,
             pending_cents: 48210,
             previous_balance_cents: 50000,
           },
@@ -1296,6 +1313,7 @@ export const CyclePeopleBalances = z
             balance_cents: 31540,
             agreed_cents: null,
             forecast_in_cents: 0,
+            deferred_cents: 0,
             pending_cents: 31540,
             previous_balance_cents: 0,
           },

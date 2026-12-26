@@ -148,8 +148,10 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   `buscar_lancamentos`, `gastos_por_categoria`, `orcamentos`, `parcelamentos`, `saldos_de_pessoas`,
   `reservas`, `listar_ciclos` e `listar_cadastros`. Aceitam nomes sem acento (`lib/resolve.ts`), devolvem
   valores em centavos e formatados, até 50 itens por vez, e põem o texto escrito por pessoas em
-  `user_text`. Ferramenta nova: um arquivo em `tools/` e uma linha em `tools/index.ts`. Depois de mudar
-  nome ou descrição, `npm run mcp:eval` faz as 20 perguntas de `evals/perguntas.json` a um modelo pelo
+  `user_text`. O resultado de um ciclo é sempre o `projected_balance`, o "Saldo projetado" da tela: vem
+  primeiro no resumo, e as instruções do servidor mandam abrir com ele. O valor combinado com uma pessoa
+  aparece em `agreed`, e o que passa dele, em `deferred`, para não parecer recebido (BE-187). Ferramenta nova: um arquivo em `tools/` e uma linha em `tools/index.ts`. Depois de mudar
+  nome ou descrição, `npm run mcp:eval` faz as perguntas de `evals/perguntas.json` a um modelo pelo
   Claude Code, contra a API local, e confere a ferramenta escolhida e a resposta. Fica fora do CI.
 
 - **Conectar um agente por OAuth** (BE-165): em vez de colar um token, a pessoa clica em conectar no
