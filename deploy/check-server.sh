@@ -27,6 +27,9 @@ done
 # Continua assim até a próxima limpeza que terminar bem (BE-151).
 if systemctl is-failed --quiet gastos-cleanup.service 2>/dev/null; then problems+=('a limpeza diária falhou'); fi
 
+# Idem, até a próxima vez que a demonstração for refeita (BE-192).
+if systemctl is-failed --quiet gastos-demo.service 2>/dev/null; then problems+=('refazer a demonstração falhou'); fi
+
 path='' message="disco em $used%, certificados em dia"
 if ((${#problems[@]})); then
   path=/fail
