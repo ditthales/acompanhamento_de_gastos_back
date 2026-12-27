@@ -672,6 +672,23 @@ const statementCarryFields = {
     .describe('Resto que passou para a fatura seguinte quando o ciclo fechou.'),
 };
 
+/** Fechamento real da fatura (BE-197). */
+const statementCloseFields = {
+  closed_on: date
+    .nullable()
+    .describe(
+      'Dia em que a fatura fechou de verdade, informado em `POST {ws}/statements/{id}/close`; `null` ' +
+        'enquanto ela é só uma projeção.',
+    ),
+  projected_cents: z
+    .number()
+    .int()
+    .describe(
+      'Soma das despesas do cartão no ciclo (estornos reduzem), mais `carried_in_cents`. Igual a ' +
+        '`amount_cents` até a fatura ser fechada; depois, a diferença é `amount_cents − projected_cents`.',
+    ),
+};
+
 const checklistBase = {
   item_id: uuid,
   label: z
@@ -703,6 +720,7 @@ export const ChecklistStatementItem = z
       .describe('Total já pago; `null` se não há pagamento registrado.'),
     status: StatementStatus,
     ...statementCarryFields,
+    ...statementCloseFields,
   })
   .meta({
     id: 'ChecklistStatementItem',
@@ -1035,6 +1053,10 @@ export const ExpenseReconciliation = z
       .number()
       .int()
       .describe('Resto de fatura que veio de um ciclo anterior.'),
+    statement_adjustments_cents: z
+      .number()
+      .int()
+      .describe('Valor real menos lançamentos, nas faturas fechadas do ciclo (BE-197).'),
     goal_contributions_cents: z.number().int().describe('Aportes do ciclo nas reservas.'),
     budget_reserved_cents: z.number().int().describe('O que falta gastar dos orçamentos abertos.'),
     total_expense_cents: z
@@ -1046,8 +1068,8 @@ export const ExpenseReconciliation = z
     id: 'ExpenseReconciliation',
     description:
       'As parcelas, com sinal, que levam do total por categoria ao total de despesas do resumo: ' +
-      '`expenses + people + statement_carried_in + goal_contributions + budget_reserved = ' +
-      'total_expense`.',
+      '`expenses + people + statement_carried_in + statement_adjustments + ' +
+      'goal_contributions + budget_reserved = total_expense`.',
   });
 
 /** Resposta de `GET {ws}/cycles/{id}/category-totals` (BE-060). */
@@ -1121,6 +1143,7 @@ export const CategoryTotals = z
           expenses_cents: 788000,
           people_cents: -12000,
           statement_carried_in_cents: 0,
+          statement_adjustments_cents: 0,
           goal_contributions_cents: 25000,
           budget_reserved_cents: 8000,
           total_expense_cents: 809000,
@@ -1139,7 +1162,7 @@ export const Statement = z
     account_name: z.string().describe('Nome do cartão.'),
     closing_date: date
       .nullable()
-      .describe('Fechamento da fatura; `null` se o cartão não tem dia de fechamento.'),
+      .describe('Fechamento previsto; `null` se o cartão não tem dia de fechamento.'),
     due_date: date.nullable().describe('Vencimento da fatura, dentro do ciclo.'),
     custom_dates: z
       .boolean()
@@ -1148,7 +1171,7 @@ export const Statement = z
       .number()
       .int()
       .describe(
-        'Soma das despesas do cartão no ciclo (estornos reduzem), mais `carried_in_cents`.',
+        'Valor da fatura: o cobrado pelo banco, se ela foi fechada; senão, `projected_cents`.',
       ),
     transactions_count: z.number().int().describe('Quantidade de lançamentos somados.'),
     settled_at: z.iso
@@ -1168,6 +1191,7 @@ export const Statement = z
       ),
     status: StatementStatus,
     ...statementCarryFields,
+    ...statementCloseFields,
   })
   .meta({
     id: 'Statement',
@@ -1188,6 +1212,8 @@ export const Statement = z
         status: 'open',
         carried_in_cents: 0,
         carried_out_cents: 0,
+        closed_on: null,
+        projected_cents: 412350,
       },
       {
         id: '60000000-0000-4000-8000-000000000002',
@@ -1204,6 +1230,8 @@ export const Statement = z
         status: 'partial',
         carried_in_cents: 0,
         carried_out_cents: 0,
+        closed_on: '2026-12-02',
+        projected_cents: 14200,
       },
     ],
   });
@@ -1265,6 +1293,97 @@ export const UpdateStatementBody = z
   });
 
 export type UpdateStatementInput = z.output<typeof UpdateStatementBody>;
+
+/** Corpo de `POST {ws}/statements/{id}/close` (BE-197). */
+export const CloseStatementBody = z
+  .strictObject({
+    closed_on: date.describe('Dia em que a fatura fechou. A compra desse dia é desta fatura.'),
+    closed_amount_cents: z
+      .number()
+      .int()
+      .describe(
+        'Total cobrado pelo banco, em centavos, já com o resto da fatura anterior. Pode ser zero, ou ' +
+          'negativo se só há estornos.',
+      ),
+    move_transaction_ids: z
+      .array(uuid)
+      .max(500)
+      .default([])
+      .describe('Compras da prévia que mudam de fatura. As outras ficam onde estão.'),
+  })
+  .meta({
+    id: 'CloseStatement',
+    description: 'A data e o valor reais do fechamento da fatura.',
+    examples: [
+      {
+        closed_on: '2027-01-03',
+        closed_amount_cents: 115000,
+        move_transaction_ids: ['b1000000-0000-4000-8000-000000000001'],
+      },
+    ],
+  });
+
+export type CloseStatementInput = z.output<typeof CloseStatementBody>;
+
+/** Query de `GET {ws}/statements/{id}/close-preview` (BE-197). */
+export const ClosePreviewQuery = z.strictObject({
+  closed_on: date.describe('Dia em que a fatura fechou.'),
+});
+
+const MisplacedPurchase = z
+  .object({
+    id: uuid,
+    description: z.string(),
+    occurred_on: date,
+    amount_cents: z.number().int(),
+    can_move: z
+      .boolean()
+      .describe('`false`: não há ciclo seguinte aberto a mudanças, e a compra fica onde está.'),
+  })
+  .meta({ id: 'MisplacedPurchase', description: 'Compra do lado errado do fechamento.' });
+
+/** Resposta de `GET {ws}/statements/{id}/close-preview` (BE-197). */
+export const StatementClosePreview = z
+  .object({
+    projected_cents: z.number().int().describe('Soma dos lançamentos hoje, com o resto anterior.'),
+    projected_after_move_cents: z
+      .number()
+      .int()
+      .describe('A mesma soma depois de mover todas as compras com `can_move`.'),
+    next_cycle: z
+      .object({ id: uuid, label: z.string() })
+      .nullable()
+      .describe('Ciclo do mês seguinte; `null` se não existe.'),
+    leaving: z
+      .array(MisplacedPurchase)
+      .describe('Feitas depois do fechamento: são da próxima fatura.'),
+    entering: z
+      .array(MisplacedPurchase)
+      .describe('Feitas até o fechamento, mas lançadas na próxima: são desta fatura.'),
+  })
+  .meta({
+    id: 'StatementClosePreview',
+    description: 'O que mudaria ao fechar a fatura numa data. Nada é gravado.',
+    examples: [
+      {
+        projected_cents: 120000,
+        projected_after_move_cents: 112000,
+        next_cycle: { id: 'e4000000-0000-4000-8000-000000000002', label: 'jan-27-fev-27' },
+        leaving: [
+          {
+            id: 'b1000000-0000-4000-8000-000000000001',
+            description: 'Mercado',
+            occurred_on: '2027-01-04',
+            amount_cents: 8000,
+            can_move: true,
+          },
+        ],
+        entering: [],
+      },
+    ],
+  });
+
+export type StatementClosePreviewBody = z.output<typeof StatementClosePreview>;
 
 /**
  * De onde vem o saldo de uma pessoa num ciclo (BE-115), igual em `people-balances` e no extrato.

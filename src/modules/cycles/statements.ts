@@ -2,9 +2,9 @@
 // fatura no mesmo formato.
 import type { Tx } from '../../db/tx.js';
 import { statementDates, type IsoDate } from '../../lib/dates.js';
-import { ApiError, notFound } from '../../lib/errors.js';
+import { ApiError, businessRule, notFound } from '../../lib/errors.js';
 import { assertCycleWritable } from './guard.js';
-import { findCycleWithNeighbors, updateStatementDates } from './repository.js';
+import { findCycleWithNeighbors, lockStatement, updateStatementDates } from './repository.js';
 import type {
   SettleStatementInput,
   StatementBody,
@@ -29,6 +29,9 @@ export interface StatementRow {
   carried_in_cents: number;
   carried_out_cents: number;
   transactions_count: number;
+  /** Fechamento real (BE-197); `null` = ainda é a projeção. */
+  closed_on: IsoDate | null;
+  projected_cents: number;
 }
 
 /**
@@ -43,7 +46,7 @@ export async function statementRows(
   const { rows } = await tx.query<StatementRow>(
     `SELECT s.id, s.cycle_id, s.account_id, s.label AS account_name, s.closing_date, s.due_date,
             d.custom_dates, s.settled_at, s.settled_amount_cents, s.amount_cents, s.pending_cents, s.status,
-            s.carried_in_cents, s.carried_out_cents,
+            s.carried_in_cents, s.carried_out_cents, s.closed_on, s.projected_cents,
             (SELECT count(*) FROM transactions t
               WHERE t.account_id = s.account_id AND t.cycle_id = s.cycle_id
                 AND t.deleted_at IS NULL AND t.type = 'expense')::int AS transactions_count
@@ -75,6 +78,8 @@ export function toStatement(row: StatementRow): StatementBody {
     status: row.status,
     carried_in_cents: row.carried_in_cents,
     carried_out_cents: row.carried_out_cents,
+    closed_on: row.closed_on,
+    projected_cents: row.projected_cents,
   };
 }
 
@@ -105,10 +110,7 @@ export async function settleStatement(
   const found = (await statementRows(tx, workspaceId, { statementId }))[0];
   if (!found) throw notFound();
   await assertCycleWritable(tx, workspaceId, found.cycle_id);
-  await tx.query(
-    'SELECT 1 FROM account_statements WHERE workspace_id = $1 AND id = $2 FOR UPDATE',
-    [workspaceId, statementId],
-  );
+  await lockStatement(tx, workspaceId, statementId);
   const current = (await statementRows(tx, workspaceId, { statementId }))[0]!;
   if (current.status === 'paid') return toStatement(current);
   await tx.query(
@@ -146,6 +148,15 @@ export async function unsettleStatement(
   return toStatement((await statementRows(tx, workspaceId, { statementId }))[0]!);
 }
 
+/** O vencimento de uma fatura fechada continua depois do fechamento real (BE-197). */
+function assertDueAfterClosed(dueDate: IsoDate | null, closedOn: IsoDate | null): void {
+  if (dueDate && closedOn && dueDate <= closedOn) {
+    throw new ApiError(400, 'VALIDATION_ERROR', undefined, [
+      { field: 'due_date', issue: 'must be after closed_on' },
+    ]);
+  }
+}
+
 /** Os dias do cartão e o período do ciclo da fatura, para refazer as datas. */
 async function calculatedDates(tx: Tx, workspaceId: string, statementId: string) {
   const { rows } = await tx.query<{
@@ -168,7 +179,8 @@ async function calculatedDates(tx: Tx, workspaceId: string, statementId: string)
  * `PATCH {ws}/statements/{id}` (BE-157): ajusta o fechamento e o vencimento da fatura só neste
  * ciclo. Mandar uma data liga `custom_dates`, e nenhum recálculo mexe mais nela; `custom_dates:
  * false` volta às datas calculadas. Sem campos, devolve como está. O vencimento pode passar do fim
- * do ciclo (feriado no último dia), mas não vir antes do fechamento nem no mesmo dia: `400`. Ciclo
+ * do ciclo (feriado no último dia), mas não vir antes do fechamento nem no mesmo dia: `400`. Fatura
+ * fechada (BE-197) tem o fechamento real: mandar `closing_date` dá `422 statement_closed`. Ciclo
  * fechado: `409 CYCLE_CLOSED`. Não existe no workspace: `404`.
  */
 export async function updateStatement(
@@ -180,14 +192,13 @@ export async function updateStatement(
   const found = (await statementRows(tx, workspaceId, { statementId }))[0];
   if (!found) throw notFound();
   await assertCycleWritable(tx, workspaceId, found.cycle_id);
-  await tx.query(
-    'SELECT 1 FROM account_statements WHERE workspace_id = $1 AND id = $2 FOR UPDATE',
-    [workspaceId, statementId],
-  );
+  await lockStatement(tx, workspaceId, statementId);
   const current = (await statementRows(tx, workspaceId, { statementId }))[0]!;
 
+  if (current.closed_on && input.closing_date !== undefined) throw businessRule('statement_closed');
   if (input.custom_dates === false) {
     const dates = await calculatedDates(tx, workspaceId, statementId);
+    assertDueAfterClosed(dates.dueDate, current.closed_on);
     await updateStatementDates(tx, workspaceId, statementId, dates, false);
   } else if (input.closing_date !== undefined || input.due_date !== undefined) {
     const dates = {
@@ -199,6 +210,7 @@ export async function updateStatement(
         { field: 'due_date', issue: 'must be after closing_date' },
       ]);
     }
+    assertDueAfterClosed(dates.dueDate, current.closed_on);
     await updateStatementDates(tx, workspaceId, statementId, dates, true);
   }
   return toStatement((await statementRows(tx, workspaceId, { statementId }))[0]!);

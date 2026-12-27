@@ -149,6 +149,8 @@ function toChecklistItem(row: ChecklistItemRow): ChecklistItemBody {
         status: row.statement_status!,
         carried_in_cents: row.carried_in_cents ?? 0,
         carried_out_cents: row.carried_out_cents ?? 0,
+        closed_on: row.closed_on,
+        projected_cents: row.projected_cents ?? 0,
       };
     case 'transaction':
       return {

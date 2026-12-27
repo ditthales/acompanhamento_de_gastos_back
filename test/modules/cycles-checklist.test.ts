@@ -171,6 +171,8 @@ describe('GET {ws}/cycles/{id}/checklist (BE-059)', () => {
           status: 'open',
           carried_in_cents: 0,
           carried_out_cents: 0,
+          closed_on: null,
+          projected_cents: 412350,
         },
         {
           item_kind: 'transaction',

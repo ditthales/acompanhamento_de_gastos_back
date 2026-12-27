@@ -295,6 +295,8 @@ export async function listCategoryTotals(
 export interface ExpenseAdjustmentsRow {
   people_cents: number;
   statement_carried_in_cents: number;
+  /** Valor real menos projetado das faturas fechadas (BE-197). */
+  statement_adjustments_cents: number;
   goal_contributions_cents: number;
   budget_reserved_cents: number;
 }
@@ -311,7 +313,8 @@ export async function findExpenseAdjustments(
 ): Promise<ExpenseAdjustmentsRow> {
   const { rows } = await tx.query<ExpenseAdjustmentsRow>(
     `SELECT (k.payable_cents - pe.entries_cents - pb.paid_by_cents)::int8 AS people_cents,
-            st.statement_carried_in_cents, k.goal_contributions_cents, k.budget_reserved_cents
+            st.statement_carried_in_cents, st.statement_adjustments_cents,
+            k.goal_contributions_cents, k.budget_reserved_cents
        FROM (
          SELECT COALESCE(SUM(amount_cents) FILTER (WHERE item_kind = 'payable'), 0) AS payable_cents,
                 COALESCE(SUM(amount_cents) FILTER (WHERE item_kind = 'goal_contribution'), 0)::int8
@@ -333,7 +336,8 @@ export async function findExpenseAdjustments(
             AND paid_by_person_id IS NOT NULL AND deleted_at IS NULL
        ) pb
        CROSS JOIN (
-         SELECT COALESCE(SUM(carried_in_cents), 0)::int8 AS statement_carried_in_cents
+         SELECT COALESCE(SUM(carried_in_cents), 0)::int8 AS statement_carried_in_cents,
+                COALESCE(SUM(amount_cents - projected_cents), 0)::int8 AS statement_adjustments_cents
            FROM statement_totals
           WHERE workspace_id = $1 AND cycle_id = $2
        ) st`,
@@ -362,6 +366,8 @@ export interface ChecklistItemRow extends Omit<PendingItemRow, 'item_kind'> {
   installment_plan_id: string | null;
   settled_amount_cents: number | null;
   statement_status: StatementStatusValue | null;
+  closed_on: IsoDate | null;
+  projected_cents: number | null;
   category_id: string | null;
   owed_cents: number | null;
   settled_cents: number | null;
@@ -395,7 +401,7 @@ export async function listChecklistItems(
             k.is_settled,
             COALESCE(s.account_id, t.account_id) AS account_id,
             COALESCE(d.custom_dates, t.custom_dates, false) AS custom_dates,
-            s.settled_amount_cents, s.status AS statement_status,
+            s.settled_amount_cents, s.status AS statement_status, s.closed_on, s.projected_cents,
             t.category_id, COALESCE(t.custom_amount, false) AS custom_amount, t.recurring_template_id,
             t.installment_plan_id,
             e.owed_cents::int8 AS owed_cents, e.settled_cents::int8 AS settled_cents,
@@ -584,7 +590,8 @@ export interface UnpaidStatementRow {
 
 /**
  * Faturas não pagas (`settled_at IS NULL`) do ciclo, com os dias de fechamento e vencimento. As de
- * datas ajustadas à mão (`custom_dates`, BE-157) ficam de fora: nenhum recálculo mexe nelas.
+ * datas ajustadas à mão (`custom_dates`, BE-157) e as fechadas (BE-197) ficam de fora: nenhum recálculo
+ * mexe nelas.
  */
 export async function listUnpaidStatementsOfCycle(
   tx: Tx,
@@ -596,7 +603,7 @@ export async function listUnpaidStatementsOfCycle(
        FROM account_statements s
        JOIN accounts a ON a.workspace_id = s.workspace_id AND a.id = s.account_id
       WHERE s.workspace_id = $1 AND s.cycle_id = $2 AND s.settled_at IS NULL
-        AND NOT s.custom_dates
+        AND NOT s.custom_dates AND s.closed_on IS NULL
       ORDER BY s.id`,
     [workspaceId, cycleId],
   );
@@ -652,7 +659,7 @@ export interface CycleWithClosingRow extends CycleRow {
 
 /**
  * Ciclos que terminam em `from` ou depois, em ordem, com o fechamento da fatura do cartão em cada
- * um (BE-155). Bastam os primeiros: a fatura de uma compra vence em até dois ciclos.
+ * um (BE-155): o real, se ela já fechou (BE-197), ou o previsto. Bastam os primeiros: a fatura de uma compra vence em até dois ciclos.
  */
 export async function listCyclesWithClosing(
   tx: Tx,
@@ -662,7 +669,7 @@ export async function listCyclesWithClosing(
 ): Promise<CycleWithClosingRow[]> {
   const { rows } = await tx.query<CycleWithClosingRow>(
     `SELECT c.id, c.label, c.reference_month, c.start_date, c.end_date, c.status, c.notes,
-            c.created_at, c.closed_at, s.closing_date
+            c.created_at, c.closed_at, COALESCE(s.closed_on, s.closing_date) AS closing_date
        FROM cycles c
        LEFT JOIN account_statements s
               ON s.workspace_id = c.workspace_id AND s.cycle_id = c.id AND s.account_id = $2
@@ -724,7 +731,7 @@ export interface RecalculableStatementRow {
 /**
  * Faturas de um cartão que acompanham a mudança de `closing_day`/`due_day` (BE-033): as **não
  * pagas** (`settled_at IS NULL`) de ciclos **não fechados**. Faturas pagas, de ciclos `closed`
- * ou com datas ajustadas à mão (`custom_dates`, BE-157) ficam como estão.
+ * com datas ajustadas à mão (`custom_dates`, BE-157) ou já fechadas (BE-197) ficam como estão.
  */
 export async function listRecalculableStatements(
   tx: Tx,
@@ -736,7 +743,8 @@ export async function listRecalculableStatements(
        FROM account_statements s
        JOIN cycles c ON c.workspace_id = s.workspace_id AND c.id = s.cycle_id
       WHERE s.workspace_id = $1 AND s.account_id = $2
-        AND s.settled_at IS NULL AND NOT s.custom_dates AND c.status <> 'closed'
+        AND s.settled_at IS NULL AND NOT s.custom_dates AND s.closed_on IS NULL
+        AND c.status <> 'closed'
       ORDER BY c.start_date, s.id`,
     [workspaceId, accountId],
   );
@@ -759,6 +767,112 @@ export async function updateStatementDates(
       WHERE workspace_id = $1 AND id = $2`,
     [workspaceId, statementId, dates.closingDate, dates.dueDate, custom],
   );
+}
+
+/** Trava a fatura até o fim da transação: de dois pedidos, o segundo vê o resultado do primeiro. */
+export async function lockStatement(
+  tx: Tx,
+  workspaceId: string,
+  statementId: string,
+): Promise<void> {
+  await tx.query(
+    'SELECT 1 FROM account_statements WHERE workspace_id = $1 AND id = $2 FOR UPDATE',
+    [workspaceId, statementId],
+  );
+}
+
+/** Grava o fechamento real de uma fatura, ou o apaga com `null` (BE-197). */
+export async function updateStatementClose(
+  tx: Tx,
+  workspaceId: string,
+  statementId: string,
+  close: { closedOn: IsoDate; amountCents: number } | null,
+): Promise<void> {
+  await tx.query(
+    `UPDATE account_statements SET closed_on = $3, closed_amount_cents = $4
+      WHERE workspace_id = $1 AND id = $2`,
+    [workspaceId, statementId, close?.closedOn ?? null, close?.amountCents ?? null],
+  );
+}
+
+/** O que está em volta de uma fatura (BE-197). */
+export interface StatementNeighborsRow {
+  /** Fechamento, real ou previsto, da fatura do mesmo cartão no mês anterior. */
+  previous_closing: IsoDate | null;
+  /** Ciclo do mês seguinte. */
+  next_id: string | null;
+  next_label: string | null;
+  next_status: CycleStatusValue | null;
+}
+
+/** Os vizinhos de uma fatura que existe, pelo mês de referência do ciclo dela. */
+export async function findStatementNeighbors(
+  tx: Tx,
+  workspaceId: string,
+  statementId: string,
+): Promise<StatementNeighborsRow> {
+  const { rows } = await tx.query<StatementNeighborsRow>(
+    `SELECT COALESCE(ps.closed_on, ps.closing_date) AS previous_closing,
+            n.id AS next_id, n.label AS next_label, n.status::text AS next_status
+       FROM account_statements s
+       JOIN cycles c ON c.workspace_id = s.workspace_id AND c.id = s.cycle_id
+       LEFT JOIN cycles p ON p.workspace_id = c.workspace_id
+             AND p.reference_month = (c.reference_month - interval '1 month')::date
+       LEFT JOIN account_statements ps ON ps.cycle_id = p.id AND ps.account_id = s.account_id
+       LEFT JOIN cycles n ON n.workspace_id = c.workspace_id
+             AND n.reference_month = (c.reference_month + interval '1 month')::date
+      WHERE s.workspace_id = $1 AND s.id = $2`,
+    [workspaceId, statementId],
+  );
+  return rows[0]!;
+}
+
+export interface MisplacedPurchaseRow {
+  id: string;
+  cycle_id: string;
+  description: string;
+  occurred_on: IsoDate;
+  amount_cents: number;
+}
+
+/**
+ * Compras do cartão do lado errado de `closedOn` (BE-197): neste ciclo, as posteriores; no seguinte
+ * (se `nextCycleId`), as feitas até o dia. Parcelas e recorrentes ficam de fora, porque a data deles
+ * é gerada pelo ciclo, e não é a da compra.
+ */
+export async function listMisplacedPurchases(
+  tx: Tx,
+  workspaceId: string,
+  f: { accountId: string; cycleId: string; nextCycleId: string | null; closedOn: IsoDate },
+): Promise<MisplacedPurchaseRow[]> {
+  const { rows } = await tx.query<MisplacedPurchaseRow>(
+    `SELECT id, cycle_id, description, occurred_on, amount_cents
+       FROM transactions
+      WHERE workspace_id = $1 AND account_id = $2 AND deleted_at IS NULL AND type = 'expense'
+        AND installment_plan_id IS NULL AND recurring_template_id IS NULL
+        AND (cycle_id = $3 AND occurred_on > $5::date
+             OR cycle_id = $4::uuid AND occurred_on <= $5::date)
+      ORDER BY occurred_on, description, id`,
+    [workspaceId, f.accountId, f.cycleId, f.nextCycleId, f.closedOn],
+  );
+  return rows;
+}
+
+/** Se a conta tem fatura fechada com o valor real num ciclo não fechado (BE-197). */
+export async function hasClosedStatements(
+  tx: Tx,
+  workspaceId: string,
+  accountId: string,
+): Promise<boolean> {
+  const { rows } = await tx.query<{ exists: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM account_statements s
+         JOIN cycles c ON c.workspace_id = s.workspace_id AND c.id = s.cycle_id
+        WHERE s.workspace_id = $1 AND s.account_id = $2
+          AND s.closed_on IS NOT NULL AND c.status <> 'closed')`,
+    [workspaceId, accountId],
+  );
+  return rows[0]!.exists;
 }
 
 /**
@@ -799,7 +913,7 @@ export async function currentReferenceMonth(tx: Tx, workspaceId: string): Promis
 
 /**
  * Apaga as faturas da conta em ciclos `planned` que não têm lançamento (não excluído) dela nem
- * resto da fatura anterior (BE-117)
+ * resto da fatura anterior (BE-117), nem foram fechadas com o valor real (BE-197)
  * (BE-034: a conta foi arquivada e não deve aparecer no checklist dos próximos ciclos). Faturas
  * de ciclos `open`/`closed`, ou com lançamento, ficam.
  */
@@ -813,6 +927,7 @@ export async function deleteEmptyPlannedStatements(
       USING cycles c
       WHERE s.workspace_id = $1 AND s.account_id = $2
         AND c.workspace_id = s.workspace_id AND c.id = s.cycle_id AND c.status = 'planned'
+        AND s.closed_on IS NULL
         AND NOT EXISTS (SELECT 1 FROM transactions t
                          WHERE t.workspace_id = s.workspace_id AND t.account_id = s.account_id
                            AND t.cycle_id = s.cycle_id AND t.deleted_at IS NULL)
@@ -917,7 +1032,7 @@ export async function countDeletion(
          FROM transactions
         WHERE workspace_id = $1 AND cycle_id = $2 AND deleted_at IS NULL
      ), st AS (
-       SELECT settled_at, custom_dates FROM account_statements
+       SELECT settled_at, custom_dates OR closed_on IS NOT NULL AS adjusted FROM account_statements
         WHERE workspace_id = $1 AND cycle_id = $2
      )
      SELECT (SELECT count(*) FROM tx WHERE manual)::int AS manual_transactions_count,
@@ -932,7 +1047,7 @@ export async function countDeletion(
             (SELECT count(*) FROM goal_movements
               WHERE workspace_id = $1 AND cycle_id = $2)::int AS goal_movements_count,
             ((SELECT count(*) FROM tx WHERE NOT manual AND (custom_dates OR custom_amount))
-             + (SELECT count(*) FROM st WHERE custom_dates)
+             + (SELECT count(*) FROM st WHERE adjusted)
              + (SELECT count(*) FROM person_cycle_agreements
                  WHERE workspace_id = $1 AND cycle_id = $2)
              + (SELECT count(*) FROM budgets WHERE workspace_id = $1 AND cycle_id = $2)

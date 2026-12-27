@@ -759,6 +759,21 @@ describe('ferramentas de leitura dos agentes (BE-164)', () => {
       });
       await settle(50_000);
       expect(await statement()).toMatchObject({ statement_status: 'paid', pending: { cents: 0 } });
+
+      // Fechada com o valor real (BE-197): a diferença vem pronta. A data é gravada direto porque a API
+      // recusa datas no futuro.
+      expect(await statement()).toMatchObject({ closed_on: null, difference: { cents: 0 } });
+      await asOwner(
+        `UPDATE account_statements SET closed_on = '2027-01-04', closed_amount_cents = 53000
+          WHERE id = $1`,
+        [expenses[0].item_id],
+      );
+      expect(await statement()).toMatchObject({
+        closed_on: '2027-01-04',
+        amount: { cents: 53_000 },
+        difference: { cents: 3_000 },
+        statement_status: 'partial',
+      });
       await agent.close();
     });
 
