@@ -196,7 +196,8 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   Os números são sempre da pessoa "eu" do espaço: se o agente é de outro membro, as ferramentas que falam em
   "eu" trazem `point_of_view` com o nome dela (BE-207), e toda ferramenta nova diz em `usesPointOfView` se é
   uma delas. `vencimentos` junta todos os ciclos não fechados, sobre a mesma conta de `{ws}/due-items`, e
-  mostra sempre as receitas (BE-208). `previsao_dos_ciclos` traz o mesmo saldo do ciclo
+  mostra sempre as receitas (BE-208). Num ciclo só, `gastos_por_categoria` traz em `reconciliation` por que
+  o total dela não é o do resumo (BE-209). `previsao_dos_ciclos` traz o mesmo saldo do ciclo
   aberto e dos próximos (BE-188). Ferramenta nova: um arquivo em `tools/` e uma linha em
   `tools/index.ts`. Depois de mudar nome ou descrição, `npm run mcp:eval` faz as perguntas de
   `evals/perguntas.json` a um modelo pelo Claude Code, contra a API local, e confere a ferramenta

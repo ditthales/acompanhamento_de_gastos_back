@@ -176,5 +176,10 @@
     "pergunta": "Tenho alguma conta atrasada?",
     "ferramentas": ["vencimentos"],
     "resposta": ["aluguel"]
+  },
+  {
+    "pergunta": "Por que o total por categoria é diferente do total de despesas de dezembro?",
+    "ferramentas": ["gastos_por_categoria"],
+    "resposta": ["orçamento", "reserva"]
   }
 ]
