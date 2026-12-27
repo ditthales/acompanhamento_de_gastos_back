@@ -93,6 +93,24 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   de espaços do usuário, calculada uma vez por consulta (BE-160). Tabela nova usa a mesma forma: um
   teste cobra. O JIT do PostgreSQL fica desligado nas conexões da API (`src/db/pool.ts`), porque
   compilar as consultas levava mais tempo que rodá-las.
+- **Vários espaços** (BE-180): `POST /v1/workspaces` cria outro, com a pessoa "eu" e as categorias padrão, e
+  `default_workspace_id` em `PATCH /v1/me` diz qual abre primeiro. `DELETE {ws}` arquiva, e daí em diante
+  `withWorkspace` só aceita `GET`: o resto dá `409 WORKSPACE_ARCHIVED`, a menos que a rota declare
+  `config.allowArchived`. Rota de escrita nova em `{ws}` documenta o `409`: um teste cobra.
+- **Membros** (BE-181): `{ws}/members` lista, muda o papel e remove, e qualquer um pode sair. Sempre sobra
+  um dono (`409 LAST_OWNER`): as mudanças de dono travam a linha do espaço e conferem de novo o papel de
+  quem pede. Remover apaga os acessos de agentes da pessoa e a ligação dela com `people`; o que ela lançou
+  fica. Rota de escrita nova em `{ws}/members` declara `config.demo`.
+- **Convites** (BE-182, D-037): `POST {ws}/invitations` manda um link por e-mail, com o acesso (`editor`,
+  `viewer` ou `person`). Uso único, 7 dias, preso ao e-mail; o banco só guarda o hash, e a URL do log sai
+  sem o token. Quem aceita ainda não é membro: `accept_invitation()` (`SECURITY DEFINER`) grava por ele. Em
+  `person`, só preenche `people.linked_user_id`, sem criar membro: o RLS continua escondendo tudo, e a
+  pessoa aparece em `guests` de `GET {ws}/members`. O token também serve de `invite_code` no cadastro.
+- **O que eu devo** (BE-183, D-038): `GET /v1/debts` e `/v1/debts/{personId}` mostram a quem está ligado a
+  um cadastro a própria conta, com o sinal dela. Só chamam as funções `my_debt*` do banco
+  (`SECURITY DEFINER`, filtradas por `linked_user_id`). **Nunca** saem: valor total da compra, parte dos
+  outros, conta, categoria, notas, combinado (nem a previsão, que o revela), outros lançamentos e outras
+  pessoas. Um teste fixa o conjunto exato de campos: campo novo só depois de conferir esta lista.
 - **Queda do banco** (BE-144): conexão que cai vira uma linha `warn` e o pool abre outra. Enquanto o
   banco está fora, as rotas respondem `500` e o `/health`, `503`.
 - **Conta de demonstração** (BE-193): recusa com `403 DEMO_ACCOUNT` o que muda a conta, e não os dados:
@@ -458,6 +476,31 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   pagamento, e pagar um item de um ciclo que ainda não abriu não mexe no saldo; os dois se corrigem no
   ajuste. Muda BE-052, BE-055, BE-058 e BE-164. Migração `041`. Código:
   `src/modules/cycles/bank-balance.ts` e view `cycle_settled`.
+
+- **D-035 · Regras de quem tem vários espaços (BE-180).** O limite de 10 conta só os espaços ativos de que
+  a pessoa é dona: ser convidada nunca é barrado pelo limite dela. O padrão é o escolhido, depois o mais
+  antigo de que ela é dona e, sem nenhum, o mais antigo dos outros; antes, quem só participava do espaço
+  de alguém ficava sem padrão. Arquivar vale para todos os membros e tira os agentes, que não leem espaço
+  arquivado. Trocar o próprio nome só renomeia o "eu" dos espaços que a pessoa criou: com dois donos, "eu"
+  continua sendo quem criou. Muda BE-012, BE-015, BE-016 e BE-020. Migração `042`.
+
+- **D-036 · Os membros entram no histórico (BE-181).** A D-033 deixava os membros de fora, quando não havia
+  como mudá-los. Agora entrar, mudar de papel e sair ficam registrados, com o nome da pessoa. Criar um
+  espaço não gera registro. Quem passa a `viewer` perde os acessos de agentes: ele não poderia mais vê-los
+  nem revogá-los. Muda BE-170. Migração `043`.
+
+- **D-037 · Como o convite se comporta nos casos que a issue não previa (BE-182).** Quem recebe acesso
+  `person` não vira membro: nem o nome do espaço aparece na lista dela. O dono a vê em `guests` e a remove
+  como a um membro. Aceitar confirma o e-mail, porque o link chegou por ele, e faz o espaço abrir primeiro
+  se o próprio da pessoa ainda está vazio. O convite autoriza o cadastro sem ser gasto, para depois ser
+  aceito. Quem deixa de ser dono perde os convites que mandou. Quem convida nunca fica sabendo se o e-mail
+  tem conta. Muda BE-145 e BE-181. Migração `044`.
+
+- **D-038 · O que a pessoa ligada vê (BE-183).** O nome mostrado é o da pessoa "eu" do espaço, que é com
+  quem ela tem a conta, e não o de quem mandou o convite: os dois podem ser diferentes, e o convite é
+  apagado depois de 90 dias. O nome do espaço também aparece, como no convite. O saldo é o real do extrato;
+  a previsão e o adiado ficam de fora, porque revelam o combinado. O número da parcela aparece ("3 de 12").
+  Do que ela mesma pagou, só sai a parte que lhe devem. Espaço arquivado some da lista. Migração `045`.
 
 ## Produção
 

@@ -6,6 +6,7 @@ import type { LoginLockout } from '../auth/lockout.js';
 import {
   DELETION_GRACE_DAYS,
   findPasswordHash,
+  getDefaultWorkspaceId,
   lockVerifiedCredential,
   revokeOtherRefreshTokens,
   revokeUserRefreshTokens,
@@ -20,6 +21,7 @@ import {
   listCurrentUserWorkspaces,
   lockSoleOwnedWorkspaces,
   renameSelfPeople,
+  setDefaultWorkspace,
   softDeleteCurrentUser,
   updateCurrentUser,
 } from './repository.js';
@@ -27,22 +29,26 @@ import type { MeBody, UpdateMeInput } from './schemas.js';
 
 /**
  * `GET /v1/me` (BE-015): perfil e workspaces do usuário logado. `default_workspace_id` segue a
- * mesma regra do login (BE-012): o primeiro workspace, por data de criação, em que ele é owner.
+ * mesma regra do login (BE-012, BE-180).
  */
 export async function getMe(tx: Tx): Promise<MeBody> {
   const user = await findCurrentUser(tx);
   // withUserTx já recusou usuário inexistente ou excluído com 401.
   if (!user) throw new Error('Usuário da transação não encontrado.');
   const workspaces = await listCurrentUserWorkspaces(tx);
-  const owned = workspaces.find((w) => w.role === 'owner');
-  return { ...toUserBody(user), workspaces, default_workspace_id: owned?.id ?? null };
+  return {
+    ...toUserBody(user),
+    workspaces,
+    default_workspace_id: await getDefaultWorkspaceId(tx, user.id),
+  };
 }
 
 /**
  * `PATCH /v1/me` (BE-016): grava nome, idioma, fuso e senha numa transação só; se uma parte
  * falhar, nada muda.
  *
- * - `display_name` também renomeia a pessoa "eu" de cada workspace em que o usuário é owner.
+ * - `display_name` também renomeia a pessoa "eu" de cada workspace que o usuário criou.
+ * - `default_workspace_id` arquivado, ou de que ele não é membro → `422 INVALID_REFERENCE` (BE-180).
  * - Senha: confere a atual (errada → `401 INVALID_CREDENTIALS`), grava o hash da nova e revoga
  *   os refresh tokens das outras sessões. A sessão que fez o pedido (`sessionId`, o `sid` do
  *   access token) continua valendo. A atual é conferida, e o hash da nova é feito, **sem conexão**
@@ -52,7 +58,7 @@ export async function updateMe(
   user: { id: string; sessionId?: string },
   input: UpdateMeInput,
 ): Promise<UserBody> {
-  const { current_password, new_password, ...profile } = input;
+  const { current_password, new_password, default_workspace_id, ...profile } = input;
   let password: { verified: string; next: string } | undefined;
   if (current_password !== undefined && new_password !== undefined) {
     const stored = await withUserTx(user.id, (tx) => findPasswordHash(tx, user.id));
@@ -70,6 +76,13 @@ export async function updateMe(
       await revokeOtherRefreshTokens(tx, user.id, user.sessionId);
     }
 
+    if (default_workspace_id !== undefined) {
+      if (!(await setDefaultWorkspace(tx, default_workspace_id))) {
+        throw new ApiError(422, 'INVALID_REFERENCE', undefined, [
+          { field: 'default_workspace_id', issue: 'not_found' },
+        ]);
+      }
+    }
     if (profile.display_name !== undefined) await renameSelfPeople(tx, profile.display_name);
     const updated = await updateCurrentUser(tx, profile);
     // withUserTx já recusou usuário inexistente ou excluído com 401.

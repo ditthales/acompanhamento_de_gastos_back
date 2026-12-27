@@ -59,7 +59,10 @@ export const RegisterBody = z
       .trim()
       .max(200, 'must be at most 200 characters')
       .optional()
-      .describe('Código do convite. Obrigatório no modo `invite`; no `open`, é ignorado.'),
+      .describe(
+        'Código do convite, ou o token de um convite para um espaço. Obrigatório no modo `invite`; ' +
+          'no `open`, é ignorado.',
+      ),
   })
   .meta({
     examples: [
@@ -179,8 +182,7 @@ export const AuthSession = z
       .uuid()
       .nullable()
       .describe(
-        'Primeiro workspace não arquivado em que o usuário é owner (no MVP, o único). `null` ' +
-          'se não houver nenhum.',
+        'O espaço que abre primeiro, pela mesma regra de `GET /v1/me`. `null` se não houver nenhum.',
       ),
   })
   .meta({

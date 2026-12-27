@@ -74,6 +74,22 @@ describe('o que a conta de demonstração não muda (BE-193)', () => {
     ['excluir a conta', 'DELETE', () => '/v1/me', { password: TEST_PASSWORD }],
     ['excluir com a senha errada', 'DELETE', () => '/v1/me', { password: 'errada' }],
     ['reenviar a confirmação', 'POST', () => '/v1/me/email/resend'],
+    ['criar um espaço', 'POST', () => '/v1/workspaces', { name: 'Outro' }],
+    ['arquivar o espaço', 'DELETE', (ws) => ws],
+    [
+      'mudar o papel de um membro',
+      'PATCH',
+      (ws) => `${ws}/members/0f4a7f1e-52a3-4a65-9f0f-7a3c5b0e2d11`,
+      { role: 'viewer' },
+    ],
+    ['remover um membro', 'DELETE', (ws) => `${ws}/members/0f4a7f1e-52a3-4a65-9f0f-7a3c5b0e2d11`],
+    [
+      'convidar',
+      'POST',
+      (ws) => `${ws}/invitations`,
+      { email: 'bia@exemplo.com', access: 'viewer' },
+    ],
+    ['aceitar um convite', 'POST', () => '/v1/invitations/x'],
     ['criar acesso de agente', 'POST', (ws) => `${ws}/agent-grants`, { name: 'Agente' }],
     [
       'autorizar um agente',

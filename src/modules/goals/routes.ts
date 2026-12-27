@@ -123,7 +123,7 @@ export const goalRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         params: WsIdParams,
         response: {
           204: z.null().describe('Reserva arquivada.'),
-          ...errorResponses(400, 401, 403, 404, 429),
+          ...errorResponses(400, 401, 403, 404, 409, 429),
         },
       },
     },

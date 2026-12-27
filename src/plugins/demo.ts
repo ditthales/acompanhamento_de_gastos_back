@@ -4,13 +4,16 @@ import { withUserTx } from '../db/tx.js';
 import { ApiError } from '../lib/errors.js';
 import { isWorkspaceRoute, WS_PREFIX } from './workspace.js';
 
-/** Acessos de agentes: ficam sob `{ws}`, mas são da conta, e não dos dados. */
-const AGENT_GRANTS = `${WS_PREFIX}/agent-grants`;
+/** O que fica sob `{ws}`, mas é da conta e dos acessos, e não dos dados. */
+const ACCOUNT_ROUTES = ['agent-grants', 'members', 'invitations'].map((r) => `${WS_PREFIX}/${r}`);
 const READ_ONLY = new Set(['GET', 'HEAD', 'OPTIONS']);
 
-/** Rotas que podem afetar a conta: escrita fora de `{ws}`, ou nos acessos de agentes. */
+/** Rotas que podem afetar a conta: escrita fora de `{ws}`, no próprio espaço ou nos acessos a ele. */
 const mustDecide = (method: string, url: string) =>
-  !READ_ONLY.has(method) && (!isWorkspaceRoute(url) || url.startsWith(AGENT_GRANTS));
+  !READ_ONLY.has(method) &&
+  (!isWorkspaceRoute(url) ||
+    url === WS_PREFIX ||
+    ACCOUNT_ROUTES.some((route) => url.startsWith(route)));
 
 /**
  * O que a conta de demonstração não pode mudar (BE-193, D-032): a senha, a conta e os acessos, porque

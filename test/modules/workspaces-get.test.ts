@@ -47,11 +47,13 @@ describe('GET {ws} (BE-021)', () => {
       name: 'Minhas finanças',
       currency: 'BRL',
       role: 'owner',
+      archived_at: null,
       created_at: expect.any(String) as string,
       accounts_count: 0,
       people_count: 0,
       cycles_count: 0,
       open_cycle_id: null,
+      self_person_name: 'Usuário de teste',
     });
     expect(body.created_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
     const { rows } = await asOwner<{ created_at: Date }>(

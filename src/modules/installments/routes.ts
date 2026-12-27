@@ -158,7 +158,7 @@ export const installmentRoutes: FastifyPluginCallback = (instance, _opts, done) 
         body: UpdateInstallmentPlanBody,
         response: {
           200: UpdateInstallmentPlanResult,
-          ...errorResponses(400, 401, 403, 404, 422, 429),
+          ...errorResponses(400, 401, 403, 404, 409, 422, 429),
         },
       },
     },
@@ -185,7 +185,7 @@ export const installmentRoutes: FastifyPluginCallback = (instance, _opts, done) 
         body: CancelInstallmentPlanBody,
         response: {
           200: CancelInstallmentPlanResult,
-          ...errorResponses(400, 401, 403, 404, 429),
+          ...errorResponses(400, 401, 403, 404, 409, 429),
         },
       },
     },
@@ -211,7 +211,7 @@ export const installmentRoutes: FastifyPluginCallback = (instance, _opts, done) 
         params: WsIdParams,
         response: {
           204: z.null().describe('Parcelamento excluído.'),
-          ...errorResponses(400, 401, 403, 404, 422, 429),
+          ...errorResponses(400, 401, 403, 404, 409, 422, 429),
         },
       },
     },

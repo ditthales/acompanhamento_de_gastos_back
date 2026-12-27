@@ -101,7 +101,7 @@ export const recurringRoutes: FastifyPluginCallback = (instance, _opts, done) =>
         body: UpdateRecurringTemplateBody,
         response: {
           200: UpdateRecurringTemplateResult,
-          ...errorResponses(400, 401, 403, 404, 422, 429),
+          ...errorResponses(400, 401, 403, 404, 409, 422, 429),
         },
       },
     },
@@ -126,7 +126,7 @@ export const recurringRoutes: FastifyPluginCallback = (instance, _opts, done) =>
         params: WsIdParams,
         response: {
           204: z.null().describe('Modelo arquivado.'),
-          ...errorResponses(401, 403, 404, 429),
+          ...errorResponses(401, 403, 404, 409, 429),
         },
       },
     },

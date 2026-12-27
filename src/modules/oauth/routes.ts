@@ -51,7 +51,7 @@ export const oauthRoutes: FastifyPluginCallback = (instance, _opts, done) => {
           '`403`.',
         tags: ['agents'],
         params: OAuthRequestParams,
-        response: { 200: OAuthRequest, ...errorResponses(400, 401, 403, 404, 429) },
+        response: { 200: OAuthRequest, ...errorResponses(400, 401, 403, 404, 409, 429) },
       },
     },
     (req) => service.getRequest(app.config, req.user.id, req.params.id),
@@ -70,7 +70,7 @@ export const oauthRoutes: FastifyPluginCallback = (instance, _opts, done) => {
           'ativos, `422 too_many_agent_grants`. Na conta de demonstração, `403 DEMO_ACCOUNT`.',
         tags: ['agents'],
         body: ConsentBody,
-        response: { 200: ConsentResult, ...errorResponses(400, 401, 403, 404, 422, 429) },
+        response: { 200: ConsentResult, ...errorResponses(400, 401, 403, 404, 409, 422, 429) },
       },
     },
     async (req, reply) => {

@@ -39,16 +39,17 @@ export const meRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       schema: {
         summary: 'Alterar o usuário logado',
         description:
-          'Muda nome, idioma, fuso e senha; todos os campos são opcionais e o e-mail não muda ' +
-          'por aqui. O nome novo também vale para a pessoa "eu" de cada workspace em que o ' +
-          'usuário é owner. Para trocar a senha, mande `current_password` e `new_password` ' +
+          'Muda nome, idioma, fuso, espaço padrão e senha; todos os campos são opcionais e o e-mail ' +
+          'não muda por aqui. O nome novo também vale para a pessoa "eu" de cada workspace que o ' +
+          'usuário criou. Espaço padrão arquivado, ou de que ele não é membro: `422 ' +
+          'INVALID_REFERENCE`. Para trocar a senha, mande `current_password` e `new_password` ' +
           'juntos: senha atual errada devolve `401 INVALID_CREDENTIALS`, e a troca derruba as ' +
           'outras sessões (os refresh tokens delas param de valer), mantendo a atual. Na conta de demonstração, `403 DEMO_ACCOUNT`.',
         tags: ['me'],
         body: UpdateMeBody,
         response: {
           200: User,
-          ...errorResponses(400, 401, 403, 409, 429),
+          ...errorResponses(400, 401, 403, 409, 422, 429),
         },
       },
     },

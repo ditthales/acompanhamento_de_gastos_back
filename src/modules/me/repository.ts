@@ -15,18 +15,38 @@ export async function findCurrentUser(tx: Tx): Promise<UserRow | undefined> {
 
 /**
  * `GET /v1/me` (BE-015) e `GET /v1/workspaces` (BE-020).
- * Workspaces não arquivados em que o usuário da transação é membro, com o papel dele, do mais
- * antigo ao mais novo. O RLS já esconde os workspaces de que ele não é membro; o filtro por
+ * Workspaces em que o usuário da transação é membro, com o papel dele, do mais antigo ao mais novo.
+ * Os arquivados só vêm com `includeArchived`. O RLS já esconde os workspaces de que ele não é membro; o filtro por
  * `m.user_id` tira as linhas dos outros membros desses workspaces.
  */
-export async function listCurrentUserWorkspaces(tx: Tx): Promise<WorkspaceMembershipBody[]> {
-  const { rows } = await tx.query<WorkspaceMembershipBody>(
-    `SELECT w.id, w.name, w.currency::text AS currency, m.role::text AS role
+export async function listCurrentUserWorkspaces(
+  tx: Tx,
+  includeArchived = false,
+): Promise<WorkspaceMembershipBody[]> {
+  const { rows } = await tx.query<
+    Omit<WorkspaceMembershipBody, 'archived_at'> & { archived_at: Date | null }
+  >(
+    `SELECT w.id, w.name, w.currency::text AS currency, m.role::text AS role, w.archived_at
        FROM workspace_members m JOIN workspaces w ON w.id = m.workspace_id
-      WHERE m.user_id = current_app_user() AND w.archived_at IS NULL
+      WHERE m.user_id = current_app_user() AND ($1 OR w.archived_at IS NULL)
       ORDER BY w.created_at, w.id`,
+    [includeArchived],
   );
-  return rows;
+  return rows.map((w) => ({ ...w, archived_at: w.archived_at?.toISOString() ?? null }));
+}
+
+/** Grava o espaço padrão do usuário da transação. `false` se ele não é membro, ou se está arquivado. */
+export async function setDefaultWorkspace(tx: Tx, workspaceId: string | null): Promise<boolean> {
+  const { rowCount } = await tx.query(
+    `UPDATE users SET default_workspace_id = $1::uuid
+      WHERE id = current_app_user()
+        AND ($1::uuid IS NULL OR EXISTS (
+              SELECT 1 FROM workspace_members m JOIN workspaces w ON w.id = m.workspace_id
+               WHERE m.workspace_id = $1::uuid AND m.user_id = current_app_user()
+                 AND w.archived_at IS NULL))`,
+    [workspaceId],
+  );
+  return rowCount === 1;
 }
 
 /**
@@ -54,7 +74,8 @@ export async function updateCurrentUser(
 }
 
 /**
- * Renomeia a pessoa "eu" (`is_self`) de cada workspace em que o usuário da transação é owner.
+ * Renomeia a pessoa "eu" (`is_self`) de cada workspace que o usuário da transação criou e em que ainda é
+ * owner. Num espaço criado por outra pessoa, "eu" é ela, mesmo que ele também seja owner.
  * Nome repetido com outra pessoa ativa do workspace lança `23505 people_name_per_ws`
  * (`409 DUPLICATE_NAME`).
  */
@@ -62,8 +83,10 @@ export async function renameSelfPeople(tx: Tx, name: string): Promise<void> {
   await tx.query(
     `UPDATE people SET name = $1
       WHERE is_self
-        AND workspace_id IN (SELECT workspace_id FROM workspace_members
-                              WHERE user_id = current_app_user() AND role = 'owner')`,
+        AND workspace_id IN (SELECT m.workspace_id
+                               FROM workspace_members m JOIN workspaces w ON w.id = m.workspace_id
+                              WHERE m.user_id = current_app_user() AND m.role = 'owner'
+                                AND w.created_by = current_app_user())`,
     [name],
   );
 }
