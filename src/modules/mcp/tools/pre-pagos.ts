@@ -28,6 +28,7 @@ export const prePagos = defineTool({
     'Não some um com o outro, nem um cartão com outro: o saldo de um vale não paga o que é do outro.' +
     USER_TEXT_WARNING,
   scope: 'finance:read',
+  usesPointOfView: false,
   input: z.strictObject({
     card: z
       .string()

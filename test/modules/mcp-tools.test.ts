@@ -5,6 +5,7 @@ import { TOOLS } from '../../src/modules/mcp/tools/index.js';
 import { buildTestApp, login } from '../helpers/app.js';
 import { asOwner, asOwnerUnguarded, resetDb } from '../helpers/db.js';
 import {
+  addMember,
   makeAccount,
   makeCategory,
   makeCycle,
@@ -876,6 +877,75 @@ describe('ferramentas de leitura dos agentes (BE-164)', () => {
       expect(await others()).toEqual(before);
       await agent.close();
     }, 60_000);
+  });
+
+  describe('ponto de vista (BE-207)', () => {
+    const MARKED = [
+      'resumo_do_ciclo',
+      'previsao_dos_ciclos',
+      'buscar_lancamentos',
+      'gastos_por_categoria',
+      'orcamentos',
+      'recorrentes',
+      'parcelamentos',
+      'saldos_de_pessoas',
+      'acertos',
+    ];
+    const answers = async (agent: Client) => {
+      const seen: Record<string, Json> = {};
+      for (const { name } of TOOLS) {
+        const args = name === 'listar_cadastros' ? { kind: 'people' } : {};
+        const res = await agent.callTool({ name, arguments: args });
+        expect(res.isError ?? false, name).toBe(false);
+        seen[name] = res.structuredContent as Json;
+      }
+      return seen;
+    };
+
+    it('só o agente de outra pessoa recebe de quem são os números', async () => {
+      expect(TOOLS.filter((t) => t.usesPointOfView).map((t) => t.name)).toEqual(MARKED);
+      const { rows } = await asOwner<{ id: string }>(
+        'INSERT INTO people (workspace_id, name, is_self) VALUES ($1, $2, true) RETURNING id',
+        [ws.id, ATTACK],
+      );
+      // Um acesso novo: o limite de chamadas é por acesso.
+      const own = await connectAgent(app, ws.id, (await agentToken(app, owner, ws.id)).token);
+      const mine = await answers(own);
+      for (const [name, data] of Object.entries(mine)) {
+        expect(data, name).not.toHaveProperty('point_of_view');
+      }
+
+      const bia = await makeUser({ email: 'bia-agente@exemplo.com' });
+      await addMember(ws, bia, 'editor');
+      const { token } = await agentToken(app, bia, ws.id);
+      const agent = await connectAgent(app, ws.id, token);
+      try {
+        const theirs = await answers(agent);
+        for (const tool of MARKED) {
+          const { point_of_view, ...data } = theirs[tool]!;
+          expect(point_of_view, tool).toEqual({
+            is_connected_user: false,
+            user_text: { person: ATTACK },
+          });
+          expect(data, tool).toEqual(mine[tool]);
+        }
+        expect(theirs.reservas).not.toHaveProperty('point_of_view');
+        expect(agent.getInstructions()).toContain('point_of_view');
+        expect(agent.getInstructions()).not.toContain(ATTACK);
+
+        // Quem criou o espaço excluiu a conta: ninguém mais é o "eu".
+        await asOwner('UPDATE workspaces SET created_by = NULL WHERE id = $1', [ws.id]);
+        const orphan = await own.callTool({ name: 'orcamentos', arguments: {} });
+        expect(orphan.structuredContent).toMatchObject({
+          point_of_view: { is_connected_user: false },
+        });
+      } finally {
+        await asOwner('DELETE FROM people WHERE id = $1', [rows[0]!.id]);
+        await asOwner('UPDATE workspaces SET created_by = $2 WHERE id = $1', [ws.id, owner.id]);
+        await agent.close();
+        await own.close();
+      }
+    });
   });
 
   it('toda ferramenta é só de leitura', () => {

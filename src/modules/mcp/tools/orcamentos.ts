@@ -25,6 +25,7 @@ export const orcamentos = defineTool({
     'Use para "quanto ainda posso gastar com restaurante?" e "passei de algum orçamento?". Só traz ' +
     'categorias que têm limite.',
   scope: 'finance:read',
+  usesPointOfView: true,
   input: z.strictObject({ cycle: cycleInput.default('atual'), cursor: cursorInput }),
   output: z.object({
     cycle: CycleOut,

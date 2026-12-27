@@ -13,6 +13,7 @@ export const listarCiclos = defineTool({
     'as datas de cada um e qual está aberto. Não traz valores: para saber como os próximos fecham, use ' +
     '`previsao_dos_ciclos`.',
   scope: 'finance:read',
+  usesPointOfView: false,
   input: z.strictObject({
     status: z
       .enum(['planned', 'open', 'closed'])

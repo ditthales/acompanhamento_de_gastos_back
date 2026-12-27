@@ -27,6 +27,7 @@ export const resumoDoCiclo = defineTool({
     '`previsao_dos_ciclos`.' +
     USER_TEXT_WARNING,
   scope: 'finance:read',
+  usesPointOfView: true,
   input: z.strictObject({
     cycle: cycleInput.default('atual'),
     items: z

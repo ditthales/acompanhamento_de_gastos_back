@@ -160,5 +160,11 @@
     "ferramentas": ["pre_pagos"],
     "resposta": ["{vale_por_dia}"],
     "proibido": ["5.870,00"]
+  },
+  {
+    "pergunta": "Quanto eu gastei em dezembro?",
+    "agente": "membro",
+    "ferramentas": ["resumo_do_ciclo", "gastos_por_categoria", "buscar_lancamentos"],
+    "resposta": ["Helena"]
   }
 ]

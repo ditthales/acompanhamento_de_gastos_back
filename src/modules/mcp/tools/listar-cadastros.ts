@@ -80,6 +80,7 @@ export const listarCadastros = defineTool({
     'tenho?" e "que dia fecha o cartão?". Não traz gastos nem saldos.' +
     USER_TEXT_WARNING,
   scope: 'finance:read',
+  usesPointOfView: false,
   input: z.strictObject({
     kind: z.enum(['people', 'accounts', 'categories', 'split_rules']).describe('Qual cadastro.'),
     include_archived: z.boolean().default(false).describe('Traz também os arquivados.'),

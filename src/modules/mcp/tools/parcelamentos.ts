@@ -25,6 +25,7 @@ export const parcelamentos = defineTool({
     '"quanto ainda devo de parcelas?" e "quando termino de pagar?".' +
     USER_TEXT_WARNING,
   scope: 'finance:read',
+  usesPointOfView: true,
   input: z.strictObject({
     view: z.enum(['plans', 'by_creditor', 'projection']).default('plans'),
     type: z
