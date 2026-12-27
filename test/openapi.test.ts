@@ -112,6 +112,16 @@ describe('OpenAPI (BE-009)', () => {
     expect(problems).toEqual([]);
   });
 
+  it('toda escrita em {ws} declara 409: o espaço pode estar arquivado (BE-180)', async () => {
+    app = await buildTestApp();
+    await app.ready();
+    const missing = operations(spec(app))
+      .filter(({ route }) => /^(?!GET )\w+ \/v1\/workspaces\/\{workspaceId\}/.test(route))
+      .filter(({ op }) => !op.responses?.['409'])
+      .map(({ route }) => route);
+    expect(missing).toEqual([]);
+  });
+
   it('cabeçalho: OpenAPI 3.1, nome do app, versão do package.json, bearer global e tags por módulo', async () => {
     app = await buildTestApp();
     await app.ready();

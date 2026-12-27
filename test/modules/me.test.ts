@@ -44,7 +44,13 @@ describe('GET /v1/me (BE-015)', () => {
       email_verified_at: null,
       is_demo: false,
       workspaces: [
-        { id: ana.workspaceId, name: 'Minhas finanças', currency: 'BRL', role: 'owner' },
+        {
+          id: ana.workspaceId,
+          name: 'Minhas finanças',
+          currency: 'BRL',
+          role: 'owner',
+          archived_at: null,
+        },
       ],
       default_workspace_id: ana.workspaceId,
     });
@@ -58,7 +64,7 @@ describe('GET /v1/me (BE-015)', () => {
 
     const body = (await getMe(ana)).json<MeBody>();
 
-    expect(body.workspaces).toEqual([
+    expect(body.workspaces).toMatchObject([
       { id: ana.workspaceId, name: 'Minhas finanças', currency: 'BRL', role: 'owner' },
       { id: casa.id, name: 'Casa da Bia', currency: 'BRL', role: 'viewer' },
     ]);
@@ -85,7 +91,7 @@ describe('GET /v1/me (BE-015)', () => {
 
     const body = (await getMe(ana)).json<MeBody>();
 
-    expect(body.workspaces.filter((w) => w.id === casa.id)).toEqual([
+    expect(body.workspaces.filter((w) => w.id === casa.id)).toMatchObject([
       { id: casa.id, name: 'Casa', currency: 'BRL', role: 'editor' },
     ]);
   });
@@ -100,7 +106,7 @@ describe('GET /v1/me (BE-015)', () => {
     expect(body.workspaces.map((w) => w.id)).toEqual([ana.workspaceId]);
   });
 
-  it('sem workspace em que seja owner, default_workspace_id é null', async () => {
+  it('sem workspace em que seja owner, o default é o mais antigo dos outros (BE-180)', async () => {
     const ana = await makeUser({ email: 'ana@exemplo.com', display_name: 'Ana' });
     const bia = await makeUser();
     const casa = await makeWorkspace(bia, 'Casa');
@@ -108,10 +114,16 @@ describe('GET /v1/me (BE-015)', () => {
 
     const body = (await getMe(ana)).json<MeBody>();
 
-    expect(body.workspaces).toEqual([
+    expect(body.workspaces).toMatchObject([
       { id: casa.id, name: 'Casa', currency: 'BRL', role: 'viewer' },
     ]);
-    expect(body.default_workspace_id).toBeNull();
+    expect(body.default_workspace_id).toBe(casa.id);
+  });
+
+  it('sem nenhum workspace, default_workspace_id é null', async () => {
+    const body = (await getMe(await makeUser())).json<MeBody>();
+
+    expect(body).toMatchObject({ workspaces: [], default_workspace_id: null });
   });
 
   it('sem token: 401 UNAUTHENTICATED', async () => {

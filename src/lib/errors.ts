@@ -16,6 +16,8 @@ export const MESSAGES = {
   DEMO_ACCOUNT: 'Isso não está disponível na conta de demonstração.',
   REGISTRATION_NOT_ALLOWED: 'O cadastro é só por convite, e este não vale.',
   WORKSPACE_NOT_FOUND: 'Espaço não encontrado.',
+  WORKSPACE_ARCHIVED: 'Este espaço está arquivado. Restaure-o para alterar.',
+  LAST_WORKSPACE: 'Este é o seu único espaço ativo. Crie outro antes de arquivar.',
   NOT_FOUND: 'Não encontrado.',
   DUPLICATE_ID: 'Este registro já existe.',
   DUPLICATE_NAME: 'Já existe um registro com este nome.',

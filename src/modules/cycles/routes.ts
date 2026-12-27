@@ -455,7 +455,7 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         querystring: CloseCycleQuery,
         response: {
           200: ClosedCycle,
-          ...errorResponses(400, 401, 403, 404, 429),
+          ...errorResponses(400, 401, 403, 404, 409, 429),
         },
       },
     },
@@ -483,7 +483,7 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         params: WsIdParams,
         response: {
           200: Cycle,
-          ...errorResponses(401, 403, 404, 422, 429),
+          ...errorResponses(401, 403, 404, 409, 422, 429),
         },
       },
     },
@@ -531,7 +531,7 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         params: WsIdParams,
         response: {
           204: z.null().describe('Ciclo excluído.'),
-          ...errorResponses(400, 401, 403, 404, 422, 429),
+          ...errorResponses(400, 401, 403, 404, 409, 422, 429),
         },
       },
     },

@@ -30,7 +30,15 @@ describe('GET /v1/workspaces (BE-020)', () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.json<ListBody>()).toEqual({
-      items: [{ id: ana.workspaceId, name: 'Minhas finanças', currency: 'BRL', role: 'owner' }],
+      items: [
+        {
+          archived_at: null,
+          id: ana.workspaceId,
+          name: 'Minhas finanças',
+          currency: 'BRL',
+          role: 'owner',
+        },
+      ],
     });
   });
 
@@ -42,7 +50,7 @@ describe('GET /v1/workspaces (BE-020)', () => {
 
     const body = (await list(ana)).json<ListBody>();
 
-    expect(body.items).toEqual([
+    expect(body.items).toMatchObject([
       { id: ana.workspaceId, name: 'Minhas finanças', currency: 'BRL', role: 'owner' },
       { id: casa.id, name: 'Casa da Bia', currency: 'BRL', role: 'editor' },
     ]);
@@ -66,7 +74,7 @@ describe('GET /v1/workspaces (BE-020)', () => {
 
     const body = (await list(ana)).json<ListBody>();
 
-    expect(body.items.filter((w) => w.id === casa.id)).toEqual([
+    expect(body.items.filter((w) => w.id === casa.id)).toMatchObject([
       { id: casa.id, name: 'Casa', currency: 'BRL', role: 'viewer' },
     ]);
   });

@@ -93,6 +93,10 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   de espaços do usuário, calculada uma vez por consulta (BE-160). Tabela nova usa a mesma forma: um
   teste cobra. O JIT do PostgreSQL fica desligado nas conexões da API (`src/db/pool.ts`), porque
   compilar as consultas levava mais tempo que rodá-las.
+- **Vários espaços** (BE-180): `POST /v1/workspaces` cria outro, com a pessoa "eu" e as categorias padrão, e
+  `default_workspace_id` em `PATCH /v1/me` diz qual abre primeiro. `DELETE {ws}` arquiva, e daí em diante
+  `withWorkspace` só aceita `GET`: o resto dá `409 WORKSPACE_ARCHIVED`, a menos que a rota declare
+  `config.allowArchived`. Rota de escrita nova em `{ws}` documenta o `409`: um teste cobra.
 - **Queda do banco** (BE-144): conexão que cai vira uma linha `warn` e o pool abre outra. Enquanto o
   banco está fora, as rotas respondem `500` e o `/health`, `503`.
 - **Conta de demonstração** (BE-193): recusa com `403 DEMO_ACCOUNT` o que muda a conta, e não os dados:
@@ -458,6 +462,13 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   pagamento, e pagar um item de um ciclo que ainda não abriu não mexe no saldo; os dois se corrigem no
   ajuste. Muda BE-052, BE-055, BE-058 e BE-164. Migração `041`. Código:
   `src/modules/cycles/bank-balance.ts` e view `cycle_settled`.
+
+- **D-035 · Regras de quem tem vários espaços (BE-180).** O limite de 10 conta só os espaços ativos de que
+  a pessoa é dona: ser convidada nunca é barrado pelo limite dela. O padrão é o escolhido, depois o mais
+  antigo de que ela é dona e, sem nenhum, o mais antigo dos outros; antes, quem só participava do espaço
+  de alguém ficava sem padrão. Arquivar vale para todos os membros e tira os agentes, que não leem espaço
+  arquivado. Trocar o próprio nome só renomeia o "eu" dos espaços que a pessoa criou: com dois donos, "eu"
+  continua sendo quem criou. Muda BE-012, BE-015, BE-016 e BE-020. Migração `042`.
 
 ## Produção
 

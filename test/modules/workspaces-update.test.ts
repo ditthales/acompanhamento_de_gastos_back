@@ -48,6 +48,7 @@ describe('PATCH {ws} (BE-022)', () => {
       name: 'Finanças da casa',
       currency: 'BRL',
       role: 'owner',
+      archived_at: null,
     });
     const get = await app.inject({
       method: 'GET',

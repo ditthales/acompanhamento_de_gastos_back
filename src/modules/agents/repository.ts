@@ -114,6 +114,14 @@ export async function revokeGrant(
   return rowCount === 1;
 }
 
+/** Revoga todas do espaço (BE-180). */
+export async function revokeWorkspaceGrants(tx: Tx, workspaceId: string): Promise<void> {
+  await tx.query(
+    `UPDATE agent_grants SET revoked_at = now() WHERE workspace_id = $1 AND revoked_at IS NULL`,
+    [workspaceId],
+  );
+}
+
 /** Revoga sem conferir de quem é: para o próprio servidor, quando a credencial vazou. */
 export async function revokeLeakedGrant(tx: Tx, grantId: string): Promise<void> {
   await tx.query(

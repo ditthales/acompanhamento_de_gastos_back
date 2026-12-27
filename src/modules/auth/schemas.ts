@@ -179,8 +179,7 @@ export const AuthSession = z
       .uuid()
       .nullable()
       .describe(
-        'Primeiro workspace não arquivado em que o usuário é owner (no MVP, o único). `null` ' +
-          'se não houver nenhum.',
+        'O espaço que abre primeiro, pela mesma regra de `GET /v1/me`. `null` se não houver nenhum.',
       ),
   })
   .meta({
