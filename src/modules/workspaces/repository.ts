@@ -11,6 +11,7 @@ export interface WorkspaceDetailRow {
   people_count: number;
   cycles_count: number;
   open_cycle_id: string | null;
+  self_person_name: string | null;
 }
 
 /**
@@ -31,7 +32,9 @@ export async function findWorkspaceDetail(
               WHERE p.workspace_id = w.id AND p.archived_at IS NULL AND NOT p.is_self) AS people_count,
             (SELECT count(*) FROM cycles c WHERE c.workspace_id = w.id) AS cycles_count,
             (SELECT c.id FROM cycles c
-              WHERE c.workspace_id = w.id AND c.status = 'open') AS open_cycle_id
+              WHERE c.workspace_id = w.id AND c.status = 'open') AS open_cycle_id,
+            (SELECT p.name FROM people p
+              WHERE p.workspace_id = w.id AND p.is_self) AS self_person_name
        FROM workspaces w
       WHERE w.id = $1`,
     [workspaceId],

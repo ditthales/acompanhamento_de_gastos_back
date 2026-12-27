@@ -57,6 +57,7 @@ export async function getWorkspace(
     people_count: row.people_count,
     cycles_count: row.cycles_count,
     open_cycle_id: row.open_cycle_id,
+    self_person_name: row.self_person_name,
   };
 }
 

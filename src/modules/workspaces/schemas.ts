@@ -45,6 +45,12 @@ export const WorkspaceDetail = WorkspaceMembership.extend({
   open_cycle_id: uuid
     .nullable()
     .describe('Ciclo atual (`status = open`), no máximo um por workspace. `null` se não houver.'),
+  self_person_name: z
+    .string()
+    .nullable()
+    .describe(
+      'A pessoa "eu" do espaço: "minha parte" é sempre a dela, mesmo que outro membro veja.',
+    ),
 }).meta({
   id: 'WorkspaceDetail',
   description:
@@ -62,6 +68,7 @@ export const WorkspaceDetail = WorkspaceMembership.extend({
       people_count: 3,
       cycles_count: 4,
       open_cycle_id: 'e4000000-0000-4000-8000-000000000001',
+      self_person_name: 'Ana',
     },
   ],
 });
