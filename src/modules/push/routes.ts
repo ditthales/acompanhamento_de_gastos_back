@@ -6,7 +6,7 @@ import { withUserTx } from '../../db/tx.js';
 import { errorResponses } from '../../lib/schemas.js';
 import { deleteSubscription, updatePreferences } from './repository.js';
 import {
-  DeletePushSubscriptionBody,
+  DeviceBody,
   NotificationPreferences,
   PushStatus,
   PushSubscriptionBody,
@@ -65,12 +65,39 @@ export const pushRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         summary: 'Desligar as notificações neste aparelho',
         description: 'Responde `204` mesmo se o aparelho não existe ou é de outra pessoa.',
         tags: ['push'],
-        body: DeletePushSubscriptionBody,
+        body: DeviceBody,
         response: { 204: z.null().describe('Desligado.'), ...errorResponses(400, 401, 429) },
       },
     },
     async (req, reply) => {
       await withUserTx(req.user.id, (tx) => deleteSubscription(tx, req.user.id, req.body.endpoint));
+      return reply.code(204).send(null);
+    },
+  );
+
+  app.post(
+    '/v1/me/push/test',
+    {
+      config: { demo: 'blocked', rateLimit: { max: 5, timeWindow: '1 hour' } },
+      schema: {
+        summary: 'Mandar uma notificação de teste',
+        description:
+          'Só para este aparelho, em alguns segundos. Aparelho não ligado, ou de outra pessoa: `404`. ' +
+          'Servidor sem notificações: `409 PUSH_DISABLED`. Limite de 5 por hora. Na conta de ' +
+          'demonstração, `403 DEMO_ACCOUNT`.',
+        tags: ['push'],
+        body: DeviceBody,
+        response: {
+          204: z.null().describe('A caminho.'),
+          ...errorResponses(400, 401, 403, 404, 409, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      await withUserTx(req.user.id, (tx) =>
+        service.sendTest(tx, app.config, req.user.id, req.body.endpoint),
+      );
+      app.pushOutbox?.wake();
       return reply.code(204).send(null);
     },
   );

@@ -74,6 +74,7 @@ describe('o que a conta de demonstração não muda (BE-193)', () => {
         { current_password: TEST_PASSWORD, new_password: 'outra-senha-bem-longa' },
       ],
       ['ligar notificações', 'PUT', () => '/v1/me/push/subscription', makeDevice()],
+      ['testar as notificações', 'POST', () => '/v1/me/push/test', { endpoint: 'x' }],
       ['mudar as notificações', 'PATCH', () => '/v1/me/notification-preferences', { hour: 8 }],
       ['excluir a conta', 'DELETE', () => '/v1/me', { password: TEST_PASSWORD }],
       ['excluir com a senha errada', 'DELETE', () => '/v1/me', { password: 'errada' }],

@@ -53,6 +53,7 @@ const TARGETS: Target[] = [
     `least(expires_at, accepted_at, revoked_at) <= now() - interval '90 days'`,
   ),
   rows('email_outbox', `coalesce(sent_at, failed_at) <= now() - interval '30 days'`),
+  rows('push_outbox', `coalesce(sent_at, failed_at, expires_at) <= now() - interval '30 days'`),
   // A linha de um recorrente fica: é ela que impede o item apagado de voltar ao ciclo (BE-094).
   rows(
     'transactions',

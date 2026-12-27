@@ -214,6 +214,13 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   junto. O endereço só é aceito se for de um serviço de envio conhecido (`src/modules/push/endpoint.ts`),
   porque a API manda pedidos para ele. `push_subscriptions` e `notification_preferences` não têm RLS: só
   `src/modules/push/` as consulta (regra de lint). Para testar local: `deploy/setup-push.sh --print`.
+- **Notificações, envio** (BE-201): quem precisa avisar chama `enqueuePush(tx, userId, …)`, que põe uma linha por
+  aparelho em `push_outbox`, na transação da ação. A API envia a cada 10 s, cifrado para o aparelho e assinado
+  com o par VAPID, no formato do [Declarative Web Push](https://webkit.org/blog/16535/meet-declarative-web-push/),
+  que o iPhone mostra sem o service worker. São até 5 tentativas em cerca de 3 h, só até `expires_at`; `404` e
+  `410` apagam o aparelho; outro erro `4xx` é nosso e sai no log em `error`. `topic` faz a nova substituir a que
+  ainda não chegou. O log diz o serviço e o código, nunca o endereço nem o texto. A pessoa confere com
+  `POST /v1/me/push/test`. O laço é o mesmo da fila de e-mails (`src/lib/polling-queue.ts`).
 - **Requisito de implantação**: por causa do `SameSite=Strict`, o app e a API precisam ficar no
   **mesmo site** (mesmo domínio registrável, por exemplo `app.tudoacertado.com.br` e
   `api.tudoacertado.com.br`, com `COOKIE_DOMAIN=tudoacertado.com.br`). Em domínios

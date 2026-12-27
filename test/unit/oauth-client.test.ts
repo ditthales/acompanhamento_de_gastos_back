@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { allowsRedirect, fetchClient, isClientId } from '../../src/modules/oauth/client.js';
-import { downloadJson, isPublicAddress, publicLookup } from '../../src/modules/oauth/download.js';
+import { isPublicAddress, publicLookup } from '../../src/lib/public-lookup.js';
+import { downloadJson } from '../../src/modules/oauth/download.js';
 
 describe('documento do cliente OAuth (BE-165)', () => {
   const ID = 'https://agente.example/oauth/cliente.json';

@@ -29,6 +29,7 @@ import { meRoutes } from './modules/me/routes.js';
 import { memberRoutes } from './modules/members/routes.js';
 import { oauthRoutes } from './modules/oauth/routes.js';
 import { peopleRoutes } from './modules/people/routes.js';
+import pushPlugin from './modules/push/plugin.js';
 import { pushRoutes } from './modules/push/routes.js';
 import { recurringRoutes } from './modules/recurring/routes.js';
 import { reportRoutes } from './modules/reports/routes.js';
@@ -183,6 +184,9 @@ export async function buildApp(config: Config, options: BuildAppOptions = {}) {
 
   // BE-146: fila de e-mails. Depois do banco, para parar antes dele no close.
   await app.register(emailPlugin);
+
+  // BE-201: fila de notificações, pelo mesmo motivo.
+  await app.register(pushPlugin);
 
   return app;
 }
