@@ -415,3 +415,21 @@ ssh -i ~/.ssh/tudoacertado admin@IP 'sudo -u deploy /srv/gastos/compose/demo.sh 
 
 Se a renovação falhar, o aviso do servidor (seção do monitoramento) diz "refazer a demonstração falhou"
 até uma dar certo.
+
+## 11. Notificações no celular (BE-200)
+
+A API avisa dos vencimentos por Web Push, direto pelos serviços da Apple, do Google, da Mozilla e da
+Microsoft. Não há conta para criar nem custo. Sem as chaves, o app funciona e só não oferece notificações.
+
+### Ligar (uma vez)
+
+Com a versão nova já publicada no servidor. O primeiro comando cria as chaves; o segundo recria a API com
+elas:
+
+```sh
+ssh -i ~/.ssh/tudoacertado admin@IP 'sudo bash /srv/gastos/compose/setup-push.sh'
+ssh -i ~/.ssh/tudoacertado admin@IP 'sudo -u deploy docker compose --project-directory /srv/gastos/compose up -d --no-deps api'
+```
+
+Pode rodar de novo: um par que já existe nunca é trocado. **Não apague as linhas `VAPID_` do `.env`**: com
+chaves novas, todo aparelho ligado para de receber até a pessoa ligar de novo.

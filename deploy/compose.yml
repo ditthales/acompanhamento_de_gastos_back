@@ -61,6 +61,10 @@ services:
       MAIL_FROM: Tudo Acertado <nao-responda@tudoacertado.com.br>
       APP_URL: https://app.tudoacertado.com.br
       API_URL: https://api.tudoacertado.com.br
+      # Criadas pelo setup-push.sh. Sem elas, as notificações ficam desligadas (BE-200).
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
       DOCS_ENABLED: 'false'
       LOG_LEVEL: info
       PORT: '3000'

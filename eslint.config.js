@@ -4,6 +4,10 @@ import tseslint from 'typescript-eslint';
 
 const AGENT_TABLES = { names: 'agent_grants|agent_tokens', module: 'src/modules/agents' };
 const OAUTH_TABLES = { names: 'oauth_requests|oauth_codes', module: 'src/modules/oauth' };
+const PUSH_TABLES = {
+  names: 'push_subscriptions|notification_preferences',
+  module: 'src/modules/push',
+};
 
 /** Proíbe citar as tabelas em `src`, menos nos arquivos de `owners`. */
 const onlyOwnersQuery = (owners, tables) => ({
@@ -85,9 +89,13 @@ export default tseslint.config(
       ],
     },
   },
-  // Tabelas sem RLS: só o módulo de cada uma as consulta (BE-162, BE-165), e a limpeza diária, que roda
+  // Tabelas sem RLS: só o módulo de cada uma as consulta (BE-162, BE-165, BE-200), e a limpeza diária, que roda
   // como dona do banco.
-  onlyOwnersQuery(['src/modules/agents/**', 'src/modules/oauth/**'], [AGENT_TABLES, OAUTH_TABLES]),
-  { ...onlyOwnersQuery([], [OAUTH_TABLES]), files: ['src/modules/agents/**/*.ts'] },
-  { ...onlyOwnersQuery([], [AGENT_TABLES]), files: ['src/modules/oauth/**/*.ts'] },
+  onlyOwnersQuery(
+    ['src/modules/agents/**', 'src/modules/oauth/**', 'src/modules/push/**'],
+    [AGENT_TABLES, OAUTH_TABLES, PUSH_TABLES],
+  ),
+  { ...onlyOwnersQuery([], [OAUTH_TABLES, PUSH_TABLES]), files: ['src/modules/agents/**/*.ts'] },
+  { ...onlyOwnersQuery([], [AGENT_TABLES, PUSH_TABLES]), files: ['src/modules/oauth/**/*.ts'] },
+  { ...onlyOwnersQuery([], [AGENT_TABLES, OAUTH_TABLES]), files: ['src/modules/push/**/*.ts'] },
 );
