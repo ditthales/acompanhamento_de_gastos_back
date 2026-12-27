@@ -95,6 +95,8 @@ const expectedColumns: Record<string, string[]> = {
     'notes',
     'created_at',
     'closed_at',
+    'bank_balance_cents',
+    'bank_balance_settled_cents',
   ],
   account_statements: [
     'id',
@@ -315,6 +317,7 @@ const expectedViews = [
   'cycle_budgets',
   'cycle_category_totals',
   'cycle_checklist',
+  'cycle_settled',
   'cycle_summary',
   'goal_cycle_totals',
   'goal_status',

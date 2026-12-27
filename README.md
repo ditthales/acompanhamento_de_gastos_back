@@ -447,6 +447,18 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   legível depois que o item ou o acesso some. Nas partes, `row_id` é o do lançamento, parcelamento ou
   recorrente, então filtrar por ele traz tudo. Muda BE-149 e BE-151. Migração `040`.
 
+- **D-034 · O saldo no banco entra no projetado e acompanha o checklist (BE-194).** O projetado era só o
+  que falta receber menos o que falta pagar: recebido o salário, o dinheiro sumia da conta. Agora o ciclo
+  atual pode ter um saldo no banco, que se soma a isso. Marcar um item move o saldo sozinho (fatura,
+  conta, receita, acerto, aporte e retirada), então pagar o que estava previsto não muda o projetado, e
+  há um ajuste à mão para o resto. Guarda-se o valor informado e o que já tinha entrado e saído naquele
+  momento; o de agora é calculado na leitura, então desmarcar, editar ou excluir também o corrige. Ao
+  abrir outro ciclo, o saldo segue para ele. Fica fora das receitas do ciclo e da comparação entre
+  ciclos, porque somaria de novo a cada mês. Limites aceitos: o app não sabe de que conta saiu cada
+  pagamento, e pagar um item de um ciclo que ainda não abriu não mexe no saldo; os dois se corrigem no
+  ajuste. Muda BE-052, BE-055, BE-058 e BE-164. Migração `041`. Código:
+  `src/modules/cycles/bank-balance.ts` e view `cycle_settled`.
+
 ## Produção
 
 O passo a passo do servidor está em [`deploy/README.md`](deploy/README.md) (M10).

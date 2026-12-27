@@ -130,8 +130,71 @@ export async function reopenCycle(tx: Tx, workspaceId: string, cycleId: string):
   return rows[0]!;
 }
 
+/** O que já entrou menos o que já saiu no ciclo `c`. */
+const SETTLED = `COALESCE((SELECT s.net_cents FROM cycle_settled s
+                            WHERE s.workspace_id = c.workspace_id AND s.cycle_id = c.id), 0)`;
+
+/** Saldo de agora do ciclo `c`; `NULL` se não foi informado (e aí a view nem é lida). */
+const BANK_BALANCE = `CASE WHEN c.bank_balance_cents IS NOT NULL
+  THEN c.bank_balance_cents + ${SETTLED} - c.bank_balance_settled_cents END`;
+
+/** Saldo no banco de agora (BE-194); `null` se não foi informado. */
+export async function findBankBalance(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+): Promise<number | null> {
+  const { rows } = await tx.query<{ cents: number | null }>(
+    `SELECT (${BANK_BALANCE})::int8 AS cents FROM cycles c WHERE workspace_id = $1 AND id = $2`,
+    [workspaceId, cycleId],
+  );
+  return rows[0]?.cents ?? null;
+}
+
+/** Grava o saldo de agora, com o que já foi pago até aqui: isso não é descontado de novo. */
+export async function saveBankBalance(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+  cents: number,
+): Promise<void> {
+  await tx.query(
+    `UPDATE cycles c SET bank_balance_cents = $3, bank_balance_settled_cents = ${SETTLED}
+      WHERE workspace_id = $1 AND id = $2`,
+    [workspaceId, cycleId, cents],
+  );
+}
+
+/** O ciclo deixa de ter saldo no banco (BE-194). */
+export async function clearBankBalance(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+): Promise<void> {
+  await tx.query(
+    `UPDATE cycles SET bank_balance_cents = NULL, bank_balance_settled_cents = NULL
+      WHERE workspace_id = $1 AND id = $2`,
+    [workspaceId, cycleId],
+  );
+}
+
+/** O último ciclo que fechou, se houver (BE-194). */
+export async function findLastClosedCycle(
+  tx: Tx,
+  workspaceId: string,
+): Promise<string | undefined> {
+  const { rows } = await tx.query<{ id: string }>(
+    `SELECT id FROM cycles WHERE workspace_id = $1 AND status = 'closed'
+      ORDER BY closed_at DESC, reference_month DESC LIMIT 1`,
+    [workspaceId],
+  );
+  return rows[0]?.id;
+}
+
 /** Totais do Resumo do mês (BE-058), já com `NULL` → 0. */
 export interface CycleSummaryRow {
+  /** Saldo no banco (BE-194), já somado no projetado; `null` se não foi informado. */
+  bank_balance_cents: number | null;
   pending_income_cents: number;
   pending_expense_cents: number;
   projected_balance_cents: number;
@@ -158,7 +221,9 @@ export async function findCycleSummaries(
     `SELECT c.id AS cycle_id,
             COALESCE(s.pending_income_cents, 0)::int8    AS pending_income_cents,
             COALESCE(s.pending_expense_cents, 0)::int8   AS pending_expense_cents,
-            COALESCE(s.projected_balance_cents, 0)::int8 AS projected_balance_cents,
+            b.bank_balance_cents,
+            (COALESCE(s.projected_balance_cents, 0) + COALESCE(b.bank_balance_cents, 0))::int8
+              AS projected_balance_cents,
             k.income_cents - d.deferred_income_cents AS total_income_cents, k.total_expense_cents,
             d.deferred_income_cents, k.budget_reserved_cents, k.pending_count, k.items_count
        FROM cycles c
@@ -178,6 +243,7 @@ export async function findCycleSummaries(
            FROM person_cycle_expected
           WHERE workspace_id = c.workspace_id AND cycle_id = c.id
        ) d
+       CROSS JOIN LATERAL (SELECT (${BANK_BALANCE})::int8 AS bank_balance_cents) b
       WHERE c.workspace_id = $1 AND ${wanted}`,
     [workspaceId, cycleIds],
   );

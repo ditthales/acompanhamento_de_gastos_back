@@ -6,8 +6,10 @@ import { created } from '../../lib/http.js';
 import { errorResponses, WsIdParams, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
 import { deleteAgreement, putAgreement } from './agreement.js';
+import { adjustBankBalance, deleteBankBalance, putBankBalance } from './bank-balance.js';
 import { deleteCycle, previewCycleDeletion } from './deletion.js';
 import {
+  AdjustBankBalanceBody,
   Agreement,
   AgreementParams,
   CloseCycleQuery,
@@ -31,6 +33,7 @@ import {
   ListCyclesQuery,
   OpenCycleBody,
   PutAgreementBody,
+  PutBankBalanceBody,
   SuggestCycleQuery,
   UpdateCycleBody,
   UpdatedCycle,
@@ -172,7 +175,9 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
           'falta pagar (`pending_expense_cents`) e o saldo projetado, mais os totais e contagens ' +
           'do checklist (faturas, contas, valores a receber de pessoas, o que eu devo a elas e o que ' +
           'falta gastar dos orçamentos abertos, `budget_reserved_cents`). ' +
-          'Marcar um item como pago reduz o `pending_*` pelo valor dele. Ciclo vazio devolve tudo 0. Ciclo que não ' +
+          'Marcar um item como pago reduz o `pending_*` pelo valor dele. Com o saldo no banco ' +
+          'informado (`bank_balance_cents`), ele entra no projetado e o pagamento sai dele, então o ' +
+          'projetado não muda. Ciclo vazio devolve tudo 0. Ciclo que não ' +
           'existe no workspace dá `404 NOT_FOUND`.',
         tags: ['cycles'],
         params: WsIdParams,
@@ -183,6 +188,84 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       },
     },
     (req) => withWorkspace(req, ({ tx, ws }) => service.getCycleSummary(tx, ws.id, req.params.id)),
+  );
+
+  app.put(
+    '/v1/workspaces/:workspaceId/cycles/:id/bank-balance',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Informar o saldo no banco',
+        description:
+          'Guarda (ou corrige) quanto há no banco agora. O valor entra no saldo projetado do ciclo ' +
+          'atual e, daí em diante, acompanha o checklist: pagar uma conta tira dele, receber soma, e ' +
+          'desmarcar, editar ou excluir desfaz a diferença. O que já estava marcado não é descontado. ' +
+          'Ao abrir outro ciclo, o saldo segue para ele. Só o ciclo `open`: planejado dá ' +
+          '`422 BUSINESS_RULE` (`issue: "not_open"`); fechado, `409 CYCLE_CLOSED`. Devolve o resumo ' +
+          'do ciclo.',
+        tags: ['cycles'],
+        params: WsIdParams,
+        body: PutBankBalanceBody,
+        response: {
+          200: CycleSummary,
+          ...errorResponses(400, 401, 403, 404, 409, 422, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) =>
+        putBankBalance(tx, ws.id, req.params.id, req.body.balance_cents),
+      ),
+  );
+
+  app.post(
+    '/v1/workspaces/:workspaceId/cycles/:id/bank-balance/adjust',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Somar ou tirar do saldo no banco',
+        description:
+          'Soma (`amount_cents` positivo) ou tira (negativo) do saldo de agora, para o que não está no ' +
+          'checklist. Não cria lançamento. O saldo pode ficar negativo. Não é idempotente: repetir ' +
+          'ajusta de novo. Sem saldo informado dá `422 BUSINESS_RULE` (`issue: "no_bank_balance"`); ' +
+          'ciclo planejado, `422 not_open`; fechado, `409 CYCLE_CLOSED`. Devolve o resumo do ciclo.',
+        tags: ['cycles'],
+        params: WsIdParams,
+        body: AdjustBankBalanceBody,
+        response: {
+          200: CycleSummary,
+          ...errorResponses(400, 401, 403, 404, 409, 422, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) =>
+        adjustBankBalance(tx, ws.id, req.params.id, req.body.amount_cents),
+      ),
+  );
+
+  app.delete(
+    '/v1/workspaces/:workspaceId/cycles/:id/bank-balance',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Remover o saldo no banco',
+        description:
+          'O ciclo atual deixa de contar o saldo no banco, e o projetado volta a ser só o que falta ' +
+          'receber menos o que falta pagar. `204` mesmo se não havia saldo. Ciclo planejado dá ' +
+          '`422 not_open`; fechado, `409 CYCLE_CLOSED`.',
+        tags: ['cycles'],
+        params: WsIdParams,
+        response: {
+          204: z.null().describe('Saldo removido.'),
+          ...errorResponses(400, 401, 403, 404, 409, 422, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      await withWorkspace(req, ({ tx, ws }) => deleteBankBalance(tx, ws.id, req.params.id));
+      return reply.code(204).send(null);
+    },
   );
 
   app.get(
