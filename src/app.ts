@@ -29,6 +29,7 @@ import { meRoutes } from './modules/me/routes.js';
 import { memberRoutes } from './modules/members/routes.js';
 import { oauthRoutes } from './modules/oauth/routes.js';
 import { peopleRoutes } from './modules/people/routes.js';
+import { pushRoutes } from './modules/push/routes.js';
 import { recurringRoutes } from './modules/recurring/routes.js';
 import { reportRoutes } from './modules/reports/routes.js';
 import { settlementRoutes } from './modules/settlements/routes.js';
@@ -115,6 +116,9 @@ export async function buildApp(config: Config, options: BuildAppOptions = {}) {
 
   // BE-015: /v1/me.
   await app.register(meRoutes);
+
+  // BE-200: /v1/me/push e /v1/me/notification-preferences.
+  await app.register(pushRoutes);
 
   // BE-020 e BE-021: /v1/workspaces e {ws}.
   await app.register(workspaceRoutes);

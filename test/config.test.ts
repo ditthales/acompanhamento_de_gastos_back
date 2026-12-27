@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { ConfigError, parseConfig, parseDuration } from '../src/config.js';
 import { testEnv } from './helpers/app.js';
+import { TEST_VAPID } from './helpers/push.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -67,6 +68,26 @@ describe('parseConfig', () => {
     expect(parseConfig(testEnv({ API_URL: 'https://api.exemplo.com/' })).apiUrl).toBe(
       'https://api.exemplo.com',
     );
+  });
+
+  it('VAPID: as três ou nenhuma (BE-200)', () => {
+    expect(parseConfig(testEnv()).vapid).toBeUndefined();
+    expect(parseConfig(testEnv({ ...TEST_VAPID })).vapid).toEqual({
+      publicKey: TEST_VAPID.VAPID_PUBLIC_KEY,
+      privateKey: TEST_VAPID.VAPID_PRIVATE_KEY,
+      subject: TEST_VAPID.VAPID_SUBJECT,
+    });
+    expect(problemsOf(testEnv({ VAPID_PUBLIC_KEY: TEST_VAPID.VAPID_PUBLIC_KEY }))).toEqual([
+      'VAPID_PRIVATE_KEY: obrigatória com as outras VAPID_*',
+      'VAPID_SUBJECT: obrigatória com as outras VAPID_*',
+    ]);
+    for (const wrong of [
+      { VAPID_PRIVATE_KEY: 'curta' },
+      { VAPID_PUBLIC_KEY: TEST_VAPID.VAPID_PRIVATE_KEY },
+      { VAPID_SUBJECT: 'http://app.exemplo.com' },
+    ]) {
+      expect(problemsOf(testEnv({ ...TEST_VAPID, ...wrong }))).toHaveLength(1);
+    }
   });
 
   it('APP_URL: sem ela, a primeira origem do CORS (BE-146)', () => {

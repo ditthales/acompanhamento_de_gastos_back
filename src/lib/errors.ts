@@ -30,6 +30,7 @@ export const MESSAGES = {
   CYCLE_OVERLAP: 'As datas deste ciclo se sobrepõem às de outro ciclo.',
   REFERENCE_MONTH_TAKEN: 'Já existe um ciclo com este mês de referência.',
   CYCLE_CLOSED: 'Este ciclo está fechado. Reabra-o para alterar.',
+  PUSH_DISABLED: 'As notificações não estão disponíveis neste servidor.',
   CONFLICT: 'Conflito com um registro existente.',
   INVALID_REFERENCE: 'Um dos registros informados não existe.',
   BUSINESS_RULE: 'Operação não permitida.',

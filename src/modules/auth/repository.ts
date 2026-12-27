@@ -1,5 +1,6 @@
 // Só SQL. Funções pequenas, nomeadas pelo que fazem.
 import type { Tx } from '../../db/tx.js';
+import { deleteOtherSubscriptions, deleteSessionSubscriptions } from '../push/repository.js';
 
 export interface UserRow {
   id: string;
@@ -219,13 +220,26 @@ export async function markRefreshTokenUsed(tx: Tx, id: string): Promise<void> {
 
 /**
  * Revoga todos os refresh tokens ainda não revogados da família (reuso detectado no refresh,
- * logout).
+ * logout), e apaga o aparelho dela, que deixa de receber notificações (BE-200).
  */
 export async function revokeRefreshFamily(tx: Tx, familyId: string): Promise<void> {
   await tx.query(
     'UPDATE refresh_tokens SET revoked_at = now() WHERE family_id = $1 AND revoked_at IS NULL',
     [familyId],
   );
+  await deleteSessionSubscriptions(tx, familyId);
+}
+
+/**
+ * `true` se a sessão não foi revogada, mesmo que já tenha vencido. Trava os tokens dela até o fim da
+ * transação: uma saída simultânea espera, e então vê o que foi gravado aqui (BE-200).
+ */
+export async function lockActiveSession(tx: Tx, familyId: string): Promise<boolean> {
+  const { rows } = await tx.query(
+    'SELECT 1 FROM refresh_tokens WHERE family_id = $1 AND revoked_at IS NULL FOR SHARE',
+    [familyId],
+  );
+  return rows.length > 0;
 }
 
 /** Dono (e se é a demonstração) e família de um refresh token pelo `sha256`, sem checar validade (logout, BE-014). */
@@ -265,6 +279,8 @@ export async function findPasswordHash(tx: Tx, userId: string): Promise<string |
  *
  * Repete até não achar mais nenhum: um refresh em andamento segura a linha do token e grava o próximo,
  * que o primeiro UPDATE, ao esperar por ele, ainda não enxerga (BE-147).
+ *
+ * Os aparelhos das sessões que caem deixam de receber notificações (BE-200).
  */
 export async function revokeOtherRefreshTokens(
   tx: Tx,
@@ -279,6 +295,7 @@ export async function revokeOtherRefreshTokens(
       [userId, keepFamilyId ?? null],
     ));
   } while (revoked);
+  await deleteOtherSubscriptions(tx, userId, keepFamilyId);
 }
 
 /**

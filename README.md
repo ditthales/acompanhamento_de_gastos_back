@@ -208,6 +208,12 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   renovação ainda vale por 10 segundos, como na sessão do app; depois disso, usá-lo de novo revoga a
   autorização inteira. No banco ficam só os hashes (`agent_tokens`). Revogar na lista ou por
   `/oauth/revoke` corta na hora. Trocar a senha não desconecta os agentes, e o e-mail de aviso leva à lista.
+- **Notificações, aparelhos** (BE-200, D-040): `/v1/me/push` diz se o servidor envia (`VAPID_*`) e guarda o
+  endereço que o navegador deu a cada aparelho, e `/v1/me/notification-preferences`, o que a pessoa quer
+  receber. O aparelho é ligado à sessão: quem revoga sessões em `src/modules/auth/repository.ts` já o apaga
+  junto. O endereço só é aceito se for de um serviço de envio conhecido (`src/modules/push/endpoint.ts`),
+  porque a API manda pedidos para ele. `push_subscriptions` e `notification_preferences` não têm RLS: só
+  `src/modules/push/` as consulta (regra de lint). Para testar local: `deploy/setup-push.sh --print`.
 - **Requisito de implantação**: por causa do `SameSite=Strict`, o app e a API precisam ficar no
   **mesmo site** (mesmo domínio registrável, por exemplo `app.tudoacertado.com.br` e
   `api.tudoacertado.com.br`, com `COOKIE_DOMAIN=tudoacertado.com.br`). Em domínios
@@ -501,6 +507,12 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   apagado depois de 90 dias. O nome do espaço também aparece, como no convite. O saldo é o real do extrato;
   a previsão e o adiado ficam de fora, porque revelam o combinado. O número da parcela aparece ("3 de 12").
   Do que ela mesma pagou, só sai a parte que lhe devem. Espaço arquivado some da lista. Migração `045`.
+
+- **D-040 · Notificações por Web Push, enviadas pela própria API (BE-200).** Sem Firebase nem outro serviço no
+  meio: o navegador já dá o endereço de envio, e o par VAPID basta para assinar, sem custo nem conta de
+  desenvolvedor. O aparelho sai com a sessão que o ligou, mas não quando ela só vence: os lembretes seguem
+  até a pessoa sair. O access token que ainda vale depois da saída não religa o aparelho (`401`). Na conta de
+  demonstração, ligar e mudar as preferências dá `403`, porque os visitantes a dividem. Migração `046`.
 
 ## Produção
 

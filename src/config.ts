@@ -34,6 +34,14 @@ const booleanString = z
 
 const smtpUrl = z.string().regex(/^smtps?:\/\/[^\s/]+/, 'deve ser uma URL smtp:// ou smtps://');
 
+const base64url = (bytes: number) =>
+  z
+    .string()
+    .refine(
+      (v) => /^[\w-]+$/.test(v) && Buffer.from(v, 'base64url').length === bytes,
+      `deve ter ${bytes} bytes em base64url`,
+    );
+
 const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -65,6 +73,12 @@ const envSchema = z
     MAIL_FROM: z.string().regex(/@/, 'deve ter um endereço de e-mail').optional(),
     APP_URL: z.url().optional(),
     API_URL: z.url().optional(),
+    VAPID_PUBLIC_KEY: base64url(65).optional(),
+    VAPID_PRIVATE_KEY: base64url(32).optional(),
+    VAPID_SUBJECT: z
+      .string()
+      .regex(/^(https:\/\/|mailto:)\S+$/, 'deve ser uma URL https:// ou mailto:')
+      .optional(),
   })
   .superRefine((env, ctx) => {
     // BE-146: sem envio, ninguém recupera a senha, e só se descobriria quando alguém precisasse.
@@ -81,6 +95,17 @@ const envSchema = z
     }
     if (env.SMTP_URL && !env.MAIL_FROM) {
       ctx.addIssue({ code: 'custom', path: ['MAIL_FROM'], message: 'obrigatória com SMTP_URL' });
+    }
+    // BE-200: com uma faltando, as notificações ficariam desligadas sem ninguém perceber.
+    const vapid = ['VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY', 'VAPID_SUBJECT'] as const;
+    if (vapid.some((name) => env[name])) {
+      for (const name of vapid.filter((name) => !env[name])) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [name],
+          message: 'obrigatória com as outras VAPID_*',
+        });
+      }
     }
   })
   .transform((env) => ({
@@ -105,6 +130,15 @@ const envSchema = z
       (env.NODE_ENV === 'production' ? ('invite' as const) : ('open' as const)),
     // BE-146: sem SMTP (fora de produção), o e-mail vai para o log ou para a memória.
     smtp: env.SMTP_URL && env.MAIL_FROM ? { url: env.SMTP_URL, from: env.MAIL_FROM } : undefined,
+    // BE-200: assina as notificações. Sem ela, ficam desligadas.
+    vapid:
+      env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY && env.VAPID_SUBJECT
+        ? {
+            publicKey: env.VAPID_PUBLIC_KEY,
+            privateKey: env.VAPID_PRIVATE_KEY,
+            subject: env.VAPID_SUBJECT,
+          }
+        : undefined,
     // Endereço público desta API, como os agentes a alcançam.
     apiUrl: (env.API_URL ?? `http://localhost:${env.PORT}`).replace(/\/$/, ''),
     // Endereço do app nos links. Sem ele, a primeira origem do CORS.

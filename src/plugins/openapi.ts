@@ -15,6 +15,7 @@ export const OPENAPI_TAGS = [
   { name: 'client-errors', description: 'Erros do navegador' },
   { name: 'auth', description: 'Cadastro, login e sessão' },
   { name: 'me', description: 'Usuário logado' },
+  { name: 'push', description: 'Notificações' },
   { name: 'workspaces', description: 'Espaços de trabalho' },
   { name: 'members', description: 'Membros do espaço' },
   { name: 'invitations', description: 'Convites para o espaço' },
