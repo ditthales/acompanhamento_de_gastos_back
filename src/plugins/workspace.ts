@@ -43,6 +43,8 @@ export interface WsCtx {
  *
  * - Não membro ou workspace inexistente: `404 WORKSPACE_NOT_FOUND` (não revela se existe).
  * - Papel insuficiente: `403 FORBIDDEN`.
+ * - Espaço arquivado: só leitura (`GET`). O resto dá `409 WORKSPACE_ARCHIVED` (BE-180), a menos que a
+ *   rota declare `config.allowArchived`.
  * - `workspaceId` que não é UUID: `400 VALIDATION_ERROR`, pelo schema `WsParams` da rota,
  *   antes de tocar no banco.
  *
@@ -56,7 +58,8 @@ export async function withWorkspace<T>(
   fn: (ctx: WsCtx) => T | Promise<T>,
   options: TxOptions = {},
 ): Promise<T> {
-  const minRole = req.routeOptions.config.minRole;
+  const { minRole, allowArchived = req.method === 'GET' || req.method === 'HEAD' } =
+    req.routeOptions.config;
   // O plugin já recusa no registro rota de {ws} sem minRole; isto cobre um uso fora de {ws}.
   if (!minRole) throw new Error(`Rota ${req.routeOptions.url} sem config.minRole (BE-007)`);
   const { workspaceId } = req.params as { workspaceId?: unknown };
@@ -66,7 +69,7 @@ export async function withWorkspace<T>(
 
   const origin = { requestId: req.id };
   return runInWorkspace(
-    { userId: req.user.id, workspaceId, minRole, origin, ...options },
+    { userId: req.user.id, workspaceId, minRole, allowArchived, origin, ...options },
     (ctx) => {
       req.workspace = ctx.ws;
       return fn(ctx);
@@ -76,28 +79,37 @@ export async function withWorkspace<T>(
 
 /**
  * A mesma transação e as mesmas conferências de `withWorkspace`, para quem não chega por uma rota de
- * `{ws}`: as ferramentas dos agentes (BE-163). Rotas usam `withWorkspace`.
+ * `{ws}`: as ferramentas dos agentes (BE-163). Rotas usam `withWorkspace`. Aqui, espaço arquivado é
+ * recusado até para ler: arquivar tira os agentes (BE-180).
  */
 export async function runInWorkspace<T>(
   {
     userId,
     workspaceId,
     minRole,
+    allowArchived = false,
     ...options
-  }: { userId: string; workspaceId: string; minRole: Role } & TxOptions,
+  }: {
+    userId: string;
+    workspaceId: string;
+    minRole: Role;
+    allowArchived?: boolean;
+  } & TxOptions,
   fn: (ctx: WsCtx) => T | Promise<T>,
 ): Promise<T> {
   return withUserTx(
     userId,
     async (tx) => {
-      const { rows } = await tx.query<{ role: Role }>(
-        `SELECT role FROM workspace_members
-        WHERE workspace_id = $1 AND user_id = current_app_user()`,
+      const { rows } = await tx.query<{ role: Role; archived: boolean }>(
+        `SELECT m.role, w.archived_at IS NOT NULL AS archived
+           FROM workspace_members m JOIN workspaces w ON w.id = m.workspace_id
+          WHERE m.workspace_id = $1 AND m.user_id = current_app_user()`,
         [workspaceId],
       );
-      const role = rows[0]?.role;
-      if (!role) throw new ApiError(404, 'WORKSPACE_NOT_FOUND');
+      if (!rows[0]) throw new ApiError(404, 'WORKSPACE_NOT_FOUND');
+      const { role, archived } = rows[0];
       if (RANK[role] > RANK[minRole]) throw new ApiError(403, 'FORBIDDEN');
+      if (archived && !allowArchived) throw new ApiError(409, 'WORKSPACE_ARCHIVED');
 
       return fn({ tx, ws: { id: workspaceId, role }, userId });
     },
@@ -126,7 +138,8 @@ const workspacePlugin: FastifyPluginCallback = (app, _opts, done) => {
   app.addHook('onRoute', (route) => {
     if (!isWorkspaceRoute(route.url)) return;
     const where = `${String(route.method)} ${route.url}`;
-    const config = route.config as { minRole?: unknown; public?: unknown } | undefined;
+    const config = route.config as
+      { minRole?: unknown; public?: unknown; allowArchived?: boolean } | undefined;
     if (config?.public === true) {
       throw new Error(`${where}: rota de workspace não pode ser pública (BE-007)`);
     }
@@ -138,7 +151,12 @@ const workspacePlugin: FastifyPluginCallback = (app, _opts, done) => {
     }
     const methods = Array.isArray(route.method) ? route.method : [route.method];
     for (const method of methods) {
-      routes.push({ method: String(method), url: route.url, minRole: config.minRole as Role });
+      routes.push({
+        method: String(method),
+        url: route.url,
+        minRole: config.minRole as Role,
+        allowArchived: config.allowArchived ?? false,
+      });
     }
   });
 
@@ -152,12 +170,18 @@ export interface WorkspaceRoute {
   method: string;
   url: string;
   minRole: Role;
+  /** Escreve em espaço arquivado (`config.allowArchived`). */
+  allowArchived: boolean;
 }
 
 declare module 'fastify' {
   interface FastifyInstance {
     /** Rotas sob `{ws}` registradas até agora (o teste de cobertura de papéis lê esta lista). */
     workspaceRoutes: readonly WorkspaceRoute[];
+  }
+  interface FastifyContextConfig {
+    /** Escrita que vale em espaço arquivado. Sem esta marcação, só `GET` (BE-180). */
+    allowArchived?: boolean;
   }
   interface FastifyRequest {
     /** Workspace da URL e o papel do usuário. Preenchido por `withWorkspace` (BE-007). */

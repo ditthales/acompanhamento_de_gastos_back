@@ -47,6 +47,7 @@ describe('GET {ws} (BE-021)', () => {
       name: 'Minhas finanças',
       currency: 'BRL',
       role: 'owner',
+      archived_at: null,
       created_at: expect.any(String) as string,
       accounts_count: 0,
       people_count: 0,

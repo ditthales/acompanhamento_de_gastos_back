@@ -132,7 +132,8 @@ export async function updatePasswordHash(
 }
 
 /**
- * Primeiro workspace (por `created_at`) não arquivado em que o usuário é `owner`, ou `null`.
+ * O espaço que abre primeiro (BE-180): o escolhido, se continua ativo e o usuário ainda é membro. Senão, o
+ * mais antigo em que ele é `owner` e, sem nenhum, o mais antigo dos outros. `null` sem espaço ativo.
  *
  * `workspace_members` tem RLS e as rotas de auth rodam em `withAnonTx` (sem `app.user_id`).
  * Por isso a função define `app.user_id` com `set_config(..., true)` (só nesta transação) antes
@@ -143,8 +144,10 @@ export async function getDefaultWorkspaceId(tx: Tx, userId: string): Promise<str
   const { rows } = await tx.query<{ workspace_id: string }>(
     `SELECT m.workspace_id
        FROM workspace_members m JOIN workspaces w ON w.id = m.workspace_id
-      WHERE m.user_id = $1 AND m.role = 'owner' AND w.archived_at IS NULL
-      ORDER BY w.created_at, w.id
+       JOIN users u ON u.id = m.user_id
+      WHERE m.user_id = $1 AND w.archived_at IS NULL
+      ORDER BY w.id = u.default_workspace_id DESC NULLS LAST, m.role = 'owner' DESC,
+               w.created_at, w.id
       LIMIT 1`,
     [userId],
   );

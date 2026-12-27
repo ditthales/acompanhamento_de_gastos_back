@@ -1,6 +1,6 @@
 // Schemas Zod de entrada e saída: fonte única para validação, tipos e OpenAPI.
 import { z } from 'zod';
-import { uuid } from '../../lib/schemas.js';
+import { boolQuery, uuid } from '../../lib/schemas.js';
 import { WorkspaceMembership } from '../me/schemas.js';
 
 /** Resposta de `GET /v1/workspaces` (BE-020). */
@@ -9,7 +9,8 @@ export const WorkspaceList = z
     items: z
       .array(WorkspaceMembership)
       .describe(
-        'Workspaces não arquivados em que o usuário é membro, do mais antigo ao mais novo.',
+        'Workspaces em que o usuário é membro, do mais antigo ao mais novo. Os arquivados só vêm ' +
+          'com `include_archived=true`.',
       ),
   })
   .meta({
@@ -23,6 +24,7 @@ export const WorkspaceList = z
             name: 'Minhas finanças',
             currency: 'BRL',
             role: 'owner',
+            archived_at: null,
           },
         ],
       },
@@ -54,6 +56,7 @@ export const WorkspaceDetail = WorkspaceMembership.extend({
       name: 'Minhas finanças',
       currency: 'BRL',
       role: 'owner',
+      archived_at: null,
       created_at: '2026-12-15T12:00:00Z',
       accounts_count: 6,
       people_count: 3,
@@ -65,21 +68,51 @@ export const WorkspaceDetail = WorkspaceMembership.extend({
 
 export type WorkspaceDetailBody = z.output<typeof WorkspaceDetail>;
 
-/** Corpo de `PATCH {ws}` (BE-022). Objeto estrito: `currency` (ou qualquer outro campo) dá `400`. */
+const Name = z
+  .string({ error: (issue) => (issue.input === undefined ? 'required' : 'must be a string') })
+  .trim()
+  .min(1, 'must be at least 1 character')
+  .max(80, 'must be at most 80 characters');
+
+/** Query de `GET /v1/workspaces` (BE-020, BE-180). */
+export const ListWorkspacesQuery = z.strictObject({
+  include_archived: boolQuery
+    .default(false)
+    .describe('`true` traz também os arquivados. Padrão `false`.'),
+});
+
+export type ListWorkspacesInput = z.output<typeof ListWorkspacesQuery>;
+
+/** Corpo de `POST /v1/workspaces` (BE-180). */
+export const CreateWorkspaceBody = z
+  .strictObject({
+    id: uuid.optional().describe('UUID gerado pelo cliente. Repetido: `409 DUPLICATE_ID`.'),
+    name: Name.describe('Nome do espaço, sem espaços nas pontas (são removidos).'),
+  })
+  .meta({ id: 'CreateWorkspace', examples: [{ name: 'Casa' }] });
+
+export type CreateWorkspaceInput = z.output<typeof CreateWorkspaceBody>;
+
+/** Corpo de `PATCH {ws}` (BE-022, BE-180). Objeto estrito: `currency` (ou qualquer outro campo) dá `400`. */
 export const UpdateWorkspaceBody = z
   .strictObject({
-    name: z
-      .string({ error: (issue) => (issue.input === undefined ? 'required' : 'must be a string') })
-      .trim()
-      .min(1, 'must be at least 1 character')
-      .max(80, 'must be at most 80 characters')
-      .describe('Nome novo do workspace, sem espaços nas pontas (são removidos).'),
+    name: Name.optional().describe(
+      'Nome novo do workspace, sem espaços nas pontas (são removidos).',
+    ),
+    archived: z
+      .literal(false, { error: 'must be false (use DELETE to archive)' })
+      .optional()
+      .describe('`false` restaura um espaço arquivado.'),
+  })
+  .refine((body) => body.name !== undefined || body.archived !== undefined, {
+    path: ['name'],
+    message: 'required',
   })
   .meta({
     id: 'UpdateWorkspace',
     description:
-      'Renomeia o workspace. A moeda (`currency`) não é editável no MVP: mandar o campo dá `400`.',
-    examples: [{ name: 'Finanças da casa' }],
+      'Renomeia ou restaura o workspace. A moeda (`currency`) não é editável: mandar o campo dá `400`.',
+    examples: [{ name: 'Finanças da casa' }, { archived: false }],
   });
 
 export type UpdateWorkspaceInput = z.output<typeof UpdateWorkspaceBody>;

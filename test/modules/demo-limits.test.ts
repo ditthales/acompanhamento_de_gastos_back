@@ -74,6 +74,8 @@ describe('o que a conta de demonstração não muda (BE-193)', () => {
     ['excluir a conta', 'DELETE', () => '/v1/me', { password: TEST_PASSWORD }],
     ['excluir com a senha errada', 'DELETE', () => '/v1/me', { password: 'errada' }],
     ['reenviar a confirmação', 'POST', () => '/v1/me/email/resend'],
+    ['criar um espaço', 'POST', () => '/v1/workspaces', { name: 'Outro' }],
+    ['arquivar o espaço', 'DELETE', (ws) => ws],
     ['criar acesso de agente', 'POST', (ws) => `${ws}/agent-grants`, { name: 'Agente' }],
     [
       'autorizar um agente',

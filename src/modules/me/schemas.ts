@@ -1,5 +1,6 @@
 // Schemas Zod de entrada e saída: fonte única para validação, tipos e OpenAPI.
 import { z } from 'zod';
+import { uuid } from '../../lib/schemas.js';
 import { DisplayName, LOCALES, NewPassword, TimeZone, User } from '../auth/schemas.js';
 
 const WORKSPACE_EXAMPLE = {
@@ -7,6 +8,7 @@ const WORKSPACE_EXAMPLE = {
   name: 'Minhas finanças',
   currency: 'BRL',
   role: 'owner' as const,
+  archived_at: null,
 };
 
 /**
@@ -19,10 +21,14 @@ export const WorkspaceMembership = z
     name: z.string(),
     currency: z.string().describe('Código ISO 4217 da moeda (no MVP, sempre `BRL`).'),
     role: z.enum(['owner', 'editor', 'viewer']).describe('Papel do usuário neste workspace.'),
+    archived_at: z.iso
+      .datetime({ offset: true })
+      .nullable()
+      .describe('Quando foi arquivado, e daí em diante só leitura. `null` se está ativo.'),
   })
   .meta({
     id: 'WorkspaceMembership',
-    description: 'Workspace não arquivado em que o usuário é membro, com o papel dele.',
+    description: 'Workspace em que o usuário é membro, com o papel dele.',
     examples: [WORKSPACE_EXAMPLE],
   });
 
@@ -37,8 +43,9 @@ export const Me = User.extend({
     .uuid()
     .nullable()
     .describe(
-      'Primeiro workspace da lista em que o usuário é owner (no MVP, o pessoal). `null` se não ' +
-        'houver nenhum.',
+      'O espaço que abre primeiro: o escolhido em `PATCH /v1/me`. Sem escolha, ou se ele foi ' +
+        'arquivado ou ficou inacessível, o mais antigo em que o usuário é owner e, sem nenhum, o ' +
+        'mais antigo da lista. `null` se a lista está vazia.',
     ),
 }).meta({
   id: 'Me',
@@ -74,6 +81,10 @@ export const UpdateMeBody = z
       .optional()
       .describe('Idioma da interface.'),
     timezone: TimeZone.optional().describe('Fuso horário IANA.'),
+    default_workspace_id: uuid
+      .nullable()
+      .optional()
+      .describe('Espaço que abre primeiro, não arquivado. `null` volta ao mais antigo.'),
     current_password: z
       .string({ error: 'must be a string' })
       .min(1, 'must be at least 1 character')

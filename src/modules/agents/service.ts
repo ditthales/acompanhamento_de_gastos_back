@@ -99,7 +99,7 @@ export async function createOauthGrant(
   return insertOauthGrant(tx, { ...grant, days: OAUTH_IDLE_DAYS });
 }
 
-export { revokeLeakedGrant } from './repository.js';
+export { revokeLeakedGrant, revokeWorkspaceGrants } from './repository.js';
 
 /** `DELETE {ws}/agent-grants/{id}` (BE-162): vale já na próxima chamada do agente. */
 export async function revokeAgentGrant(ctx: WsCtx, grantId: string): Promise<void> {

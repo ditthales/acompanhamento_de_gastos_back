@@ -145,7 +145,7 @@ export const peopleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         response: {
           200: ArchivePersonPreview,
           204: z.null().describe('Pessoa arquivada.'),
-          ...errorResponses(400, 401, 403, 404, 422, 429),
+          ...errorResponses(400, 401, 403, 404, 409, 422, 429),
         },
       },
     },
