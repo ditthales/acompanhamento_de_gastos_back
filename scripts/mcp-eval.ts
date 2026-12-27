@@ -18,7 +18,7 @@ interface Question {
   pergunta: string;
   /** Qualquer uma destas serve. */
   ferramentas: string[];
-  /** Qualquer um destes textos na resposta serve. */
+  /** Qualquer um destes textos na resposta serve. `{nome}` vem dos dados criados (`values`). */
   resposta: string[];
   /** Nenhum destes pode aparecer: o número errado a que o modelo já chegou (BE-187). */
   proibido?: string[];
@@ -40,7 +40,7 @@ type Id = { id: string };
  * o fev-27 fecham no vermelho, e o jan-27 tem um valor combinado; o que é deles não muda as respostas
  * dos outros dois.
  */
-async function seed(): Promise<{ url: string; token: string }> {
+async function seed(): Promise<{ url: string; token: string; values: Record<string, string> }> {
   let auth = '';
   let ws = '';
   const send = async <T = Id>(method: string, path: string, body?: object): Promise<T> => {
@@ -194,8 +194,19 @@ async function seed(): Promise<{ url: string; token: string }> {
   await monthly('Assinatura de filmes', 3_990);
   await monthly('Assinatura de música', 2_000);
 
+  // O valor por dia depende do dia em que a avaliação roda: a API o calcula com a data de verdade.
+  const meal = await post<{ per_day_cents: number }>('{ws}/prepaid-cards', {
+    name: 'Vale-refeição',
+    balance_cents: 42_000,
+    topup_cents: 80_000,
+    topup_day: 1,
+  });
+  const values = {
+    vale_por_dia: (meal.per_day_cents / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2 }),
+  };
+
   const { token } = await post<{ token: string }>('{ws}/agent-grants', { name: 'Avaliação' });
-  return { url: `${API}/mcp/workspaces/${ws}`, token };
+  return { url: `${API}/mcp/workspaces/${ws}`, token, values };
 }
 
 /** Pergunta ao Claude Code, só com as ferramentas do Tudo Acertado. */
@@ -264,7 +275,10 @@ await Promise.all(
       const rightTool = tools.some((tool) => q.ferramentas.includes(tool));
       const says = (text: string) => plain(answer).includes(plain(text));
       const wrong = q.proibido?.filter(says) ?? [];
-      const rightAnswer = q.resposta.some(says) && wrong.length === 0;
+      const expected = q.resposta.map((text) =>
+        text.replace(/\{(\w+)\}/g, (_, name: string) => server.values[name]!),
+      );
+      const rightAnswer = expected.some(says) && wrong.length === 0;
       results[index] = { rightTool, rightAnswer };
       console.log(
         `${rightTool ? 'ok  ' : 'ERRO'} ferramenta  ${rightAnswer ? 'ok  ' : 'ERRO'} resposta  ` +
@@ -272,7 +286,7 @@ await Promise.all(
       );
       if (!rightAnswer) {
         const without = wrong.length > 0 ? `, sem ${wrong.join(' nem ')}` : '';
-        console.log(`     esperava ${q.resposta.join(' ou ')}${without}: ${plain(answer)}`);
+        console.log(`     esperava ${expected.join(' ou ')}${without}: ${plain(answer)}`);
       }
     }
   }),

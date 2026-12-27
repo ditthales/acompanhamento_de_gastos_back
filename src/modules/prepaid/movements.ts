@@ -5,6 +5,7 @@ import type { IsoDate } from '../../lib/dates.js';
 import { businessRule, notFound } from '../../lib/errors.js';
 import { todayForUser } from '../settlements/repository.js';
 import {
+  countMovements as countMovementRows,
   deleteMovement as deleteMovementRow,
   findCard,
   findCardForUpdate,
@@ -172,3 +173,7 @@ export async function listMovements(
     query.limit,
   );
 }
+
+/** Quantos movimentos o cartão tem, em todas as páginas. */
+export const countMovements = (tx: Tx, workspaceId: string, cardId: string): Promise<number> =>
+  countMovementRows(tx, workspaceId, cardId);

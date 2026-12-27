@@ -301,3 +301,12 @@ export async function deleteShare(
     [workspaceId, cardId, personId],
   );
 }
+
+/** Quantos movimentos o cartão tem ao todo. */
+export async function countMovements(tx: Tx, workspaceId: string, cardId: string): Promise<number> {
+  const { rows } = await tx.query<{ n: number }>(
+    'SELECT count(*)::int AS n FROM prepaid_movements WHERE workspace_id = $1 AND card_id = $2',
+    [workspaceId, cardId],
+  );
+  return rows[0]!.n;
+}
