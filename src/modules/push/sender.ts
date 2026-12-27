@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import type { IncomingMessage } from 'node:http';
 import { request } from 'node:https';
 import type { LookupFunction } from 'node:net';
 import { generateRequestDetails, getVapidHeaders } from 'web-push';
@@ -13,6 +15,34 @@ export interface PushResponse {
   status: number;
   /** Segundos que o serviço pediu para esperar. */
   retryAfter: number | undefined;
+  /** Por que o serviço recusou, quando ele diz. Só a Apple diz. */
+  reason?: string;
+}
+
+/**
+ * O assunto como vai no cabeçalho `Topic`: sempre 32 caracteres em base64url. A Apple recusa com `400` o que
+ * não decodifica, como `teste`, apesar de a RFC 8030 pedir só o alfabeto (BE-199).
+ */
+export const topicHeader = (topic: string): string =>
+  createHash('sha256').update(topic).digest().subarray(0, 24).toString('base64url');
+
+/** Bem mais do que um motivo ocupa. */
+const MAX_ANSWER = 1024;
+
+/** O motivo da recusa. Só uma palavra: o resto da resposta pode repetir o endereço do aparelho. */
+async function readReason(res: IncomingMessage): Promise<string | undefined> {
+  let answer = '';
+  try {
+    for await (const chunk of res.setEncoding('utf8')) {
+      answer += chunk;
+      if (answer.length > MAX_ANSWER) return undefined;
+    }
+    const { reason } = JSON.parse(answer) as { reason?: unknown };
+    return typeof reason === 'string' && /^[A-Za-z]{1,40}$/.test(reason) ? reason : undefined;
+  } catch {
+    // Sem motivo, ou a resposta parou no meio: o código basta.
+    return undefined;
+  }
 }
 
 /** `Retry-After` em segundos ou em data. */
@@ -49,7 +79,7 @@ export class PushSender {
     const { method, headers, body } = generateRequestDetails(
       { endpoint, keys: { p256dh, auth } },
       payload,
-      { TTL: ttl, urgency: 'high', ...(topic ? { topic } : {}) },
+      { TTL: ttl, urgency: 'high', ...(topic ? { topic: topicHeader(topic) } : {}) },
     );
     const url = new URL(endpoint);
     return new Promise((resolve, reject) => {
@@ -64,12 +94,16 @@ export class PushSender {
           signal: AbortSignal.timeout(this.options.timeoutMs ?? TIMEOUT_MS),
         },
         (res) => {
-          // O corpo não interessa, e pode repetir o endereço do aparelho.
-          res.destroy();
-          resolve({
-            status: res.statusCode ?? 0,
-            retryAfter: parseRetryAfter(res.headers['retry-after']),
-          });
+          const status = res.statusCode ?? 0;
+          const retryAfter = parseRetryAfter(res.headers['retry-after']);
+          if (status < 400) {
+            res.destroy();
+            resolve({ status, retryAfter });
+            return;
+          }
+          void readReason(res).then((reason) =>
+            resolve({ status, retryAfter, ...(reason && { reason }) }),
+          );
         },
       );
       req.on('error', reject);
