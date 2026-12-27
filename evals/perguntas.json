@@ -148,5 +148,17 @@
     "pergunta": "Quanto já guardei para a viagem este mês?",
     "ferramentas": ["reservas"],
     "resposta": ["200,00"]
+  },
+  {
+    "pergunta": "Quanto tenho no vale-refeição?",
+    "ferramentas": ["pre_pagos"],
+    "resposta": ["420,00"],
+    "proibido": ["5.870,00"]
+  },
+  {
+    "pergunta": "Quanto posso gastar por dia no vale até a recarga?",
+    "ferramentas": ["pre_pagos"],
+    "resposta": ["{vale_por_dia}"],
+    "proibido": ["5.870,00"]
   }
 ]

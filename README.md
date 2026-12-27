@@ -186,12 +186,13 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
 
   As ferramentas (BE-164) respondem perguntas de finanças, não espelham as rotas: `resumo_do_ciclo`,
   `previsao_dos_ciclos`, `buscar_lancamentos`, `gastos_por_categoria`, `orcamentos`, `recorrentes`,
-  `parcelamentos`, `saldos_de_pessoas`, `acertos`, `reservas`, `listar_ciclos` e `listar_cadastros`.
+  `parcelamentos`, `saldos_de_pessoas`, `acertos`, `reservas`, `pre_pagos`, `listar_ciclos` e
+  `listar_cadastros`.
   Aceitam nomes sem acento (`lib/resolve.ts`), devolvem valores em centavos e formatados, até 50 itens
   por vez, e põem o texto escrito por pessoas em `user_text`. O resultado de um ciclo é sempre o
   `projected_balance`, o "Saldo projetado" da tela: vem primeiro no resumo, e as instruções do servidor
   mandam abrir com ele. O valor combinado com uma pessoa aparece em `agreed`, e o que passa dele, em
-  `deferred`, para não parecer recebido (BE-187). `previsao_dos_ciclos` traz o mesmo saldo do ciclo
+  `deferred`, para não parecer recebido (BE-187). `pre_pagos` avisa que está fora de tudo isso (BE-206). `previsao_dos_ciclos` traz o mesmo saldo do ciclo
   aberto e dos próximos (BE-188). Ferramenta nova: um arquivo em `tools/` e uma linha em
   `tools/index.ts`. Depois de mudar nome ou descrição, `npm run mcp:eval` faz as perguntas de
   `evals/perguntas.json` a um modelo pelo Claude Code, contra a API local, e confere a ferramenta

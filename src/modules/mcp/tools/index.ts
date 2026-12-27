@@ -6,6 +6,7 @@ import { listarCadastros } from './listar-cadastros.js';
 import { listarCiclos } from './listar-ciclos.js';
 import { orcamentos } from './orcamentos.js';
 import { parcelamentos } from './parcelamentos.js';
+import { prePagos } from './pre-pagos.js';
 import { previsaoDosCiclos } from './previsao-dos-ciclos.js';
 import { recorrentes } from './recorrentes.js';
 import { reservas } from './reservas.js';
@@ -24,6 +25,7 @@ export const TOOLS: readonly Tool[] = [
   saldosDePessoas,
   acertos,
   reservas,
+  prePagos,
   listarCiclos,
   listarCadastros,
 ];

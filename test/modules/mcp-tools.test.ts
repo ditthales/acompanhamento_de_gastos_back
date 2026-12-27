@@ -346,6 +346,7 @@ describe('ferramentas de leitura dos agentes (BE-164)', () => {
       'recorrentes',
       'acertos',
       'reservas',
+      'pre_pagos',
     ]) {
       expect((await ask(name)).isError, name).toBe(false);
     }
@@ -785,6 +786,96 @@ describe('ferramentas de leitura dos agentes (BE-164)', () => {
       const { next_cursor } = await call('buscar_lancamentos', { text: 'pao' });
       expect(await refusal('reservas', { cursor: next_cursor })).toContain('`next_cursor`');
     });
+  });
+
+  describe('pre_pagos (BE-206)', () => {
+    it('iguais aos da API, sem mudar as outras ferramentas', async () => {
+      const { agent, space, send, ask } = await openSpace('Vales');
+      await makeCycle(space, { start_date: '2027-01-01', end_date: '2027-01-31', status: 'open' });
+      const others = async () => {
+        const seen: Json = {};
+        for (const { name } of TOOLS) {
+          const args = name === 'listar_cadastros' ? { kind: 'accounts' } : {};
+          if (name !== 'pre_pagos') seen[name] = await ask(name, args);
+        }
+        return seen;
+      };
+      const before = await others();
+
+      const meal = await send('POST', 'prepaid-cards', {
+        name: 'Refeição',
+        balance_cents: 50_000,
+        topup_cents: 80_000,
+        topup_day: 1,
+      });
+      await send('POST', 'prepaid-cards', { name: 'Alimentação', balance_cents: 30_000 });
+      const old = await send('POST', 'prepaid-cards', { name: 'Antigo' });
+      await asOwner('UPDATE prepaid_cards SET archived_at = now() WHERE id = $1', [old.id]);
+      const path = `prepaid-cards/${meal.id}`;
+      for (let i = 0; i < 50; i++) {
+        await send('POST', `${path}/movements`, { kind: 'spend', amount_cents: 100 + i });
+      }
+      await send('POST', `${path}/movements`, { kind: 'topup', amount_cents: 80_000 });
+      await send('PUT', `${path}/balance`, { balance_cents: 42_000 });
+      await send('POST', `${path}/movements`, {
+        kind: 'spend',
+        amount_cents: 1_000,
+        description: ATTACK,
+      });
+
+      const list = await ask('pre_pagos');
+      const { items } = await send('GET', 'prepaid-cards');
+      const flat = (c: Json) => [
+        c.name,
+        c.balance.cents,
+        c.per_day?.cents ?? null,
+        c.topup?.cents ?? null,
+        c.next_topup_on,
+        c.overdue_topup_on,
+        c.last_checked_on,
+      ];
+      expect(list.cards.map(flat)).toEqual(
+        items.map((c: Json) => [
+          c.name,
+          c.balance_cents,
+          c.per_day_cents,
+          c.topup_cents,
+          c.next_topup_on,
+          c.overdue_topup_on,
+          c.last_checked_on,
+        ]),
+      );
+      expect(list).toMatchObject({ total_items: 2, next_cursor: null });
+      expect(list).not.toHaveProperty('movements');
+
+      const first = await ask('pre_pagos', { card: 'refeicao' });
+      expect(first.cards).toEqual([list.cards[1]]);
+      expect(first.total_items).toBe(54);
+      expect(first.movements[0]).toEqual({
+        type: 'spend',
+        amount: { cents: 1_000, text: 'R$ 10,00' },
+        occurred_on: expect.any(String),
+        user_text: { description: ATTACK },
+      });
+      const second = await ask('pre_pagos', { card: 'refeicao', cursor: first.next_cursor });
+      expect(second.next_cursor).toBeNull();
+      const movements = [...first.movements, ...second.movements];
+      const rest = await send('GET', `${path}/movements`);
+      expect(movements.map((m) => [m.type, m.amount.cents])).toEqual(
+        rest.items.map((m: Json) => [
+          m.kind,
+          m.kind === 'spend' ? Math.abs(m.amount_cents) : m.amount_cents,
+        ]),
+      );
+      expect(movements[1]).toMatchObject({ type: 'adjustment' });
+      expect(movements[1]!.amount.cents).toBeLessThan(0);
+
+      const wrong = await agent.callTool({ name: 'pre_pagos', arguments: { card: 'Combustível' } });
+      expect(wrong.isError).toBe(true);
+      expect(JSON.stringify(wrong.content)).toContain('Alimentação; Refeição');
+      expect(await others()).toEqual(before);
+      await agent.close();
+    }, 60_000);
   });
 
   it('toda ferramenta é só de leitura', () => {
