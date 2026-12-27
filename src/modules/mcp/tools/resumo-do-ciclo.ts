@@ -22,9 +22,9 @@ export const resumoDoCiclo = defineTool({
   description:
     'O saldo projetado de um ciclo, quanto falta pagar e receber e a lista do que está em aberto: ' +
     'faturas de cartão, contas, valores com pessoas, reservas e orçamentos. Use para "vou fechar no ' +
-    'azul?", "vai sobrar dinheiro?", "quanto falta pagar este mês?" e "o que vence esta semana?". Para ' +
-    'dizer se sobra ou falta, a resposta é `projected_balance`. Para comparar os próximos ciclos, use ' +
-    '`previsao_dos_ciclos`.' +
+    'azul?", "vai sobrar dinheiro?" e "quanto falta pagar este mês?". Para dizer se sobra ou falta, a ' +
+    'resposta é `projected_balance`. Para o que está atrasado ou vence nos próximos dias, use ' +
+    '`vencimentos`; para comparar os próximos ciclos, `previsao_dos_ciclos`.' +
     USER_TEXT_WARNING,
   scope: 'finance:read',
   usesPointOfView: true,
