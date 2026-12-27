@@ -23,6 +23,7 @@ const NOT_AUDITED = [
   'people',
   'split_rule_participants',
   'split_rules',
+  'workspace_invitations',
 ];
 
 interface Logged {

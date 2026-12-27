@@ -59,7 +59,10 @@ export const RegisterBody = z
       .trim()
       .max(200, 'must be at most 200 characters')
       .optional()
-      .describe('Código do convite. Obrigatório no modo `invite`; no `open`, é ignorado.'),
+      .describe(
+        'Código do convite, ou o token de um convite para um espaço. Obrigatório no modo `invite`; ' +
+          'no `open`, é ignorado.',
+      ),
   })
   .meta({
     examples: [

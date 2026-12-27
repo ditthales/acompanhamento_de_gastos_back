@@ -34,6 +34,7 @@ import type {
   UserBody,
 } from './schemas.js';
 import type { Config } from '../../config.js';
+import { invitationAllowsSignup } from './workspace-invitations.js';
 import { createSession, hashRefreshToken, type Session, type SessionDeps } from './session.js';
 
 export interface AuthServiceDeps extends SessionDeps {
@@ -77,7 +78,10 @@ export async function register(
 
   return withAnonTx(async (tx) => {
     const invite = inviteCode ? await consumeInvite(tx, inviteCode, input.email) : undefined;
-    if (inviteCode && !invite) throw notAllowed();
+    // Um convite para um espaço (BE-182) é sempre preso ao e-mail, e continua valendo para ser aceito.
+    const invited =
+      !invite && !!inviteCode && (await invitationAllowsSignup(tx, inviteCode, input.email));
+    if (inviteCode && !invite && !invited) throw notAllowed();
 
     const { user_id, workspace_id } = await bootstrapUser(
       tx,
@@ -86,7 +90,7 @@ export async function register(
       passwordHash,
     );
     if (invite) await setSignupInviteUser(tx, invite.id, user_id);
-    if (invite?.email_bound) await setEmailVerified(tx, user_id);
+    if (invited || invite?.email_bound) await setEmailVerified(tx, user_id);
     else await sendVerificationEmail(tx, appUrl, { id: user_id, email: input.email });
     const session = await createSession(tx, deps, user_id, { userAgent });
     const user = await findUserById(tx, user_id);

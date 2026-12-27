@@ -27,9 +27,12 @@ export const REDACT_PATHS = [
   '*.invite_code',
 ];
 
-/** URL para o log, sem query string: a busca de lançamentos (`?q=`) traz a descrição (BE-144). */
+/**
+ * URL para o log, sem query string: a busca de lançamentos (`?q=`) traz a descrição (BE-144). E sem o
+ * token do convite, que dá acesso ao espaço (BE-182).
+ */
 export function logUrl(url: string): string {
-  return url.split('?')[0]!;
+  return url.split('?')[0]!.replace(/^(\/v1\/invitations\/).+/, '$1…');
 }
 
 /** O que sai de um erro no log. O resto pode ter dados: o `detail` do PostgreSQL traz a linha. */

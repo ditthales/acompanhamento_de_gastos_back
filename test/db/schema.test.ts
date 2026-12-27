@@ -49,6 +49,20 @@ const expectedColumns: Record<string, string[]> = {
   ],
   workspaces: ['id', 'name', 'currency', 'created_by', 'created_at', 'updated_at', 'archived_at'],
   workspace_members: ['workspace_id', 'user_id', 'role', 'created_at'],
+  workspace_invitations: [
+    'id',
+    'workspace_id',
+    'email',
+    'access',
+    'person_id',
+    'token_hash',
+    'invited_by',
+    'created_at',
+    'expires_at',
+    'accepted_at',
+    'accepted_by',
+    'revoked_at',
+  ],
   people: [
     'id',
     'workspace_id',
@@ -331,12 +345,14 @@ const expectedViews = [
 ];
 
 const expectedFunctions = [
+  'accept_invitation',
   'assert_cycle_open',
   'audit_change',
   'bootstrap_user',
   'create_my_workspace',
   'create_workspace',
   'current_app_user',
+  'find_invitation',
   'guard_carryover_target',
   'guard_cycle_closed',
   'installment_status',

@@ -74,7 +74,14 @@ describe('{ws}/members (BE-181)', () => {
       [bia.id, 'Bia', 'bia@exemplo.com', 'editor'],
       [leo.id, 'Leo', 'leo@exemplo.com', 'viewer'],
     ]);
-    expect(Object.keys(mine[0]!).sort()).toEqual(['email', 'joined_at', 'name', 'role', 'user_id']);
+    expect(Object.keys(mine[0]!).sort()).toEqual([
+      'email',
+      'joined_at',
+      'name',
+      'person',
+      'role',
+      'user_id',
+    ]);
     for (const user of [bia, leo]) {
       const res = await list(user);
       expect(res.json<{ items: Member[] }>().items.map((m) => m.email)).toEqual([null, null, null]);

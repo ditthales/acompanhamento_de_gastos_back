@@ -83,6 +83,13 @@ describe('o que a conta de demonstração não muda (BE-193)', () => {
       { role: 'viewer' },
     ],
     ['remover um membro', 'DELETE', (ws) => `${ws}/members/0f4a7f1e-52a3-4a65-9f0f-7a3c5b0e2d11`],
+    [
+      'convidar',
+      'POST',
+      (ws) => `${ws}/invitations`,
+      { email: 'bia@exemplo.com', access: 'viewer' },
+    ],
+    ['aceitar um convite', 'POST', () => '/v1/invitations/x'],
     ['criar acesso de agente', 'POST', (ws) => `${ws}/agent-grants`, { name: 'Agente' }],
     [
       'autorizar um agente',

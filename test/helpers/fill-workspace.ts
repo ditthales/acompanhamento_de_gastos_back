@@ -55,6 +55,14 @@ export async function fillWorkspace(ws: { id: string }) {
   });
   await makeTransaction(ws, { cycle: feb, type: 'income', amount_cents: 500_000 });
   const w = [ws.id];
+  await asOwner(
+    `INSERT INTO workspace_invitations (workspace_id, email, access, person_id, token_hash,
+                                        invited_by, expires_at)
+     SELECT $1, 'convidada@exemplo.com', 'person', $2, sha256(gen_random_uuid()::text::bytea), user_id,
+            now() + interval '7 days'
+       FROM workspace_members WHERE workspace_id = $1 AND role = 'owner' LIMIT 1`,
+    [...w, bia.id],
+  );
   await asOwnerUnguarded(
     `INSERT INTO transaction_shares (workspace_id, transaction_id, person_id, amount_cents)
      VALUES ($1, $2, $3, 4000)`,

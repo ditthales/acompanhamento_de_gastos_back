@@ -101,6 +101,11 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   um dono (`409 LAST_OWNER`): as mudanças de dono travam a linha do espaço e conferem de novo o papel de
   quem pede. Remover apaga os acessos de agentes da pessoa e a ligação dela com `people`; o que ela lançou
   fica. Rota de escrita nova em `{ws}/members` declara `config.demo`.
+- **Convites** (BE-182, D-037): `POST {ws}/invitations` manda um link por e-mail, com o acesso (`editor`,
+  `viewer` ou `person`). Uso único, 7 dias, preso ao e-mail; o banco só guarda o hash, e a URL do log sai
+  sem o token. Quem aceita ainda não é membro: `accept_invitation()` (`SECURITY DEFINER`) grava por ele. Em
+  `person`, só preenche `people.linked_user_id`, sem criar membro: o RLS continua escondendo tudo, e a
+  pessoa aparece em `guests` de `GET {ws}/members`. O token também serve de `invite_code` no cadastro.
 - **Queda do banco** (BE-144): conexão que cai vira uma linha `warn` e o pool abre outra. Enquanto o
   banco está fora, as rotas respondem `500` e o `/health`, `503`.
 - **Conta de demonstração** (BE-193): recusa com `403 DEMO_ACCOUNT` o que muda a conta, e não os dados:
@@ -478,6 +483,13 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   como mudá-los. Agora entrar, mudar de papel e sair ficam registrados, com o nome da pessoa. Criar um
   espaço não gera registro. Quem passa a `viewer` perde os acessos de agentes: ele não poderia mais vê-los
   nem revogá-los. Muda BE-170. Migração `043`.
+
+- **D-037 · Como o convite se comporta nos casos que a issue não previa (BE-182).** Quem recebe acesso
+  `person` não vira membro: nem o nome do espaço aparece na lista dela. O dono a vê em `guests` e a remove
+  como a um membro. Aceitar confirma o e-mail, porque o link chegou por ele, e faz o espaço abrir primeiro
+  se o próprio da pessoa ainda está vazio. O convite autoriza o cadastro sem ser gasto, para depois ser
+  aceito. Quem deixa de ser dono perde os convites que mandou. Quem convida nunca fica sabendo se o e-mail
+  tem conta. Muda BE-145 e BE-181. Migração `044`.
 
 ## Produção
 
