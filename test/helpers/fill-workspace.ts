@@ -56,6 +56,11 @@ export async function fillWorkspace(ws: { id: string }) {
   await makeTransaction(ws, { cycle: feb, type: 'income', amount_cents: 500_000 });
   const w = [ws.id];
   await asOwner(
+    `INSERT INTO due_reminders_sent (user_id, workspace_id, local_date)
+     SELECT user_id, workspace_id, '2027-01-10' FROM workspace_members WHERE workspace_id = $1`,
+    w,
+  );
+  await asOwner(
     `INSERT INTO workspace_invitations (workspace_id, email, access, person_id, token_hash,
                                         invited_by, expires_at)
      SELECT $1, 'convidada@exemplo.com', 'person', $2, sha256(gen_random_uuid()::text::bytea), user_id,
