@@ -87,7 +87,7 @@
   },
   {
     "pergunta": "Que dia fecha o meu cartão?",
-    "ferramentas": ["listar_cadastros"],
+    "ferramentas": ["faturas", "listar_cadastros"],
     "resposta": ["dia 28", "28"]
   },
   {
@@ -181,5 +181,10 @@
     "pergunta": "Por que o total por categoria é diferente do total de despesas de dezembro?",
     "ferramentas": ["gastos_por_categoria"],
     "resposta": ["orçamento", "reserva"]
+  },
+  {
+    "pergunta": "Se eu comprar no Cartão Roxo no dia 29/12/2026, em que mês eu pago?",
+    "ferramentas": ["faturas"],
+    "resposta": ["fevereiro", "fev-27"]
   }
 ]

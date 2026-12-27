@@ -575,6 +575,115 @@ describe('ferramentas de leitura dos agentes (BE-164)', () => {
     await agent.close();
   });
 
+  it('faturas: iguais às da API, com a fatura em que cai uma compra (BE-210)', async () => {
+    const { agent, space, send, ask } = await openSpace('Faturas');
+    const card = async (name: string) =>
+      send('POST', 'accounts', { name, kind: 'credit_card', closing_day: 2, due_day: 11 });
+    const azul = await card('Azul');
+    const roxo = await card('Roxo');
+    const verde = await card('Verde');
+    const velho = await card('Velho');
+    await send('POST', 'accounts', { name: 'Corrente', kind: 'checking' });
+    const sep = await makeCycle(space, {
+      label: 'set-26',
+      start_date: '2026-09-01',
+      end_date: '2026-09-30',
+      status: 'open',
+    });
+    await makeCycle(space, { label: 'out-26', start_date: '2026-10-01', end_date: '2026-10-31' });
+    for (const account of [azul, roxo, verde, velho]) {
+      await send('POST', 'transactions', {
+        type: 'expense',
+        account_id: account.id,
+        cycle_id: sep.id,
+        description: 'Compra',
+        amount_cents: 100_000,
+        occurred_on: '2026-09-01',
+      });
+    }
+    const statements = async () => (await send('GET', `cycles/${sep.id}/statements`)).items;
+    const idOf = async (account: Json) =>
+      (await statements()).find((s: Json) => s.account_id === account.id).id as string;
+    await send('POST', `statements/${await idOf(roxo)}/close`, {
+      closed_on: '2026-09-03',
+      closed_amount_cents: 104_000,
+    });
+    await send('POST', `statements/${await idOf(roxo)}/settle`, { settled_amount_cents: 60_000 });
+    await send('POST', `statements/${await idOf(verde)}/settle`, {});
+    await asOwner('UPDATE accounts SET archived_at = now() WHERE id = $1', [velho.id]);
+
+    const got = await ask('faturas');
+    const api = await statements();
+    expect(got.cycle.name).toBe('set-26');
+    expect(
+      got.statements.map((s: Json) => [
+        ...[s.card, s.closing_date, s.is_closed, s.due_date, s.status, s.transactions_count],
+        ...cents([s], 'amount'),
+        ...cents([s], 'projected'),
+        ...cents([s], 'paid'),
+        ...cents([s], 'pending'),
+        ...cents([s], 'carried_in'),
+        ...cents([s], 'carried_out'),
+      ]),
+    ).toEqual(
+      api.map((s: Json) => [
+        ...[s.account_name, s.closed_on ?? s.closing_date, s.closed_on !== null, s.due_date],
+        ...[s.status, s.transactions_count, s.amount_cents, s.projected_cents],
+        ...[s.settled_amount_cents ?? 0, s.pending_cents, s.carried_in_cents, s.carried_out_cents],
+      ]),
+    );
+    const of = (name: string) => got.statements.find((s: Json) => s.card === name);
+    expect(of('Azul')).toMatchObject({
+      is_closed: false,
+      status: 'open',
+      difference: { cents: 0 },
+    });
+    expect(of('Roxo')).toMatchObject({
+      closing_date: '2026-09-03',
+      is_closed: true,
+      status: 'partial',
+      difference: { cents: 4_000 },
+      pending: { cents: 44_000 },
+    });
+    expect(of('Verde')).toMatchObject({ status: 'paid', pending: { cents: 0 } });
+    expect(of('Velho')).toBeDefined();
+    expect(got).not.toHaveProperty('purchase');
+
+    const buy = async (date: string) => {
+      const answer = await ask('faturas', { card: 'azul', purchase_date: date });
+      expect(answer.statements.map((s: Json) => s.card)).toEqual(['Azul']);
+      const suggestion = await send('GET', `cycles/suggest?date=${date}&account_id=${azul.id}`);
+      expect(answer.purchase).toMatchObject({
+        date,
+        cycle: suggestion.cycle?.label ?? null,
+        month: suggestion.reference_month.slice(0, 7),
+      });
+      return [answer.purchase.cycle, answer.purchase.due_date];
+    };
+    expect((await buy('2026-09-03'))[0]).toBe('out-26');
+    // A fatura deste ciclo passa a fechar no dia 4: a mesma compra entra nela.
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/v1/workspaces/${space.id}/statements/${await idOf(azul)}`,
+      headers: await login(owner),
+      payload: { closing_date: '2026-09-04' },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(await buy('2026-09-03')).toEqual(['set-26', '2026-09-11']);
+    expect(await buy('2026-10-20')).toEqual([null, null]);
+
+    const refused = async (args: Json) => {
+      const answer = await agent.callTool({ name: 'faturas', arguments: args });
+      expect(answer.isError).toBe(true);
+      return (answer.content as { text: string }[])[0]!.text;
+    };
+    expect(await refused({ purchase_date: '2026-09-03' })).toContain('`card`');
+    expect(await refused({ card: 'Corrente', purchase_date: '2026-09-03' })).toMatch(
+      /^Não encontrei o cartão de crédito "Corrente"\. Opções: .*Azul/,
+    );
+    await agent.close();
+  });
+
   describe('ciclo com valor combinado (BE-187)', () => {
     it('o saldo projetado vem primeiro, e o adiado não parece recebido', async () => {
       const { agent, jan, bia, send, ask, itemOfBia } = await agreed();
