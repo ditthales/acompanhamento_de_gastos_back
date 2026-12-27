@@ -41,6 +41,7 @@ const NOTHING = {
   signup_invites: 0,
   workspace_invitations: 0,
   email_outbox: 0,
+  push_outbox: 0,
   transactions: 0,
   installment_plans: 0,
   audit_log: 0,
@@ -190,6 +191,22 @@ describe('limpeza diária (BE-151)', () => {
               `INSERT INTO email_outbox (to_email, template, ${column})
                VALUES ('x@exemplo.com', 'test', now() - make_interval(days => $1))`,
               [days],
+            ),
+        ],
+      ),
+      ...(['sent_at', 'failed_at', 'expires_at'] as const).map(
+        (column): [string, number, (days: number) => Promise<unknown>] => [
+          'push_outbox',
+          30,
+          (days) =>
+            asOwner(
+              `WITH s AS (INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth)
+                          VALUES ($2, 'https://exemplo.com/' || $1::int, 'x', 'x') RETURNING id)
+               INSERT INTO push_outbox (subscription_id, expires_at, sent_at, failed_at)
+               SELECT id, now() - make_interval(days => $1::int),
+                      CASE $3 WHEN 'sent_at' THEN now() - make_interval(days => $1::int) END,
+                      CASE $3 WHEN 'failed_at' THEN now() - make_interval(days => $1::int) END FROM s`,
+              [days, ana.id, column],
             ),
         ],
       ),

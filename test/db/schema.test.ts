@@ -272,6 +272,18 @@ const expectedColumns: Record<string, string[]> = {
     'created_at',
     'last_seen_at',
   ],
+  push_outbox: [
+    'id',
+    'subscription_id',
+    'payload',
+    'topic',
+    'expires_at',
+    'attempts',
+    'next_attempt_at',
+    'sent_at',
+    'failed_at',
+    'created_at',
+  ],
   notification_preferences: [
     'user_id',
     'due_reminders',

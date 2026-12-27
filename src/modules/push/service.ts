@@ -1,8 +1,9 @@
 // Regras de negócio. Recebe o `tx` da transação e chama o repositório.
 import type { Config } from '../../config.js';
 import type { Tx } from '../../db/tx.js';
-import { ApiError } from '../../lib/errors.js';
+import { ApiError, notFound } from '../../lib/errors.js';
 import { lockActiveSession } from '../auth/repository.js';
+import { enqueuePush } from './outbox.js';
 import { findPreferences, trimSubscriptions, upsertSubscription } from './repository.js';
 import {
   DEFAULT_PREFERENCES,
@@ -41,6 +42,31 @@ export async function saveSubscription(
     ...keys,
   });
   await trimSubscriptions(tx, user.id, MAX_DEVICES);
+}
+
+const TEST_TTL_MS = 10 * 60 * 1000;
+
+/** `POST /v1/me/push/test` (BE-201): para a pessoa conferir que chega. */
+export async function sendTest(
+  tx: Tx,
+  config: Pick<Config, 'vapid'>,
+  userId: string,
+  endpoint: string,
+): Promise<void> {
+  if (!config.vapid) throw new ApiError(409, 'PUSH_DISABLED');
+  const queued = await enqueuePush(
+    tx,
+    userId,
+    {
+      title: 'Tudo Acertado',
+      body: 'As notificações estão funcionando.',
+      path: '/',
+      topic: 'teste',
+      expires_at: new Date(Date.now() + TEST_TTL_MS),
+    },
+    { endpoint },
+  );
+  if (queued === 0) throw notFound();
 }
 
 export const getPreferences = async (

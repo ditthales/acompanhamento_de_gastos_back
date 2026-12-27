@@ -5,7 +5,7 @@ import tseslint from 'typescript-eslint';
 const AGENT_TABLES = { names: 'agent_grants|agent_tokens', module: 'src/modules/agents' };
 const OAUTH_TABLES = { names: 'oauth_requests|oauth_codes', module: 'src/modules/oauth' };
 const PUSH_TABLES = {
-  names: 'push_subscriptions|notification_preferences',
+  names: 'push_subscriptions|push_outbox|notification_preferences',
   module: 'src/modules/push',
 };
 
@@ -58,7 +58,8 @@ export default tseslint.config(
   {
     // BE-004: o pool e withAnonTx() só podem ser usados dentro de src/db/**, src/modules/auth/** e
     // src/modules/email/** (a fila de e-mails não tem usuário, BE-146) e src/modules/agents/** (o token do
-    // agente é conferido antes de haver usuário, BE-162) e src/modules/oauth/** (idem, BE-165).
+    // agente é conferido antes de haver usuário, BE-162) e src/modules/oauth/** (idem, BE-165)
+    // e src/modules/push/** (a fila de notificações, BE-201).
     // Todo o resto passa por withUserTx() (src/db/tx.ts).
     files: ['src/**/*.ts'],
     ignores: [
@@ -67,6 +68,7 @@ export default tseslint.config(
       'src/modules/email/**',
       'src/modules/agents/**',
       'src/modules/oauth/**',
+      'src/modules/push/**',
     ],
     rules: {
       'no-restricted-imports': [

@@ -59,8 +59,8 @@ export const PushSubscriptionBody = z
 
 export type PushSubscriptionInput = z.output<typeof PushSubscriptionBody>;
 
-/** Corpo de `DELETE /v1/me/push/subscription`. */
-export const DeletePushSubscriptionBody = z
+/** Corpo das rotas que só precisam dizer qual é o aparelho. */
+export const DeviceBody = z
   .strictObject({
     endpoint: z.string(text).min(1).max(ENDPOINT_MAX, `must be at most ${ENDPOINT_MAX} characters`),
   })

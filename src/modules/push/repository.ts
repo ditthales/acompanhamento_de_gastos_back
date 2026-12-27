@@ -61,6 +61,108 @@ export async function deleteOtherSubscriptions(
   );
 }
 
+export interface PushTarget {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+}
+
+/** Tira da fila as que ainda não saíram com o mesmo assunto: a nova as substitui. */
+const REPLACE = `
+  DELETE FROM push_outbox
+   WHERE sent_at IS NULL AND failed_at IS NULL AND topic = $2
+     AND subscription_id IN (SELECT id FROM push_subscriptions WHERE user_id = $1
+                                AND ($3::text IS NULL OR endpoint = $3))`;
+
+/** Uma linha para cada aparelho da pessoa, ou só para o do `endpoint`. Devolve quantas. */
+export async function insertPush(
+  tx: Tx,
+  userId: string,
+  push: { payload: unknown; topic: string | undefined; expiresAt: Date; endpoint?: string },
+): Promise<number> {
+  const endpoint = push.endpoint ?? null;
+  if (push.topic) await tx.query(REPLACE, [userId, push.topic, endpoint]);
+  const { rowCount } = await tx.query(
+    `INSERT INTO push_outbox (subscription_id, payload, topic, expires_at)
+     SELECT id, $2, $3, $4 FROM push_subscriptions
+      WHERE user_id = $1 AND ($5::text IS NULL OR endpoint = $5)`,
+    [userId, JSON.stringify(push.payload), push.topic ?? null, push.expiresAt, endpoint],
+  );
+  return rowCount ?? 0;
+}
+
+export interface PushRow extends PushTarget {
+  id: string;
+  subscription_id: string;
+  payload: unknown;
+  topic: string | null;
+  /** Segundos até vencer. */
+  ttl: number;
+  /** Contando esta. */
+  attempts: number;
+}
+
+/** Reserva a próxima, como `claimNextEmail`: se a API cair no meio, outra tentativa acontece. */
+export async function claimNextPush(
+  tx: Tx,
+  backoffSeconds: readonly number[],
+): Promise<PushRow | undefined> {
+  const { rows } = await tx.query<PushRow>(
+    `UPDATE push_outbox o
+        SET attempts = o.attempts + 1,
+            next_attempt_at = now() + make_interval(secs => ($1::int[])[o.attempts + 1])
+       FROM push_subscriptions s
+      WHERE s.id = o.subscription_id
+        AND o.id = (SELECT id FROM push_outbox
+                     WHERE sent_at IS NULL AND failed_at IS NULL AND next_attempt_at <= now()
+                       AND expires_at > now() AND attempts < cardinality($1::int[])
+                     ORDER BY next_attempt_at
+                     LIMIT 1
+                       FOR UPDATE SKIP LOCKED)
+      RETURNING o.id, o.subscription_id, o.payload, o.topic, o.attempts,
+                ceil(extract(epoch FROM o.expires_at - now()))::int AS ttl,
+                s.endpoint, s.p256dh, s.auth`,
+    [backoffSeconds],
+  );
+  return rows[0];
+}
+
+/** Enviada. Apaga o conteúdo. */
+export async function markPushSent(tx: Tx, id: string): Promise<void> {
+  await tx.query('UPDATE push_outbox SET sent_at = now(), payload = NULL WHERE id = $1', [id]);
+}
+
+/** Desiste. Também apaga o conteúdo. */
+export async function markPushFailed(tx: Tx, id: string): Promise<void> {
+  await tx.query('UPDATE push_outbox SET failed_at = now(), payload = NULL WHERE id = $1', [id]);
+}
+
+/** O serviço pediu para esperar: a próxima tentativa não vem antes disso. */
+export async function delayPush(tx: Tx, id: string, seconds: number): Promise<void> {
+  await tx.query(
+    `UPDATE push_outbox
+        SET next_attempt_at = greatest(next_attempt_at, now() + make_interval(secs => $2))
+      WHERE id = $1`,
+    [id, seconds],
+  );
+}
+
+/** O aparelho não existe mais. O que havia na fila para ele sai em cascata. */
+export async function deleteDevice(tx: Tx, subscriptionId: string): Promise<void> {
+  await tx.query('DELETE FROM push_subscriptions WHERE id = $1', [subscriptionId]);
+}
+
+/** Desiste das que venceram e das que estavam na última tentativa quando a API caiu. Devolve quantas. */
+export async function failStalePushes(tx: Tx, maxAttempts: number): Promise<number> {
+  const { rowCount } = await tx.query(
+    `UPDATE push_outbox SET failed_at = now(), payload = NULL
+      WHERE sent_at IS NULL AND failed_at IS NULL
+        AND (expires_at <= now() OR (next_attempt_at <= now() AND attempts >= $1))`,
+    [maxAttempts],
+  );
+  return rowCount ?? 0;
+}
+
 const PREFERENCES = 'due_reminders, hour, days_before, include_income, show_details';
 
 export async function findPreferences(
