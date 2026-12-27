@@ -42,6 +42,7 @@ const NOTHING = {
   workspace_invitations: 0,
   email_outbox: 0,
   push_outbox: 0,
+  due_reminders_sent: 0,
   transactions: 0,
   installment_plans: 0,
   audit_log: 0,
@@ -210,6 +211,16 @@ describe('limpeza diária (BE-151)', () => {
             ),
         ],
       ),
+      [
+        'due_reminders_sent',
+        30,
+        (days) =>
+          asOwner(
+            `INSERT INTO due_reminders_sent (user_id, workspace_id, local_date)
+             VALUES ($1, $2, current_date - $3::int)`,
+            [ana.id, ws.id, days],
+          ),
+      ],
       [
         'transactions',
         90,

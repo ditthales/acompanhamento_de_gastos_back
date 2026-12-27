@@ -293,6 +293,7 @@ const expectedColumns: Record<string, string[]> = {
     'show_details',
     'updated_at',
   ],
+  due_reminders_sent: ['user_id', 'workspace_id', 'local_date', 'created_at'],
   email_outbox: [
     'id',
     'to_email',
@@ -383,6 +384,7 @@ const expectedFunctions = [
   'create_my_workspace',
   'create_workspace',
   'current_app_user',
+  'due_reminder_targets',
   'find_invitation',
   'guard_carryover_target',
   'guard_cycle_closed',

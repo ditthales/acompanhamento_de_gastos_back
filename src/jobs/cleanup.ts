@@ -54,6 +54,13 @@ const TARGETS: Target[] = [
   ),
   rows('email_outbox', `coalesce(sent_at, failed_at) <= now() - interval '30 days'`),
   rows('push_outbox', `coalesce(sent_at, failed_at, expires_at) <= now() - interval '30 days'`),
+  {
+    // Sem `id`: a chave são três colunas. A linha nunca muda, então o endereço dela serve.
+    name: 'due_reminders_sent',
+    expired: `SELECT ctid AS id FROM due_reminders_sent WHERE local_date <= current_date - 30`,
+    remove: 'DELETE FROM due_reminders_sent WHERE ctid = ANY($1::tid[])',
+    batch: CLEANUP_BATCH,
+  },
   // A linha de um recorrente fica: é ela que impede o item apagado de voltar ao ciclo (BE-094).
   rows(
     'transactions',

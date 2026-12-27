@@ -1,6 +1,7 @@
 // Só SQL. Funções pequenas, nomeadas pelo que fazem. As tabelas não têm RLS: toda consulta das rotas
 // filtra por pessoa.
 import type { Tx } from '../../db/tx.js';
+import type { IsoDate } from '../../lib/dates.js';
 import type { NotificationPreferencesBody, UpdatePreferencesInput } from './schemas.js';
 
 /** Guarda o aparelho. O mesmo endereço é um aparelho só: se era de outra pessoa, passa para esta. */
@@ -161,6 +162,43 @@ export async function failStalePushes(tx: Tx, maxAttempts: number): Promise<numb
     [maxAttempts],
   );
   return rowCount ?? 0;
+}
+
+/** Um espaço de quem pode receber lembrete (BE-202). */
+export interface ReminderTarget {
+  user_id: string;
+  workspace_id: string;
+  timezone: string;
+  hour: number;
+  /** O último dia já verificado, no fuso da pessoa. */
+  last_date: IsoDate | null;
+}
+
+export async function listReminderTargets(tx: Tx): Promise<ReminderTarget[]> {
+  const { rows } = await tx.query<ReminderTarget>(
+    'SELECT * FROM due_reminder_targets() ORDER BY user_id, workspace_id',
+  );
+  return rows;
+}
+
+/**
+ * Reserva o dia nesses espaços e devolve os que ninguém tinha reservado. Outra instância que tente ao
+ * mesmo tempo espera esta transação acabar.
+ */
+export async function claimReminders(
+  tx: Tx,
+  userId: string,
+  workspaceIds: readonly string[],
+  localDate: IsoDate,
+): Promise<string[]> {
+  const { rows } = await tx.query<{ workspace_id: string }>(
+    `INSERT INTO due_reminders_sent (user_id, workspace_id, local_date)
+     SELECT $1, w, $3 FROM unnest($2::uuid[]) AS w ORDER BY w
+     ON CONFLICT DO NOTHING
+     RETURNING workspace_id`,
+    [userId, workspaceIds, localDate],
+  );
+  return rows.map((r) => r.workspace_id);
 }
 
 const PREFERENCES = 'due_reminders, hour, days_before, include_income, show_details';

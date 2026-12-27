@@ -5,7 +5,7 @@ import tseslint from 'typescript-eslint';
 const AGENT_TABLES = { names: 'agent_grants|agent_tokens', module: 'src/modules/agents' };
 const OAUTH_TABLES = { names: 'oauth_requests|oauth_codes', module: 'src/modules/oauth' };
 const PUSH_TABLES = {
-  names: 'push_subscriptions|push_outbox|notification_preferences',
+  names: 'push_subscriptions|push_outbox|notification_preferences|due_reminders_sent',
   module: 'src/modules/push',
 };
 

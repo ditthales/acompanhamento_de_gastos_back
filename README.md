@@ -221,6 +221,14 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   `410` apagam o aparelho; outro erro `4xx` é nosso e sai no log em `error`. `topic` faz a nova substituir a que
   ainda não chegou. O log diz o serviço e o código, nunca o endereço nem o texto. A pessoa confere com
   `POST /v1/me/push/test`. O laço é o mesmo da fila de e-mails (`src/lib/polling-queue.ts`).
+- **Notificações, lembretes de vencimento** (BE-202): a cada 5 minutos, a API procura quem tem aparelho, não
+  desligou `due_reminders` e já passou da hora escolhida no próprio fuso (até as 22h). Manda no máximo um aviso
+  por dia e por espaço: quem grava a linha em `due_reminders_sent` manda, e ela fica mesmo quando não havia nada
+  a avisar. Só o que venceu ontem, vence hoje ou vence em exatamente `days_before` dias gera aviso; atraso mais
+  antigo entra só no número do ícone. A conta é uma só, `findDueItems` (`src/modules/cycles/due-items.ts`),
+  também usada por `GET {ws}/due-items`. O número da notificação soma todos os espaços da pessoa, e o da rota é
+  de um. O toque abre `/ciclos/{id}?espaco={ws}`. Medido com 3 anos e meio de lançamentos num espaço: cerca de
+  45 ms por pessoa, uma vez por dia. Os textos estão em `src/modules/push/due-text.ts`.
 - **Requisito de implantação**: por causa do `SameSite=Strict`, o app e a API precisam ficar no
   **mesmo site** (mesmo domínio registrável, por exemplo `app.tudoacertado.com.br` e
   `api.tudoacertado.com.br`, com `COOKIE_DOMAIN=tudoacertado.com.br`). Em domínios

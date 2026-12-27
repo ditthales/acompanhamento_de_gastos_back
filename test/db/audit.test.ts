@@ -19,6 +19,7 @@ const NOT_AUDITED = [
   'agent_grants',
   'audit_log',
   'categories',
+  'due_reminders_sent',
   'oauth_codes',
   'people',
   'split_rule_participants',
