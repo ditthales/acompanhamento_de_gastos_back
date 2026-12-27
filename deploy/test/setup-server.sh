@@ -6,23 +6,49 @@ cd "$(dirname "$0")/.."
 
 name=gastos-setup-test
 tmp=$(mktemp -d)
-trap 'docker rm -f "$name" >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
+# Cópia da saída de erros: a mensagem de tempo esgotado aparece mesmo onde o teste descarta a saída.
+exec 3>&2
+trap 'timeout 60 docker rm -f "$name" >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
 
 fail() {
   echo "FALHOU: $*" >&2
   exit 1
 }
-in_server() { docker exec -i "$name" "$@"; }
+# limited <nome> <comando...>: reprova o teste, com o nome no log, se passar de LIMIT segundos (BE-176).
+# O `exit` vale também para as conferências que esperam uma falha: tempo esgotado não conta como ela.
+limited() {
+  local label=$1 limit=${LIMIT:-60} status=0
+  shift
+  timeout -k 5 "$limit" "$@" || status=$?
+  if ((status == 124 || status == 137)); then
+    echo "FALHOU: passou de $limit s: $label" >&3
+    exit 1
+  fi
+  return "$status"
+}
+in_server() { limited "$*" docker exec -i "$name" "$@"; }
+# Só o download se repete. O limite de cada tentativa é de dentro do servidor: um dnf que sobrasse lá
+# seguraria a trava dele e a tentativa seguinte.
+download_packages() {
+  local try
+  for try in 1 2 3; do
+    LIMIT=100 in_server sh -c 'timeout -k 5 90 dnf -y -q install --downloadonly "$@" >/dev/null || exit 1' sh "$@" &&
+      return
+    echo "  tentativa $try de 3 falhou ou passou de 90 s: baixar $*" >&2
+    sleep 5
+  done
+  return 1
+}
 ssh_as() {
   local user=$1
   shift
-  ssh -i "${KEY:-$tmp/key}" -o IdentitiesOnly=yes -p 2222 -o BatchMode=yes -o StrictHostKeyChecking=no \
-    -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "$user@127.0.0.1" "$@"
+  limited "ssh $user: $*" ssh -i "${KEY:-$tmp/key}" -o IdentitiesOnly=yes -p 2222 -o BatchMode=yes \
+    -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "$user@127.0.0.1" "$@"
 }
 
-docker build -q -t "$name" test >/dev/null
-docker run -d --name "$name" --privileged --cgroupns=private --tmpfs /run --tmpfs /tmp \
-  -v /var/lib/docker -p 127.0.0.1:2222:22 "$name" >/dev/null
+LIMIT=300 limited 'montar a imagem do teste' docker build -q -t "$name" test >/dev/null
+limited 'subir o servidor do teste' docker run -d --name "$name" --privileged --cgroupns=private \
+  --tmpfs /run --tmpfs /tmp -v /var/lib/docker -p 127.0.0.1:2222:22 "$name" >/dev/null
 for _ in $(seq 30); do
   in_server systemctl is-active --quiet sshd && break
   sleep 1
@@ -32,7 +58,7 @@ ssh-keygen -q -t ed25519 -N '' -f "$tmp/key"
 in_server sh -c 'install -d -m 700 /root/.ssh && cat > /root/.ssh/authorized_keys' <"$tmp/key.pub"
 
 echo '== primeira vez, como root'
-ssh_as root 'bash -s' <setup-server.sh
+LIMIT=300 ssh_as root 'bash -s' <setup-server.sh
 
 echo '== segunda vez: nada pode mudar'
 second=$(ssh_as root 'bash -s' <setup-server.sh)
@@ -55,7 +81,7 @@ grep -q 'nada mudou' <<<"$second" || fail 'o segundo --lock-ssh mudou alguma coi
 
 echo '== acesso'
 if ssh_as root true 2>/dev/null; then fail 'root ainda entra'; fi
-methods=$(ssh -p 2222 -o PreferredAuthentications=none -o StrictHostKeyChecking=no \
+methods=$(limited 'ssh sem chave' ssh -p 2222 -o PreferredAuthentications=none -o StrictHostKeyChecking=no \
   -o UserKnownHostsFile=/dev/null admin@127.0.0.1 2>&1 || true)
 grep -q 'Permission denied (publickey' <<<"$methods" || fail "resposta inesperada: $methods"
 if grep -qE 'password|keyboard-interactive' <<<"$methods"; then fail "aceita senha: $methods"; fi
@@ -99,21 +125,34 @@ KEY=
 
 echo '== serviços, firewall e usuários'
 for unit in firewalld fail2ban docker dnf-automatic.timer; do
+  echo "  serviço $unit"
   in_server systemctl is-active --quiet "$unit" || fail "$unit parado"
   in_server systemctl is-enabled --quiet "$unit" || fail "$unit não volta no reinício"
 done
+echo '  fail2ban com a regra do sshd'
 in_server fail2ban-client status sshd >/dev/null || fail 'fail2ban sem a regra do sshd'
+echo '  rpcbind desligado'
 if in_server systemctl is-active --quiet rpcbind.socket; then fail 'rpcbind ligado'; fi
+echo '  portas abertas no firewall'
 ports=$(in_server firewall-cmd --zone=public --list-ports | tr ' ' '\n' | sort | xargs)
 [[ $ports == '22/tcp 443/tcp 80/tcp' ]] || fail "portas abertas: $ports"
+echo '  serviços abertos no firewall'
 services=$(in_server firewall-cmd --zone=public --list-services)
 [[ $services == dhcpv6-client || -z $services ]] || fail "serviços abertos: $services"
+echo '  log do Docker'
 [[ $(in_server docker info -f '{{.LoggingDriver}}') == json-file ]] || fail 'log do Docker'
 # O setup-backup.sh instala os dois (BE-143).
-in_server dnf -y -q install age rclone >/dev/null || fail 'age e rclone não estão no EPEL'
+echo '  baixar age e rclone'
+download_packages age rclone || fail 'age e rclone não foram baixados do EPEL'
+echo '  instalar age e rclone'
+in_server dnf -y -q -C install age rclone >/dev/null || fail 'age e rclone não instalam'
+echo '  Docker Compose'
 in_server docker compose version >/dev/null || fail 'sem Docker Compose'
+echo '  deploy usa o Docker'
 in_server su - deploy -c 'docker ps' >/dev/null || fail 'deploy não usa o Docker'
+echo '  deploy sem sudo'
 if in_server su - deploy -c 'sudo -n true' 2>/dev/null; then fail 'deploy tem sudo'; fi
+echo '  dono de /srv/gastos/compose'
 [[ $(in_server stat -c %U /srv/gastos/compose) == deploy ]] || fail 'dono de /srv/gastos/compose'
 
 echo 'Tudo certo.'
