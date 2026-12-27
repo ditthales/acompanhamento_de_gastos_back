@@ -229,6 +229,16 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   também usada por `GET {ws}/due-items`. O número da notificação soma todos os espaços da pessoa, e o da rota é
   de um. O toque abre `/ciclos/{id}?espaco={ws}`. Medido com 3 anos e meio de lançamentos num espaço: cerca de
   45 ms por pessoa, uma vez por dia. Os textos estão em `src/modules/push/due-text.ts`.
+- **Chaves de acesso** (passkeys, BE-203, D-041): entrar com Face ID, Touch ID ou a digital, sem digitar nem o
+  e-mail. O servidor guarda só a chave pública (`passkeys`). Criar pede a senha (`/v1/me/passkeys/options`),
+  conta para o bloqueio do login e manda um e-mail de aviso; são até 10 por pessoa. Entrar é
+  `/v1/auth/passkey/options` e `/login`, com a mesma sessão do login com senha. Cada desafio vale 5 minutos e
+  uma tentativa, mesmo recusada. O aparelho precisa conferir a pessoa, a origem é só a de `APP_URL`, e um
+  contador que volta para trás recusa (nas chaves sincronizadas ele é sempre 0). Trocar a senha não apaga as
+  chaves, e o e-mail da troca diz isso. **`WEBAUTHN_RP_ID` nunca pode mudar** em produção
+  (`tudoacertado.com.br`): todas as chaves deixariam de valer. As tabelas não têm RLS: só
+  `src/modules/passkeys/` as consulta (regra de lint). Nos testes, `test/helpers/passkey.ts` é um aparelho que
+  assina de verdade.
 - **Requisito de implantação**: por causa do `SameSite=Strict`, o app e a API precisam ficar no
   **mesmo site** (mesmo domínio registrável, por exemplo `app.tudoacertado.com.br` e
   `api.tudoacertado.com.br`, com `COOKIE_DOMAIN=tudoacertado.com.br`). Em domínios
@@ -528,6 +538,12 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   desenvolvedor. O aparelho sai com a sessão que o ligou, mas não quando ela só vence: os lembretes seguem
   até a pessoa sair. O access token que ainda vale depois da saída não religa o aparelho (`401`). Na conta de
   demonstração, ligar e mudar as preferências dá `403`, porque os visitantes a dividem. Migração `046`.
+
+- **D-041 · Chaves de acesso conferidas com `@simplewebauthn/server` (BE-203).** A conferência do WebAuthn tem
+  muitos passos fáceis de errar, então ela não é escrita à mão. A senha continua existindo: a chave é outra
+  porta, e não um segundo fator. Só se aceita o que os navegadores mandam sem certificado do fabricante, porque
+  a biblioteca buscaria na internet os endereços escritos nele. O domínio das chaves é `tudoacertado.com.br`, e
+  não `app.`, para o app poder mudar de endereço dentro dele. Migração `049`.
 
 ## Produção
 

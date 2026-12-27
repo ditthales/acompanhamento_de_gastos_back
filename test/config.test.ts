@@ -70,6 +70,18 @@ describe('parseConfig', () => {
     );
   });
 
+  it('WEBAUTHN_RP_ID é obrigatória em produção e precisa cobrir o endereço do app (BE-203)', () => {
+    expect(problemsOf(testEnv({ NODE_ENV: 'production', WEBAUTHN_RP_ID: undefined }))).toEqual([
+      'WEBAUTHN_RP_ID: obrigatória em produção',
+    ]);
+    expect(parseConfig(testEnv()).webauthnRpId).toBe('localhost');
+    const at = (APP_URL: string) => testEnv({ APP_URL, WEBAUTHN_RP_ID: 'exemplo.com' });
+    expect(parseConfig(at('https://app.exemplo.com')).webauthnRpId).toBe('exemplo.com');
+    for (const wrong of ['https://app.outro.com', 'https://outroexemplo.com']) {
+      expect(problemsOf(at(wrong))).toHaveLength(1);
+    }
+  });
+
   it('VAPID: as três ou nenhuma (BE-200)', () => {
     expect(parseConfig(testEnv()).vapid).toBeUndefined();
     expect(parseConfig(testEnv({ ...TEST_VAPID })).vapid).toEqual({

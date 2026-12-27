@@ -50,6 +50,7 @@ export const TEMPLATES = {
     paragraphs: [
       'A senha da sua conta foi trocada, e todos os aparelhos saíram. Entre com a senha nova.',
       'Se não foi você, peça outra troca em "Esqueci a senha" e troque também a senha deste e-mail.',
+      'As chaves de acesso (Face ID ou digital) continuam entrando. Para apagar alguma, abra Configurações no app.',
       'Agentes de IA que você conectou continuam com acesso. Para tirar algum, revogue na lista.',
     ],
     action: { label: 'Ver agentes com acesso', url: agentsLink },
@@ -63,6 +64,16 @@ export const TEMPLATES = {
       'Se não foi você, revogue o acesso na lista de agentes e troque a sua senha.',
     ],
     action: { label: 'Ver agentes com acesso', url: p.link },
+  }),
+
+  /** Aviso de chave de acesso criada (BE-203). */
+  chave_criada: (p: { name: string; link: string }): Content => ({
+    subject: 'Uma chave de acesso foi criada no Tudo Acertado',
+    paragraphs: [
+      `A chave "${p.name}" agora entra na sua conta com Face ID ou digital, sem a senha.`,
+      'Se não foi você, apague a chave em Configurações e troque a sua senha.',
+    ],
+    action: { label: 'Abrir Configurações', url: p.link },
   }),
 
   /** Convite para um espaço (BE-182). */

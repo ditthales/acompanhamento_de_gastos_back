@@ -1,5 +1,5 @@
 // Regras de negócio. Recebe o `tx` da transação e chama o repositório.
-import { withAnonTx } from '../../db/tx.js';
+import { withAnonTx, type Tx } from '../../db/tx.js';
 import { ApiError } from '../../lib/errors.js';
 import {
   dummyPasswordHash,
@@ -109,6 +109,26 @@ export async function register(
   });
 }
 
+/** Abre a sessão e monta a resposta. Usado no login com senha (BE-012) e com chave de acesso (BE-203). */
+export async function openSession(
+  tx: Tx,
+  deps: AuthServiceDeps,
+  user: UserRow,
+  userAgent: string | undefined,
+): Promise<{ body: AuthSessionBody; session: Session }> {
+  const session = await createSession(tx, deps, user.id, { userAgent });
+  return {
+    session,
+    body: {
+      access_token: session.accessToken,
+      token_type: 'Bearer' as const,
+      expires_in: deps.config.accessTokenTtlSeconds,
+      user: toUserBody(user),
+      default_workspace_id: await getDefaultWorkspaceId(tx, user.id),
+    },
+  };
+}
+
 export interface LoginDeps extends AuthServiceDeps {
   lockout: Pick<LoginLockout, 'assertNotLocked' | 'registerFailure' | 'registerSuccess'>;
 }
@@ -155,18 +175,7 @@ export async function login(
     }
     if (newHash) await updatePasswordHash(tx, row.id, row.password_hash, newHash);
 
-    const session = await createSession(tx, deps, row.id, { userAgent });
-
-    return {
-      session,
-      body: {
-        access_token: session.accessToken,
-        token_type: 'Bearer' as const,
-        expires_in: deps.config.accessTokenTtlSeconds,
-        user: toUserBody(row),
-        default_workspace_id: await getDefaultWorkspaceId(tx, row.id),
-      },
-    };
+    return openSession(tx, deps, row, userAgent);
   });
 }
 

@@ -73,6 +73,7 @@ const envSchema = z
     MAIL_FROM: z.string().regex(/@/, 'deve ter um endereço de e-mail').optional(),
     APP_URL: z.url().optional(),
     API_URL: z.url().optional(),
+    WEBAUTHN_RP_ID: z.string().min(1).optional(),
     VAPID_PUBLIC_KEY: base64url(65).optional(),
     VAPID_PRIVATE_KEY: base64url(32).optional(),
     VAPID_SUBJECT: z
@@ -92,6 +93,25 @@ const envSchema = z
     // BE-165: é o emissor dos tokens de agente. Errado, nenhum agente conecta.
     if (env.NODE_ENV === 'production' && !env.API_URL) {
       ctx.addIssue({ code: 'custom', path: ['API_URL'], message: 'obrigatória em produção' });
+    }
+    // BE-203: o domínio das chaves de acesso. Um valor que o navegador recusaria aparece já no boot.
+    if (!env.WEBAUTHN_RP_ID) {
+      if (env.NODE_ENV === 'production') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['WEBAUTHN_RP_ID'],
+          message: 'obrigatória em produção',
+        });
+      }
+    } else {
+      const { hostname } = new URL(env.APP_URL ?? env.CORS_ORIGINS[0]!);
+      if (hostname !== env.WEBAUTHN_RP_ID && !hostname.endsWith(`.${env.WEBAUTHN_RP_ID}`)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['WEBAUTHN_RP_ID'],
+          message: 'deve ser o domínio do app (APP_URL) ou um domínio acima dele',
+        });
+      }
     }
     if (env.SMTP_URL && !env.MAIL_FROM) {
       ctx.addIssue({ code: 'custom', path: ['MAIL_FROM'], message: 'obrigatória com SMTP_URL' });
@@ -139,6 +159,8 @@ const envSchema = z
             subject: env.VAPID_SUBJECT,
           }
         : undefined,
+    // BE-203: não pode mudar depois. As chaves já criadas deixariam de valer.
+    webauthnRpId: env.WEBAUTHN_RP_ID ?? 'localhost',
     // Endereço público desta API, como os agentes a alcançam.
     apiUrl: (env.API_URL ?? `http://localhost:${env.PORT}`).replace(/\/$/, ''),
     // Endereço do app nos links. Sem ele, a primeira origem do CORS.

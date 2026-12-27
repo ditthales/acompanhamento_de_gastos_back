@@ -35,6 +35,7 @@
     "@fastify/swagger-ui": "^6.1.5",
     "@modelcontextprotocol/server": "^2.6.0",
     "@node-rs/argon2": "^2.2.2",
+    "@simplewebauthn/server": "^14.2.1",
     "fastify": "^5.12.9",
     "fastify-plugin": "^5.1.0",
     "fastify-type-provider-zod": "^7.0.0",

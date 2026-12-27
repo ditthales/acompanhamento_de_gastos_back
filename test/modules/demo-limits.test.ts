@@ -6,6 +6,7 @@ import { buildTestApp } from '../helpers/app.js';
 import { parseSetCookie } from '../helpers/cookies.js';
 import { asOwner, resetDb } from '../helpers/db.js';
 import { makeRegisteredUser, TEST_PASSWORD } from '../helpers/factories.js';
+import { FakeAuthenticator } from '../helpers/passkey.js';
 import { makeDevice } from '../helpers/push.js';
 
 const DEMO = 'demo@exemplo.com';
@@ -76,6 +77,28 @@ describe('o que a conta de demonstração não muda (BE-193)', () => {
       ['ligar notificações', 'PUT', () => '/v1/me/push/subscription', makeDevice()],
       ['testar as notificações', 'POST', () => '/v1/me/push/test', { endpoint: 'x' }],
       ['mudar as notificações', 'PATCH', () => '/v1/me/notification-preferences', { hour: 8 }],
+      [
+        'criar uma chave de acesso',
+        'POST',
+        () => '/v1/me/passkeys/options',
+        { password: TEST_PASSWORD },
+      ],
+      [
+        'gravar uma chave',
+        'POST',
+        () => '/v1/me/passkeys',
+        {
+          name: 'x',
+          credential: new FakeAuthenticator().create({ challenge: 'eA', user: { id: 'eA' } }),
+        },
+      ],
+      [
+        'renomear uma chave',
+        'PATCH',
+        () => '/v1/me/passkeys/0f4a7f1e-52a3-4a65-9d6d-5d0f6f1f2a3b',
+        { name: 'x' },
+      ],
+      ['apagar uma chave', 'DELETE', () => '/v1/me/passkeys/0f4a7f1e-52a3-4a65-9d6d-5d0f6f1f2a3b'],
       ['excluir a conta', 'DELETE', () => '/v1/me', { password: TEST_PASSWORD }],
       ['excluir com a senha errada', 'DELETE', () => '/v1/me', { password: 'errada' }],
       ['reenviar a confirmação', 'POST', () => '/v1/me/email/resend'],
