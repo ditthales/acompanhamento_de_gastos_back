@@ -106,6 +106,11 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   sem o token. Quem aceita ainda não é membro: `accept_invitation()` (`SECURITY DEFINER`) grava por ele. Em
   `person`, só preenche `people.linked_user_id`, sem criar membro: o RLS continua escondendo tudo, e a
   pessoa aparece em `guests` de `GET {ws}/members`. O token também serve de `invite_code` no cadastro.
+- **O que eu devo** (BE-183, D-038): `GET /v1/debts` e `/v1/debts/{personId}` mostram a quem está ligado a
+  um cadastro a própria conta, com o sinal dela. Só chamam as funções `my_debt*` do banco
+  (`SECURITY DEFINER`, filtradas por `linked_user_id`). **Nunca** saem: valor total da compra, parte dos
+  outros, conta, categoria, notas, combinado (nem a previsão, que o revela), outros lançamentos e outras
+  pessoas. Um teste fixa o conjunto exato de campos: campo novo só depois de conferir esta lista.
 - **Queda do banco** (BE-144): conexão que cai vira uma linha `warn` e o pool abre outra. Enquanto o
   banco está fora, as rotas respondem `500` e o `/health`, `503`.
 - **Conta de demonstração** (BE-193): recusa com `403 DEMO_ACCOUNT` o que muda a conta, e não os dados:
@@ -490,6 +495,12 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   se o próprio da pessoa ainda está vazio. O convite autoriza o cadastro sem ser gasto, para depois ser
   aceito. Quem deixa de ser dono perde os convites que mandou. Quem convida nunca fica sabendo se o e-mail
   tem conta. Muda BE-145 e BE-181. Migração `044`.
+
+- **D-038 · O que a pessoa ligada vê (BE-183).** O nome mostrado é o da pessoa "eu" do espaço, que é com
+  quem ela tem a conta, e não o de quem mandou o convite: os dois podem ser diferentes, e o convite é
+  apagado depois de 90 dias. O nome do espaço também aparece, como no convite. O saldo é o real do extrato;
+  a previsão e o adiado ficam de fora, porque revelam o combinado. O número da parcela aparece ("3 de 12").
+  Do que ela mesma pagou, só sai a parte que lhe devem. Espaço arquivado some da lista. Migração `045`.
 
 ## Produção
 

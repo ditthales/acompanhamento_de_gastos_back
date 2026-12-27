@@ -18,6 +18,7 @@ export const OPENAPI_TAGS = [
   { name: 'workspaces', description: 'Espaços de trabalho' },
   { name: 'members', description: 'Membros do espaço' },
   { name: 'invitations', description: 'Convites para o espaço' },
+  { name: 'debts', description: 'O que eu devo no espaço de outra pessoa' },
   { name: 'people', description: 'Pessoas' },
   { name: 'accounts', description: 'Contas' },
   { name: 'categories', description: 'Categorias' },
