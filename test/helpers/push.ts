@@ -69,10 +69,12 @@ function decrypt(body: Buffer, device: ECDH, auth: Buffer): Buffer {
 
 /**
  * Um serviço de envio de mentira, em `https://localhost`. `respond` diz o que responder a cada caminho;
- * sem resposta, `201`.
+ * sem resposta, `201`. Como a Apple, recusa o `Topic` que não decodifica como base64url (BE-199).
  */
 export class FakePushService {
   readonly deliveries: Delivery[] = [];
+  /** O que vem no corpo de toda resposta. */
+  answer = 'corpo que ninguém lê';
   /** Caminho → código, código com cabeçalhos ou `'mudo'`, que nunca responde. */
   readonly respond = new Map<string, number | [number, OutgoingHttpHeaders] | 'mudo'>();
   private readonly devices = new Map<string, { ecdh: ECDH; auth: Buffer }>();
@@ -102,10 +104,15 @@ export class FakePushService {
           headers: req.headers,
           message: JSON.parse(decrypt(Buffer.concat(chunks), ecdh, auth).toString()),
         });
+        const topic = req.headers.topic;
+        if (typeof topic === 'string' && topic.length % 4 === 1) {
+          res.writeHead(400).end('{"reason":"BadWebPushTopic"}');
+          return;
+        }
         const answer = this.respond.get(req.url!) ?? 201;
         if (answer === 'mudo') return;
         const [status, headers] = Array.isArray(answer) ? answer : [answer, {}];
-        res.writeHead(status, headers).end('corpo que ninguém lê');
+        res.writeHead(status, headers).end(this.answer);
       });
     });
     await new Promise<void>((resolve) => this.server.listen(0, '127.0.0.1', resolve));
@@ -128,6 +135,7 @@ export class FakePushService {
   reset(): void {
     this.deliveries.length = 0;
     this.respond.clear();
+    this.answer = 'corpo que ninguém lê';
   }
 
   stop(): void {

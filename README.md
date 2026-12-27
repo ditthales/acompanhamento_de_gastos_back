@@ -109,8 +109,8 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
 - **O que eu devo** (BE-183, D-038): `GET /v1/debts` e `/v1/debts/{personId}` mostram a quem está ligado a
   um cadastro a própria conta, com o sinal dela. Só chamam as funções `my_debt*` do banco
   (`SECURITY DEFINER`, filtradas por `linked_user_id`). **Nunca** saem: valor total da compra, parte dos
-  outros, conta, categoria, notas, combinado (nem a previsão, que o revela), outros lançamentos e outras
-  pessoas. Um teste fixa o conjunto exato de campos: campo novo só depois de conferir esta lista.
+  outros, conta, categoria, notas, outros lançamentos e outras pessoas. O combinado da própria pessoa e o
+  que passa por causa dele aparecem (BE-198, D-047). Um teste fixa o conjunto exato de campos: campo novo só depois de conferir esta lista.
 - **Queda do banco** (BE-144): conexão que cai vira uma linha `warn` e o pool abre outra. Enquanto o
   banco está fora, as rotas respondem `500` e o `/health`, `503`.
 - **Conta de demonstração** (BE-193): recusa com `403 DEMO_ACCOUNT` o que muda a conta, e não os dados:
@@ -219,7 +219,8 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   com o par VAPID, no formato do [Declarative Web Push](https://webkit.org/blog/16535/meet-declarative-web-push/),
   que o iPhone mostra sem o service worker. São até 5 tentativas em cerca de 3 h, só até `expires_at`; `404` e
   `410` apagam o aparelho; outro erro `4xx` é nosso e sai no log em `error`. `topic` faz a nova substituir a que
-  ainda não chegou. O log diz o serviço e o código, nunca o endereço nem o texto. A pessoa confere com
+  ainda não chegou, e vai como hash de 32 caracteres: a Apple recusa o que não decodifica como base64url (BE-199).
+  O log diz o serviço, o código e o motivo da recusa, nunca o endereço nem o texto. A pessoa confere com
   `POST /v1/me/push/test`. O laço é o mesmo da fila de e-mails (`src/lib/polling-queue.ts`).
 - **Notificações, lembretes de vencimento** (BE-202): a cada 5 minutos, a API procura quem tem aparelho, não
   desligou `due_reminders` e já passou da hora escolhida no próprio fuso (até as 22h). Manda no máximo um aviso
@@ -544,6 +545,24 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   porta, e não um segundo fator. Só se aceita o que os navegadores mandam sem certificado do fabricante, porque
   a biblioteca buscaria na internet os endereços escritos nele. O domínio das chaves é `tudoacertado.com.br`, e
   não `app.`, para o app poder mudar de endereço dentro dele. Migração `049`.
+
+- **D-044 · A fatura fechada vale o que o banco cobrou (BE-197).** A fatura era só uma projeção: o fechamento
+  previsto no cadastro e a soma dos lançamentos. Fechá-la, à mão, grava a data e o valor reais, e o valor real
+  substitui a soma em todas as contas do ciclo. A diferença não vira lançamento, porque ninguém sabe a que
+  categoria ou pessoa ela pertence: fica à vista até a compra que faltou ser lançada, e entra na conta entre o
+  total por categoria e o resumo. O valor já inclui o resto da fatura anterior, como o banco cobra. Fechar não
+  paga a fatura nem fecha o ciclo. A data real decide a fatura de uma compra nova; as já lançadas do lado
+  errado só mudam se o usuário escolher, e reabrir não as traz de volta. Os recálculos não mexem em fatura
+  fechada, e um cartão com uma delas num ciclo não fechado não troca de tipo. Muda BE-033, BE-054, BE-059,
+  BE-061, BE-155, BE-157 e BE-191. Migração `050`. Código: `src/modules/cycles/statement-close.ts`.
+
+- **D-047 · A pessoa ligada vê o próprio combinado (BE-198).** A D-038 escondia o combinado e a previsão, e
+  "O que devo" mostrava a dívida inteira no ciclo enquanto o extrato do dono mostra o combinado. O combinado é
+  um acordo entre os dois, então ela vê o seu, o que passa para o próximo ciclo e o que chegou do anterior, com
+  os números de `person_cycle_expected`. O saldo real e o total não mudam. O resto do que a D-038 esconde
+  continua escondido, e o combinado de outra pessoa também. Um ciclo só com previsão entra na lista. A função
+  nova, `my_debt_cycle_balances`, tem outro nome para a API anterior continuar lendo `my_debt_cycles` durante o
+  deploy; a antiga pode sair numa migração futura. A D-046 é do frontend. Migração `051`.
 
 ## Produção
 

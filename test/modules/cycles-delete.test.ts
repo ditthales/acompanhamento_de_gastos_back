@@ -211,6 +211,13 @@ describe('DELETE {ws}/cycles/{id} (BE-179)', () => {
        VALUES ($1, $2, $3, 50000)`,
       [s.ws.id, category.id, jan.id],
     );
+    // Fechada com o valor real e com data ajustada: um ajuste só (BE-197).
+    await asOwner(
+      `UPDATE account_statements
+          SET custom_dates = true, closed_on = closing_date, closed_amount_cents = 100
+        WHERE id = $1`,
+      [id('Nubank')],
+    );
     const other = await makeTransaction(s.ws, { cycle: s.dec, amount_cents: 1234 });
 
     const stored = await leftovers(jan.id);
@@ -221,7 +228,7 @@ describe('DELETE {ws}/cycles/{id} (BE-179)', () => {
       settled_count: 2,
       settlements_count: 1,
       goal_movements_count: 1,
-      adjustments_count: 2,
+      adjustments_count: 3,
     });
     expect(await leftovers(jan.id)).toEqual(stored);
 

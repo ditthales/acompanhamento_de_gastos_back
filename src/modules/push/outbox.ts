@@ -129,7 +129,7 @@ export class PushOutbox extends PollingQueue {
       return;
     }
 
-    const { status, retryAfter } = response;
+    const { status, retryAfter, reason } = response;
     switch (outcomeOf(status)) {
       case 'sent':
         await withAnonTx((tx) => markPushSent(tx, id));
@@ -140,11 +140,11 @@ export class PushOutbox extends PollingQueue {
         this.log.info({ ...fields, status }, 'aparelho não existe mais: apagado');
         return;
       case 'retry':
-        await this.retry(push, { ...fields, status }, retryAfter);
+        await this.retry(push, { ...fields, status, reason }, retryAfter);
         return;
       case 'rejected':
         await withAnonTx((tx) => markPushFailed(tx, id));
-        this.log.error({ ...fields, status }, 'notificação recusada pelo serviço de envio');
+        this.log.error({ ...fields, status, reason }, 'notificação recusada pelo serviço de envio');
     }
   }
 
