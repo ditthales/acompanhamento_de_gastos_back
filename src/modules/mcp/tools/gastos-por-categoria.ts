@@ -22,7 +22,8 @@ export const gastosPorCategoria = defineTool({
   description:
     'Quanto foi gasto em cada categoria, num ciclo ou comparando vários lado a lado, com a média. Use ' +
     'para "com o que mais gasto?", "gastei mais com mercado que no mês passado?" e "como evoluíram os ' +
-    'gastos nos últimos 6 meses?". Um ciclo: `cycle`. Vários: `last_cycles`, ou `from_month` com ' +
+    'gastos nos últimos 6 meses?" e "por que o total por categoria é diferente do total do ciclo?" ' +
+    '(a resposta está em `reconciliation`). Um ciclo: `cycle`. Vários: `last_cycles`, ou `from_month` com ' +
     '`to_month`. Por padrão conta só a minha parte dos gastos divididos.',
   scope: 'finance:read',
   usesPointOfView: true,
@@ -74,6 +75,28 @@ export const gastosPorCategoria = defineTool({
         }),
       )
       .describe('Da que mais gastou para a que menos gastou.'),
+    reconciliation: z
+      .object({
+        expenses: amount('Despesas lançadas no ciclo, com a parte dos outros.'),
+        people: amount(
+          'Acerto com pessoas. Negativo: o que alguém me deve abate o que pago a ela. Positivo: por ' +
+            'exemplo, um saldo que veio de um ciclo anterior.',
+        ),
+        statement_carried_in: amount('Resto de fatura que veio de um ciclo anterior.'),
+        statement_adjustments: amount(
+          'Valor cobrado pelo banco menos os lançamentos, nas faturas fechadas.',
+        ),
+        goal_contributions: amount('Guardado nas reservas.'),
+        budget_reserved: amount('O que ainda se pode gastar dos orçamentos.'),
+        total_expense: amount('O `total_expense` de `resumo_do_ciclo`.'),
+      })
+      .optional()
+      .describe(
+        'Por que o total por categoria é diferente do `total_expense` de `resumo_do_ciclo`: a soma dos ' +
+          'seis primeiros campos dá `total_expense`. Não é erro. Sempre pelo valor cheio: com ' +
+          '`share: "mine"`, `expenses` não é a soma das categorias listadas, porque inclui a parte ' +
+          'dos outros. Só ao pedir um ciclo.',
+      ),
     ...pageFields,
   }),
   async run(ctx, input) {
@@ -86,6 +109,7 @@ export const gastosPorCategoria = defineTool({
       const cycle = await resolveCycle(ctx, wanted ?? 'atual');
       const totals = await getCategoryTotals(tx, ws.id, cycle.id, { group_by, share });
       const { page, paging } = paginate(totals.items, cursor);
+      const parts = totals.reconciliation;
       return {
         share,
         cycles: [{ name: cycle.label, expense: money(totals.total_cents) }],
@@ -94,6 +118,15 @@ export const gastosPorCategoria = defineTool({
           total: money(share === 'mine' ? c.my_amount_cents : c.amount_cents),
           percent: c.percent,
         })),
+        reconciliation: {
+          expenses: money(parts.expenses_cents),
+          people: money(parts.people_cents),
+          statement_carried_in: money(parts.statement_carried_in_cents),
+          statement_adjustments: money(parts.statement_adjustments_cents),
+          goal_contributions: money(parts.goal_contributions_cents),
+          budget_reserved: money(parts.budget_reserved_cents),
+          total_expense: money(parts.total_expense_cents),
+        },
         ...paging,
       };
     }

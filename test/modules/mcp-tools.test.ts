@@ -159,6 +159,10 @@ describe('ferramentas de leitura dos agentes (BE-164)', () => {
         report.categories.map((c: Json) => c.average_cents),
       );
       expect(many.categories[0].per_cycle).toHaveLength(2);
+      expect(many).not.toHaveProperty('reconciliation');
+      expect(await call('gastos_por_categoria', { last_cycles: 1 })).not.toHaveProperty(
+        'reconciliation',
+      );
     });
 
     it('orcamentos', async () => {
@@ -503,6 +507,71 @@ describe('ferramentas de leitura dos agentes (BE-164)', () => {
     expect(res.statusCode).toBe(200);
     expect((await send('GET', `due-items?until=${day(7)}`)).items).toHaveLength(4);
     expect(await ask('vencimentos')).toEqual(got);
+    await agent.close();
+  });
+
+  it('gastos_por_categoria: a conta até o total do resumo (BE-209)', async () => {
+    const { agent, space, send, ask } = await openSpace('Conta');
+    const cycle = await makeCycle(space, {
+      label: 'set-26',
+      start_date: '2026-09-01',
+      end_date: '2026-09-30',
+      status: 'open',
+    });
+    const market = await send('POST', 'categories', { name: 'Feira livre' });
+    const bia = await send('POST', 'people', { name: 'Bia' });
+    const card = await makeAccount(space, { name: 'Azul', kind: 'credit_card' });
+    const checking = await makeAccount(space, { name: 'Conta' });
+    const spend = (amount_cents: number, more: object) =>
+      send('POST', 'transactions', {
+        type: 'expense',
+        cycle_id: cycle.id,
+        description: 'Compra',
+        amount_cents,
+        occurred_on: '2026-09-02',
+        ...more,
+      });
+    await spend(100_000, { account_id: card.id });
+    await spend(20_000, { account_id: checking.id, category_id: market.id });
+    // A Bia me deve 30,00 da feira e eu devo 100,00 a ela: pago só a diferença.
+    await spend(6_000, {
+      account_id: checking.id,
+      shares: [{ person_id: bia.id, amount_cents: 3_000 }],
+    });
+    await spend(10_000, { account_id: null, paid_by_person_id: bia.id });
+    await send('PUT', `budgets/${market.id}`, { amount_cents: 45_000 });
+    const goal = await send('POST', 'goals', { name: 'Viagem', target_cents: 500_000 });
+    await send('POST', `goals/${goal.id}/movements`, {
+      cycle_id: cycle.id,
+      amount_cents: 20_000,
+      occurred_on: '2026-09-03',
+    });
+    const statement = (await send('GET', `cycles/${cycle.id}/statements`)).items[0];
+    await send('POST', `statements/${statement.id}/close`, {
+      closed_on: '2026-09-02',
+      closed_amount_cents: 104_000,
+    });
+
+    const mine = await ask('gastos_por_categoria');
+    const { total_expense, ...parts } = mine.reconciliation as Record<string, Json>;
+    expect(Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, v.cents]))).toEqual({
+      expenses: 136_000,
+      people: -3_000,
+      statement_carried_in: 0,
+      statement_adjustments: 4_000,
+      goal_contributions: 20_000,
+      budget_reserved: 25_000,
+    });
+    expect(total_expense!.cents).toBe(182_000);
+    expect((await ask('resumo_do_ciclo')).summary.total_expense).toEqual(total_expense);
+
+    const api = (await send('GET', `cycles/${cycle.id}/category-totals`)).reconciliation;
+    for (const [field, value] of Object.entries({ ...parts, total_expense })) {
+      expect(value!.cents, field).toBe(api[`${field}_cents`]);
+    }
+    expect((await ask('gastos_por_categoria', { share: 'total' })).reconciliation).toEqual(
+      mine.reconciliation,
+    );
     await agent.close();
   });
 
