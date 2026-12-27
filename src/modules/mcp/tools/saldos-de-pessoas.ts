@@ -81,6 +81,7 @@ export const saldosDePessoas = defineTool({
     'ciclo. Use para "quanto a Fulana me deve?", "quanto combinei com ela?" e "já acertei com o ' +
     'Beltrano este mês?". Para ver as compras divididas com alguém, use `buscar_lancamentos` com `person`.',
   scope: 'finance:read',
+  usesPointOfView: true,
   input: z.strictObject({
     person: z.string().optional().describe('Nome da pessoa.'),
     cycle: cycleInput.optional(),

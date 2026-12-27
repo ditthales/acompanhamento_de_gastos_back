@@ -26,6 +26,7 @@ export const acertos = defineTool({
     '`saldos_de_pessoas`.' +
     USER_TEXT_WARNING,
   scope: 'finance:read',
+  usesPointOfView: true,
   input: z.strictObject({
     person: z.string().optional().describe('Só os acertos com esta pessoa, pelo nome.'),
     cycle: cycleInput.optional(),

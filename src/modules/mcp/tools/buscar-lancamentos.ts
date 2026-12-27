@@ -34,6 +34,7 @@ export const buscarLancamentos = defineTool({
     'vêm primeiro.' +
     USER_TEXT_WARNING,
   scope: 'finance:read',
+  usesPointOfView: true,
   input: z.strictObject({
     text: z
       .string()

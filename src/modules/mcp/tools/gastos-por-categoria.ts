@@ -25,6 +25,7 @@ export const gastosPorCategoria = defineTool({
     'gastos nos últimos 6 meses?". Um ciclo: `cycle`. Vários: `last_cycles`, ou `from_month` com ' +
     '`to_month`. Por padrão conta só a minha parte dos gastos divididos.',
   scope: 'finance:read',
+  usesPointOfView: true,
   input: z.strictObject({
     cycle: cycleInput.optional().describe('Um ciclo só: nome, mês, id ou `atual` (padrão).'),
     last_cycles: z
