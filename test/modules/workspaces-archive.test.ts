@@ -238,7 +238,11 @@ describe('criar, arquivar e restaurar espaços (BE-180)', () => {
     it('só estas escritas valem num espaço arquivado', () => {
       expect(
         app.workspaceRoutes.filter((r) => r.allowArchived).map((r) => `${r.method} ${r.url}`),
-      ).toEqual(['PATCH /v1/workspaces/:workspaceId', 'DELETE /v1/workspaces/:workspaceId']);
+      ).toEqual([
+        'PATCH /v1/workspaces/:workspaceId',
+        'DELETE /v1/workspaces/:workspaceId',
+        'DELETE /v1/workspaces/:workspaceId/members/:userId',
+      ]);
     });
   });
 

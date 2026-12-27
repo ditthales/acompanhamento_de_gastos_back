@@ -5,7 +5,7 @@ import { ApiError } from '../lib/errors.js';
 import { isWorkspaceRoute, WS_PREFIX } from './workspace.js';
 
 /** O que fica sob `{ws}`, mas é da conta e dos acessos, e não dos dados. */
-const ACCOUNT_ROUTES = [`${WS_PREFIX}/agent-grants`];
+const ACCOUNT_ROUTES = [`${WS_PREFIX}/agent-grants`, `${WS_PREFIX}/members`];
 const READ_ONLY = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /** Rotas que podem afetar a conta: escrita fora de `{ws}`, no próprio espaço ou nos acessos a ele. */

@@ -16,6 +16,7 @@ export const OPENAPI_TAGS = [
   { name: 'auth', description: 'Cadastro, login e sessão' },
   { name: 'me', description: 'Usuário logado' },
   { name: 'workspaces', description: 'Espaços de trabalho' },
+  { name: 'members', description: 'Membros do espaço' },
   { name: 'people', description: 'Pessoas' },
   { name: 'accounts', description: 'Contas' },
   { name: 'categories', description: 'Categorias' },

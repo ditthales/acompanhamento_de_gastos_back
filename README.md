@@ -97,6 +97,10 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   `default_workspace_id` em `PATCH /v1/me` diz qual abre primeiro. `DELETE {ws}` arquiva, e daí em diante
   `withWorkspace` só aceita `GET`: o resto dá `409 WORKSPACE_ARCHIVED`, a menos que a rota declare
   `config.allowArchived`. Rota de escrita nova em `{ws}` documenta o `409`: um teste cobra.
+- **Membros** (BE-181): `{ws}/members` lista, muda o papel e remove, e qualquer um pode sair. Sempre sobra
+  um dono (`409 LAST_OWNER`): as mudanças de dono travam a linha do espaço e conferem de novo o papel de
+  quem pede. Remover apaga os acessos de agentes da pessoa e a ligação dela com `people`; o que ela lançou
+  fica. Rota de escrita nova em `{ws}/members` declara `config.demo`.
 - **Queda do banco** (BE-144): conexão que cai vira uma linha `warn` e o pool abre outra. Enquanto o
   banco está fora, as rotas respondem `500` e o `/health`, `503`.
 - **Conta de demonstração** (BE-193): recusa com `403 DEMO_ACCOUNT` o que muda a conta, e não os dados:
@@ -469,6 +473,11 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   de alguém ficava sem padrão. Arquivar vale para todos os membros e tira os agentes, que não leem espaço
   arquivado. Trocar o próprio nome só renomeia o "eu" dos espaços que a pessoa criou: com dois donos, "eu"
   continua sendo quem criou. Muda BE-012, BE-015, BE-016 e BE-020. Migração `042`.
+
+- **D-036 · Os membros entram no histórico (BE-181).** A D-033 deixava os membros de fora, quando não havia
+  como mudá-los. Agora entrar, mudar de papel e sair ficam registrados, com o nome da pessoa. Criar um
+  espaço não gera registro. Quem passa a `viewer` perde os acessos de agentes: ele não poderia mais vê-los
+  nem revogá-los. Muda BE-170. Migração `043`.
 
 ## Produção
 
