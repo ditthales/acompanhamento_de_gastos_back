@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { CycleBody, CycleSummaryBody } from '../../cycles/schemas.js';
-import { amount, isoDate, money } from './fields.js';
+import { amount, isoDate, Money, money } from './fields.js';
 
 /** O ciclo a que uma resposta se refere: o agente confere se é o que a pessoa pediu. */
 export const CycleOut = z.object({
@@ -27,8 +27,12 @@ export const cycleOut = (cycle: CycleBody): z.output<typeof CycleOut> => ({
 export const outlookFields = {
   projected_balance: amount(
     'O resultado do ciclo, o mesmo "Saldo projetado" da tela: use este para dizer se vai sobrar ou ' +
-      'faltar. Negativo: falta dinheiro. É o que falta receber menos o que falta pagar, já só com o ' +
-      'combinado com cada pessoa. O que já entrou ou saiu não está nele.',
+      'faltar. Negativo: falta dinheiro. É o saldo no banco, mais o que falta receber, menos o que ' +
+      'falta pagar, já só com o combinado com cada pessoa.',
+  ),
+  bank_balance: Money.nullable().describe(
+    'Quanto há no banco agora, já somado em `projected_balance`. `null`: a pessoa não informou, e o ' +
+      'projetado não conta o que já entrou ou saiu.',
   ),
   pending_income: amount('Falta receber. De quem combinou um valor, só o combinado.'),
   pending_expense: amount('Falta pagar, já com o reservado dos orçamentos.'),
@@ -40,6 +44,7 @@ export const outlookFields = {
 
 export const outlookOut = (summary: CycleSummaryBody) => ({
   projected_balance: money(summary.projected_balance_cents),
+  bank_balance: summary.bank_balance_cents === null ? null : money(summary.bank_balance_cents),
   pending_income: money(summary.pending_income_cents),
   pending_expense: money(summary.pending_expense_cents),
   deferred_income: money(summary.deferred_income_cents),

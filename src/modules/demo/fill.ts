@@ -6,6 +6,7 @@ import { putBudget, setBudgetClosed } from '../budgets/service.js';
 import { ListCategoriesQuery } from '../categories/schemas.js';
 import { listCategories } from '../categories/service.js';
 import { putAgreement } from '../cycles/agreement.js';
+import { putBankBalance } from '../cycles/bank-balance.js';
 import { CreateCycleBody } from '../cycles/schemas.js';
 import { createCycle, openCycle } from '../cycles/service.js';
 import { listCycleStatements, settleStatement } from '../cycles/statements.js';
@@ -33,6 +34,7 @@ import {
 } from '../transactions/service.js';
 import {
   ACCOUNTS,
+  BANK_BALANCE_CENTS,
   BUDGETS,
   ENTRIES,
   GOALS,
@@ -296,4 +298,5 @@ async function liveThrough(
   for (const b of BUDGETS.filter((b) => b.closedInCurrent)) {
     await setBudgetClosed(tx, ws, cycle.id, get(ids.categories, b.category), true);
   }
+  await putBankBalance(tx, ws, cycle.id, BANK_BALANCE_CENTS);
 }

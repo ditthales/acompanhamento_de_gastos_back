@@ -407,6 +407,18 @@ describe('ferramentas de leitura dos agentes (BE-164)', () => {
     return { agent, space, jan, feb, bia, send, ask, itemOfBia };
   };
 
+  it('o saldo no banco aparece e já está no projetado (BE-194)', async () => {
+    const { jan, send, ask } = await agreed();
+    const before = (await ask('resumo_do_ciclo')).summary.projected_balance.cents as number;
+    await send('PUT', `cycles/${jan.id}/bank-balance`, { balance_cents: 70_000 });
+    const expected = {
+      bank_balance: { cents: 70_000, text: 'R$ 700,00' },
+      projected_balance: { cents: before + 70_000 },
+    };
+    expect((await ask('resumo_do_ciclo')).summary).toMatchObject(expected);
+    expect((await ask('previsao_dos_ciclos')).cycles[0]).toMatchObject(expected);
+  });
+
   describe('ciclo com valor combinado (BE-187)', () => {
     it('o saldo projetado vem primeiro, e o adiado não parece recebido', async () => {
       const { agent, jan, bia, send, ask, itemOfBia } = await agreed();
@@ -425,6 +437,7 @@ describe('ferramentas de leitura dos agentes (BE-164)', () => {
         deferred_income: { cents: 200_000 },
         total_income: { cents: 600_000 },
         total_expense: { cents: 700_000 },
+        bank_balance: null,
       });
       expect(await itemOfBia()).toMatchObject({
         amount: { cents: 300_000 },

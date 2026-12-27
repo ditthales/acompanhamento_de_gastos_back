@@ -157,6 +157,9 @@ export const GOALS: {
 /** O Rafael já pagou uma parte do ciclo atual e combinou pagar menos do que deve (D-029). */
 export const RAFAEL_IN_CURRENT = { paid: 70000, paidOnDay: 13, agreed: 120000 };
 
+/** O que há no banco no ciclo atual (BE-194). */
+export const BANK_BALANCE_CENTS = 184000;
+
 export interface Entry {
   day: number;
   description: string;

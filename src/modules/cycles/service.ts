@@ -15,6 +15,7 @@ import { freezeBudgets } from '../budgets/repository.js';
 import { applyGoalPlans } from '../goals/plan.js';
 import { syncInstallments } from '../installments/sync.js';
 import { applyRecurring } from '../recurring/apply.js';
+import { carryBankBalance } from './bank-balance.js';
 import {
   carryIntoNew,
   carryOut,
@@ -102,8 +103,8 @@ export async function getCycle(
 }
 
 /**
- * `GET {ws}/cycles/{id}/summary` (BE-058): o Resumo do mês (falta receber, falta pagar, saldo
- * projetado e totais do checklist). Ciclo que não existe no workspace: `404`.
+ * `GET {ws}/cycles/{id}/summary` (BE-058): o Resumo do mês (saldo no banco, falta receber, falta pagar,
+ * saldo projetado e totais do checklist). Ciclo que não existe no workspace: `404`.
  */
 export async function getCycleSummary(
   tx: Tx,
@@ -418,6 +419,7 @@ async function carryForward(tx: Tx, workspaceId: string, from: CycleRow): Promis
  *    aporte de cada reserva ativa (BE-126).
  * 4. Os saldos das pessoas (BE-113) e os restos de fatura (BE-117) que estavam presos em ciclos
  *    fechados anteriores, inclusive os do ciclo que `close_current` acabou de fechar.
+ * 5. Aberto: o saldo no banco do último ciclo que fechou (BE-194).
  */
 export async function createCycle(
   tx: Tx,
@@ -465,6 +467,7 @@ export async function createCycle(
   const goals = await applyGoalPlans(tx, { wsId: workspaceId, cycleId: row.id });
   if (closed) await carryForward(tx, workspaceId, closed);
   await carryIntoNew(tx, workspaceId, row);
+  if (row.status === 'open') await carryBankBalance(tx, workspaceId, row.id, closed?.id);
 
   return {
     cycle: toCycle(row),
@@ -530,7 +533,8 @@ export async function updateCycle(
 /**
  * `POST {ws}/cycles/{id}/open` (BE-055): torna um ciclo `planned` o atual. Já `open`: devolve como
  * está. `closed`: `422 BUSINESS_RULE` (`use_reopen`). Outro aberto: `409 OPEN_CYCLE_EXISTS`, ou
- * fecha-o com `close_current`, e os saldos dele passam para o próximo não fechado (BE-113).
+ * fecha-o com `close_current`, e os saldos dele passam para o próximo não fechado (BE-113). O saldo no
+ * banco segue para o ciclo que abre (BE-194).
  */
 export async function openCycle(
   tx: Tx,
@@ -545,7 +549,9 @@ export async function openCycle(
   if (cycle.status === 'closed') throw businessRule('use_reopen');
   const closed = await closeOpenCycle(tx, workspaceId, input?.close_current ?? false);
   if (closed) await carryForward(tx, workspaceId, closed);
-  return toCycle(await openCycleRow(tx, workspaceId, cycleId));
+  const opened = await openCycleRow(tx, workspaceId, cycleId);
+  await carryBankBalance(tx, workspaceId, cycleId, closed?.id);
+  return toCycle(opened);
 }
 
 /**

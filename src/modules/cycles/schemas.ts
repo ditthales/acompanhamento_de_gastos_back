@@ -579,7 +579,14 @@ export const CycleSummary = z
     pending_expense_cents: cents(
       'Despesas ainda não pagas (faturas, contas, o que eu devo a pessoas e o reservado nos orçamentos).',
     ),
-    projected_balance_cents: cents('`pending_income_cents − pending_expense_cents`.'),
+    bank_balance_cents: cents(
+      'Saldo no banco: o informado, mais o que entrou e menos o que saiu desde então. `null` se não ' +
+        'foi informado. Não está nas receitas.',
+    ).nullable(),
+    projected_balance_cents: cents(
+      '`bank_balance_cents + pending_income_cents − pending_expense_cents`. Sem saldo no banco, só o ' +
+        'que falta receber menos o que falta pagar.',
+    ),
     total_income_cents: cents(
       'As receitas do ciclo, recebidas ou não. De quem combinou um valor, conta o que já pagou mais o ' +
         'que falta do combinado: o resto está em `deferred_income_cents`.',
@@ -597,14 +604,15 @@ export const CycleSummary = z
   .meta({
     id: 'CycleSummary',
     description:
-      'Resumo do mês: o que falta receber, o que falta pagar e o saldo projetado. Valores em ' +
-      'centavos; tudo 0 num ciclo vazio.',
+      'Resumo do mês: o que há no banco, o que falta receber, o que falta pagar e o saldo projetado. ' +
+      'Valores em centavos; num ciclo vazio, tudo 0 e o saldo no banco `null`.',
     examples: [
       {
         cycle_id: 'e4000000-0000-4000-8000-000000000001',
         pending_income_cents: 1250000,
         pending_expense_cents: 980000,
-        projected_balance_cents: 270000,
+        bank_balance_cents: 150000,
+        projected_balance_cents: 420000,
         total_income_cents: 1400000,
         total_expense_cents: 1210000,
         deferred_income_cents: 0,
@@ -616,6 +624,30 @@ export const CycleSummary = z
   });
 
 export type CycleSummaryBody = z.output<typeof CycleSummary>;
+
+/** Corpo de `PUT {ws}/cycles/{id}/bank-balance` (BE-194). */
+export const PutBankBalanceBody = z
+  .strictObject({
+    balance_cents: centsInput.describe('Quanto há no banco agora. Negativo: cheque especial.'),
+  })
+  .meta({
+    id: 'PutBankBalance',
+    description: 'Quanto há no banco agora.',
+    examples: [{ balance_cents: 150000 }],
+  });
+
+/** Corpo de `POST {ws}/cycles/{id}/bank-balance/adjust` (BE-194). */
+export const AdjustBankBalanceBody = z
+  .strictObject({
+    amount_cents: centsInput
+      .refine((value) => value !== 0, 'must not be 0')
+      .describe('Positivo soma no saldo; negativo tira.'),
+  })
+  .meta({
+    id: 'AdjustBankBalance',
+    description: 'Quanto somar ou tirar do saldo no banco.',
+    examples: [{ amount_cents: -5000 }, { amount_cents: 20000 }],
+  });
 
 /** Query de `GET {ws}/cycles/{id}/checklist` (BE-059). */
 export const ChecklistQuery = z.strictObject({
