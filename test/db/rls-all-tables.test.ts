@@ -15,9 +15,11 @@ async function protectedTables(): Promise<{ name: string; column: string }[]> {
   return rows;
 }
 
-/** O histórico só o owner lê, e ninguém grava (test/db/audit.test.ts). */
+/** O histórico (test/db/audit.test.ts) e os convites (test/modules/invitations.test.ts) só o owner lê. */
 const openToViewer = async () =>
-  (await protectedTables()).filter(({ name }) => name !== 'audit_log');
+  (await protectedTables()).filter(
+    ({ name }) => !['audit_log', 'workspace_invitations'].includes(name),
+  );
 
 describe('isolamento em todas as tabelas com RLS (BE-160)', () => {
   let ws: { id: string };

@@ -23,6 +23,8 @@ export const MESSAGES = {
   DUPLICATE_NAME: 'Já existe um registro com este nome.',
   DUPLICATE_CODE: 'Já existe uma categoria com este código.',
   EMAIL_TAKEN: 'Este e-mail já está cadastrado.',
+  ALREADY_MEMBER: 'Esta pessoa já tem esse acesso ao espaço.',
+  INVITATION_EMAIL_MISMATCH: 'Este convite é de outro e-mail. Entre com a conta convidada.',
   LAST_OWNER: 'Um espaço compartilhado ficaria sem dono. Passe a posse a outra pessoa antes.',
   OPEN_CYCLE_EXISTS: 'Já existe um ciclo aberto. Feche-o antes de abrir outro.',
   CYCLE_OVERLAP: 'As datas deste ciclo se sobrepõem às de outro ciclo.',

@@ -9,6 +9,13 @@ interface Content {
   action?: { label: string; url: string };
 }
 
+/** O que cada acesso permite, no convite (BE-182). */
+const INVITED_TO = {
+  editor: 'Você vai poder ver tudo e lançar.',
+  viewer: 'Você vai poder ver tudo, sem alterar.',
+  person: 'Você vai poder ver só o que há entre vocês dois: o que deve e o que já pagou.',
+};
+
 export const TEMPLATES = {
   /** Conferência do envio em produção (`send-test-email.sh`). */
   teste: (): Content => ({
@@ -56,6 +63,22 @@ export const TEMPLATES = {
       'Se não foi você, revogue o acesso na lista de agentes e troque a sua senha.',
     ],
     action: { label: 'Ver agentes com acesso', url: p.link },
+  }),
+
+  /** Convite para um espaço (BE-182). */
+  convite: (p: {
+    inviter: string;
+    workspace: string;
+    access: 'editor' | 'viewer' | 'person';
+    link: string;
+  }): Content => ({
+    subject: `${p.inviter} convidou você para o Tudo Acertado`,
+    paragraphs: [
+      `${p.inviter} convidou você para o espaço "${p.workspace}" no Tudo Acertado. ${INVITED_TO[p.access]}`,
+      'O link vale por 7 dias e só funciona com este e-mail. Quem ainda não tem conta cria uma por ele.',
+      'Se você não conhece essa pessoa, ignore este e-mail.',
+    ],
+    action: { label: 'Ver convite', url: p.link },
   }),
 
   /** Aviso depois de excluir a conta (BE-150). `until` já vem como dia/mês/ano. */

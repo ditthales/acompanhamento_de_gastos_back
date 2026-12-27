@@ -17,7 +17,9 @@ export const memberRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       config: { minRole: 'viewer' },
       schema: {
         summary: 'Listar membros',
-        description: 'Quem participa do espaço, o papel e desde quando. O e-mail só o owner vê.',
+        description:
+          'Quem participa do espaço, o papel e desde quando. Em `guests`, quem só vê o que deve ' +
+          '(convite `person`). O e-mail só o owner vê.',
         tags: ['members'],
         params: WsParams,
         response: { 200: MemberList, ...errorResponses(400, 401, 404, 429) },
@@ -53,7 +55,7 @@ export const memberRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       schema: {
         summary: 'Remover um membro ou sair do espaço',
         description:
-          'O owner remove qualquer um; os outros, só a si mesmos (`403 FORBIDDEN`). Vale na requisição ' +
+          'O owner remove qualquer um, de `items` ou de `guests`; os outros, só a si mesmos (`403 FORBIDDEN`). Vale na requisição ' +
           'seguinte. Revoga os acessos de agentes da pessoa no espaço e desfaz a ligação dela com o ' +
           'cadastro de pessoas. O que ela lançou fica. O único owner não sai: `409 LAST_OWNER`. Vale ' +
           'também em espaço arquivado. Na conta de demonstração, `403 DEMO_ACCOUNT`.',

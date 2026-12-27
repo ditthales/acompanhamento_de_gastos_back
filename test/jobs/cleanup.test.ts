@@ -39,6 +39,7 @@ const NOTHING = {
   oauth_requests: 0,
   oauth_codes: 0,
   signup_invites: 0,
+  workspace_invitations: 0,
   email_outbox: 0,
   transactions: 0,
   installment_plans: 0,
@@ -108,6 +109,26 @@ describe('limpeza diária (BE-151)', () => {
             [days, ana.id],
           ),
       ],
+      ...(['expires_at', 'accepted_at', 'revoked_at'] as const).map(
+        (column): [string, number, (days: number) => Promise<unknown>] => [
+          'workspace_invitations',
+          90,
+          (days) =>
+            asOwner(
+              `INSERT INTO workspace_invitations (workspace_id, email, access, token_hash, invited_by,
+                                                  expires_at, accepted_at, revoked_at)
+               VALUES ($1, 'x@exemplo.com', 'viewer', '\\x01', $2, now() - make_interval(days => $3),
+                       now() - make_interval(days => $4), now() - make_interval(days => $5))`,
+              [
+                ws.id,
+                ana.id,
+                column === 'expires_at' ? days : -7,
+                column === 'accepted_at' ? days : null,
+                column === 'revoked_at' ? days : null,
+              ],
+            ),
+        ],
+      ),
       ...(['expires_at', 'revoked_at'] as const).map(
         (column): [string, number, (days: number) => Promise<unknown>] => [
           'agent_grants',

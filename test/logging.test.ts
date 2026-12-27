@@ -153,6 +153,11 @@ describe('logs (BE-010)', () => {
 });
 
 describe('logUrl', () => {
+  it('tira o token do convite (BE-182)', () => {
+    expect(logUrl('/v1/invitations/segredo')).toBe('/v1/invitations/…');
+    expect(logUrl('/v1/workspaces/1/invitations/2')).toBe('/v1/workspaces/1/invitations/2');
+  });
+
   it('tira a query string: a busca traz a descrição do lançamento', () => {
     expect(logUrl('/v1/auth/login?x=1')).toBe('/v1/auth/login');
     expect(logUrl('/v1/workspaces/1/transactions?q=farmacia')).toBe(

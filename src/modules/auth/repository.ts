@@ -466,3 +466,16 @@ export async function restoreDeletedUser(tx: Tx, email: string): Promise<boolean
   await tx.query('UPDATE users SET deleted_at = NULL WHERE id = $1', [userId]);
   return true;
 }
+
+/** Convite para um espaço (BE-182), se ainda vale. */
+export async function findWorkspaceInvitation(tx: Tx, tokenHash: Buffer) {
+  const { rows } = await tx.query<{
+    inviter_name: string;
+    workspace_name: string;
+    email: string;
+    access: 'editor' | 'viewer' | 'person';
+    expires_at: Date;
+    has_account: boolean;
+  }>('SELECT * FROM find_invitation($1)', [tokenHash]);
+  return rows[0];
+}
