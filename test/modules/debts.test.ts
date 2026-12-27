@@ -36,6 +36,10 @@ interface OwnerCycle {
   carried_in_cents: number;
   carried_out_cents: number;
   balance_cents: number;
+  agreed_cents: number | null;
+  forecast_in_cents: number;
+  deferred_cents: number;
+  pending_cents: number;
 }
 
 describe('/v1/debts (BE-183)', () => {
@@ -121,8 +125,8 @@ describe('/v1/debts (BE-183)', () => {
     );
     await asOwnerUnguarded(
       `INSERT INTO person_cycle_agreements (workspace_id, person_id, cycle_id, amount_cents)
-       VALUES ($1, $2, $3, 11111)`,
-      [ws.id, person.id, dec.id],
+       VALUES ($1, $2, $3, 20000), ($1, $4, $3, 22222)`,
+      [ws.id, person.id, dec.id, leo.id],
     );
   };
 
@@ -175,6 +179,7 @@ describe('/v1/debts (BE-183)', () => {
           cycle_id: dec.id,
           label: 'dez-jan',
           balance_cents: owner.cycles[0]!.balance_cents,
+          pending_cents: owner.cycles[0]!.pending_cents,
         },
       },
     ]);
@@ -190,6 +195,10 @@ describe('/v1/debts (BE-183)', () => {
         carried_in_cents: theirs.carried_in_cents,
         carried_out_cents: theirs.carried_out_cents,
         balance_cents: theirs.balance_cents,
+        agreed_cents: theirs.agreed_cents,
+        forecast_in_cents: theirs.forecast_in_cents,
+        deferred_cents: theirs.deferred_cents,
+        pending_cents: theirs.pending_cents,
       });
       const counted = mine.items!.filter((i) => i.kind === 'payment' || !i.is_paid);
       expect(counted.reduce((sum, i) => sum + i.amount_cents, 0)).toBe(theirs.balance_cents);
@@ -219,7 +228,7 @@ describe('/v1/debts (BE-183)', () => {
       expect(res.statusCode).toBe(200);
       expect(res.body).not.toMatch(/SECRET/);
       // Valor total, a parte dos outros e do que ela pagou, o combinado e o acerto do Leo.
-      expect(res.body).not.toMatch(/777777|66666|888888|880000|11111|444\b/);
+      expect(res.body).not.toMatch(/777777|66666|888888|880000|22222|444\b/);
       expect(res.body).not.toContain(ws.id);
     }
     const keys = (value: object) => Object.keys(value).sort();
@@ -227,20 +236,29 @@ describe('/v1/debts (BE-183)', () => {
     expect(keys(list)).toEqual(['items']);
     const base = ['owner_name', 'person_id', 'total_balance_cents', 'workspace_name'];
     expect(keys(list.items[0]!)).toEqual(['current_cycle', ...base]);
-    expect(keys(list.items[0]!.current_cycle)).toEqual(['balance_cents', 'cycle_id', 'label']);
+    expect(keys(list.items[0]!.current_cycle)).toEqual([
+      'balance_cents',
+      'cycle_id',
+      'label',
+      'pending_cents',
+    ]);
     expect(keys(responses[1]!.json())).toEqual(['cycles', ...base]);
     const body = responses[2]!.json<Detail>();
     expect(keys(body)).toEqual(['cycles', 'items', ...base]);
     for (const cycle of body.cycles) {
       expect(keys(cycle)).toEqual([
+        'agreed_cents',
         'balance_cents',
         'carried_in_cents',
         'carried_out_cents',
         'cycle_id',
+        'deferred_cents',
+        'forecast_in_cents',
         'label',
         'owed_cents',
         'owed_to_me_cents',
         'paid_cents',
+        'pending_cents',
         'received_cents',
         'reference_month',
         'status',
@@ -257,6 +275,138 @@ describe('/v1/debts (BE-183)', () => {
         'occurred_on',
       ]);
     }
+  });
+
+  describe('valor combinado (BE-198)', () => {
+    let jan: { id: string };
+    let feb: { id: string };
+    const agree = (cycle: { id: string }, cents: number, who = person) =>
+      asOwnerUnguarded(
+        `INSERT INTO person_cycle_agreements (workspace_id, person_id, cycle_id, amount_cents)
+         VALUES ($1, $2, $3, $4)`,
+        [ws.id, who.id, cycle.id, cents],
+      );
+    const pay = (cents: number) =>
+      asOwnerUnguarded(
+        `INSERT INTO settlements (workspace_id, person_id, cycle_id, amount_cents, settled_on)
+         VALUES ($1, $2, $3, $4, '2026-12-20')`,
+        [ws.id, person.id, dec.id, cents],
+      );
+    const FIELDS = [
+      'balance_cents',
+      'agreed_cents',
+      'forecast_in_cents',
+      'deferred_cents',
+      'pending_cents',
+    ] as const;
+    /** Os cinco valores de cada ciclo, conferidos com o extrato do dono. */
+    const read = async () => {
+      const mine = (await detail()).json<{ total_balance_cents: number; cycles: OwnerCycle[] }>();
+      const owner = (
+        await get(`/v1/workspaces/${ws.id}/people/${person.id}/balances?include_zero=true`, ana)
+      ).json<{ total_balance_cents: number; cycles: OwnerCycle[] }>();
+      const pick = (cycles: OwnerCycle[]) =>
+        Object.fromEntries(cycles.map((c) => [c.cycle_id, FIELDS.map((f) => c[f])]));
+      expect(pick(mine.cycles)).toEqual(pick(owner.cycles));
+      expect(mine.total_balance_cents).toBe(owner.total_balance_cents);
+      const { items } = (await get('/v1/debts')).json<{
+        items: { current_cycle: { balance_cents: number; pending_cents: number } }[];
+      }>();
+      const open = mine.cycles.find((c) => c.cycle_id === dec.id)!;
+      expect(items[0]!.current_cycle).toMatchObject({
+        balance_cents: open.balance_cents,
+        pending_cents: open.pending_cents,
+      });
+      return { total: mine.total_balance_cents, ...pick(mine.cycles) };
+    };
+
+    beforeEach(async () => {
+      jan = await makeCycle(ws, {
+        start_date: '2027-01-05',
+        end_date: '2027-02-04',
+        status: 'planned',
+        label: 'jan-fev',
+      });
+      feb = await makeCycle(ws, {
+        start_date: '2027-02-05',
+        end_date: '2027-03-04',
+        status: 'planned',
+        label: 'fev-mar',
+      });
+      const trip = await makeTransaction(ws, { cycle: dec, description: 'Viagem' });
+      await share(trip, person, 500_000);
+    });
+
+    it('o combinado conta no ciclo, e o resto aparece no próximo, mesmo sem nada dela lá', async () => {
+      await agree(dec, 150_000);
+      expect(await read()).toEqual({
+        total: 500_000,
+        [dec.id]: [500_000, 150_000, 0, 350_000, 150_000],
+        [jan.id]: [0, null, 350_000, 0, 350_000],
+      });
+      const planned = await detail(`?cycle_id=${jan.id}`);
+      expect(planned.statusCode).toBe(200);
+      expect(planned.json<Detail>().items).toEqual([]);
+    });
+
+    it('dois seguidos: o resto segue adiante', async () => {
+      await agree(dec, 150_000);
+      await agree(jan, 150_000);
+      expect(await read()).toMatchObject({
+        [jan.id]: [0, 150_000, 350_000, 200_000, 150_000],
+        [feb.id]: [0, null, 200_000, 0, 200_000],
+      });
+    });
+
+    it('pago em parte, pago inteiro e combinado maior que o saldo', async () => {
+      await agree(dec, 150_000);
+      await pay(50_000);
+      expect(await read()).toMatchObject({
+        total: 450_000,
+        [dec.id]: [450_000, 150_000, 0, 350_000, 100_000],
+      });
+      await pay(100_000);
+      expect(await read()).toMatchObject({
+        total: 350_000,
+        [dec.id]: [350_000, 150_000, 0, 350_000, 0],
+      });
+      await asOwnerUnguarded(
+        'UPDATE person_cycle_agreements SET amount_cents = 900000 WHERE person_id = $1',
+        [person.id],
+      );
+      const after = await read();
+      expect(after).toMatchObject({ [dec.id]: [350_000, 900_000, 0, 0, 350_000] });
+      expect(after).not.toHaveProperty(jan.id);
+    });
+
+    it('quando o dono é quem deve, o combinado não muda nada; ciclo fechado não adia', async () => {
+      await agree(dec, 150_000);
+      await pay(530_000);
+      expect(await read()).toMatchObject({ [dec.id]: [-30_000, 150_000, 0, 0, -30_000] });
+
+      const old = await makeTransaction(ws, { cycle: nov, description: 'Óculos' });
+      await share(old, person, 7_000);
+      await agree(nov, 2_000);
+      expect(await read()).toMatchObject({ [nov.id]: [7_000, 2_000, 0, 0, 2_000] });
+    });
+
+    it('duas pessoas no mesmo espaço: cada uma só vê o seu', async () => {
+      const bia = await makeRegisteredUser();
+      const hers = await makePerson(ws, { name: 'Bia' });
+      await link(hers.id, bia);
+      const dinner = await makeTransaction(ws, { cycle: dec, description: 'Jantar' });
+      await share(dinner, hers, 40_000);
+      await agree(dec, 150_000);
+      await agree(dec, 33_333, hers);
+      expect((await detail()).body).not.toContain('33333');
+      const res = await get(`/v1/debts/${hers.id}`, bia);
+      expect(res.json<Detail>().cycles.find((c) => c.cycle_id === dec.id)).toMatchObject({
+        agreed_cents: 33_333,
+        deferred_cents: 6_667,
+      });
+      expect(res.body).not.toContain('150000');
+      expect((await get(`/v1/debts/${person.id}`, bia)).statusCode).toBe(404);
+    });
   });
 
   it('em todas as rotas de {ws}: 404 WORKSPACE_NOT_FOUND', async () => {

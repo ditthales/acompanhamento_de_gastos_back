@@ -22,6 +22,7 @@ export async function getDebts(tx: Tx): Promise<{ items: DebtBody[] }> {
             cycle_id: row.current_cycle_id,
             label: row.current_cycle_label!,
             balance_cents: row.current_balance_cents!,
+            pending_cents: row.current_pending_cents!,
           }
         : null,
     })),
