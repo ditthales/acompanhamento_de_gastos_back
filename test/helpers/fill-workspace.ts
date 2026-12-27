@@ -125,6 +125,10 @@ export async function fillWorkspace(ws: { id: string }) {
             ($1, $2, 'spend', -8000, '2027-01-10', 'Almoço')`,
     [...w, prepaid.rows[0]!.id],
   );
+  await asOwner(
+    'INSERT INTO prepaid_card_shares (workspace_id, card_id, person_id) VALUES ($1, $2, $3)',
+    [...w, prepaid.rows[0]!.id, bia.id],
+  );
   await asOwnerUnguarded(
     `INSERT INTO account_statements (workspace_id, account_id, cycle_id, closing_date, due_date)
      VALUES ($1, $2, $3, '2027-01-20', '2027-01-28') ON CONFLICT DO NOTHING`,

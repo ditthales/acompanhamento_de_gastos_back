@@ -5,6 +5,7 @@
 import { z } from 'zod';
 import { date, month, uuid } from '../../lib/schemas.js';
 import { CycleStatus } from '../cycles/schemas.js';
+import { MovementKindSchema } from '../prepaid/schemas.js';
 
 const int = z.number().int();
 
@@ -176,3 +177,81 @@ export const DebtDetail = z
     ],
   });
 export type DebtDetailBody = z.output<typeof DebtDetail>;
+
+export const SharedCardParams = DebtParams.extend({ cardId: uuid });
+
+const SHARED_CARD = {
+  id: '93000000-0000-4000-8000-000000000001',
+  name: 'Refeição',
+  color: '#6AA84F',
+  balance_cents: 42000,
+  next_topup_on: '2027-01-01',
+  overdue_topup_on: null,
+  per_day_cents: 8400,
+  show_movements: false,
+};
+
+/** Resposta de `GET /v1/debts/{personId}/prepaid-cards` (BE-205). */
+export const SharedPrepaidCardList = z
+  .strictObject({
+    items: z
+      .array(
+        z.strictObject({
+          id: uuid,
+          name: z.string(),
+          color: z.string().nullable(),
+          balance_cents: int.describe('Saldo de hoje. Pode ser negativo.'),
+          next_topup_on: date.nullable().describe('Próxima recarga prevista.'),
+          overdue_topup_on: date
+            .nullable()
+            .describe('A recarga que já devia ter caído e não foi registrada.'),
+          per_day_cents: int
+            .nullable()
+            .describe('Quanto dá por dia até a véspera da próxima recarga.'),
+          show_movements: z.boolean().describe('Se você também vê cada gasto e recarga.'),
+        }),
+      )
+      .describe('Por nome. Não entram em nenhum saldo de "O que devo".'),
+  })
+  .meta({
+    id: 'SharedPrepaidCardList',
+    description: 'Cartões pré-pagos que o dono do espaço compartilhou com você.',
+    examples: [{ items: [SHARED_CARD] }],
+  });
+export type SharedCardListBody = z.output<typeof SharedPrepaidCardList>;
+
+/** Resposta de `GET /v1/debts/{personId}/prepaid-cards/{cardId}/movements` (BE-205). */
+export const SharedPrepaidMovementList = z
+  .strictObject({
+    items: z
+      .array(
+        z.strictObject({
+          id: uuid,
+          kind: MovementKindSchema,
+          amount_cents: int.describe('Com sinal: positivo entra, negativo sai.'),
+          occurred_on: date,
+          description: z.string().nullable(),
+        }),
+      )
+      .describe('Do mais recente para o mais antigo.'),
+    next_cursor: z.string().nullable().describe('Cursor da próxima página; `null` na última.'),
+  })
+  .meta({
+    id: 'SharedPrepaidMovementList',
+    description: 'Uma página dos movimentos de um cartão compartilhado com você.',
+    examples: [
+      {
+        items: [
+          {
+            id: '94000000-0000-4000-8000-000000000001',
+            kind: 'spend',
+            amount_cents: -8000,
+            occurred_on: '2026-12-27',
+            description: 'Padaria',
+          },
+        ],
+        next_cursor: null,
+      },
+    ],
+  });
+export type SharedMovementListBody = z.output<typeof SharedPrepaidMovementList>;

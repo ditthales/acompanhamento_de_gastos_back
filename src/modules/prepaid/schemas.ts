@@ -1,6 +1,14 @@
 // Schemas Zod de entrada e saída: fonte única para validação, tipos e OpenAPI.
 import { z } from 'zod';
-import { boolQuery, cents, color, date, positiveCents, uuid } from '../../lib/schemas.js';
+import {
+  boolQuery,
+  cents,
+  color,
+  date,
+  positiveCents,
+  uuid,
+  WsIdParams,
+} from '../../lib/schemas.js';
 
 const int = z.number().int();
 
@@ -146,17 +154,19 @@ const movementExample = {
   created_at: '2026-12-27T15:00:00Z',
 };
 
+export const MovementKindSchema = z
+  .enum(['opening', 'topup', 'spend', 'adjustment'])
+  .describe(
+    '`opening`: saldo de quando o cartão foi criado. `topup`: recarga. `spend`: gasto. ' +
+      '`adjustment`: diferença encontrada numa conferência do saldo, que pode ser 0.',
+  );
+
 /** O que entrou ou saiu de um cartão pré-pago (BE-204). */
 export const PrepaidMovement = z
   .object({
     id: uuid,
     card_id: uuid,
-    kind: z
-      .enum(['opening', 'topup', 'spend', 'adjustment'])
-      .describe(
-        '`opening`: saldo de quando o cartão foi criado. `topup`: recarga. `spend`: gasto. ' +
-          '`adjustment`: diferença encontrada numa conferência do saldo, que pode ser 0.',
-      ),
+    kind: MovementKindSchema,
     amount_cents: int.describe('Com sinal: positivo entra, negativo sai.'),
     occurred_on: date,
     description: z.string().nullable(),
@@ -261,3 +271,53 @@ export const PrepaidMovementList = z
   });
 
 export type MovementListBody = z.output<typeof PrepaidMovementList>;
+
+export const PrepaidShareParams = WsIdParams.extend({ personId: uuid });
+
+/** Uma pessoa ligada a um usuário, e se ela vê o cartão (BE-205). */
+export const PrepaidCardShare = z
+  .object({
+    person_id: uuid,
+    name: z.string(),
+    shared: z.boolean().describe('Se ela vê o cartão junto de "O que devo".'),
+    show_movements: z
+      .boolean()
+      .describe('Se ela vê também cada gasto e recarga. `false` sem compartilhamento.'),
+  })
+  .meta({
+    id: 'PrepaidCardShare',
+    description: 'O acesso de uma pessoa a um cartão pré-pago.',
+    examples: [
+      {
+        person_id: 'a1000000-0000-4000-8000-000000000003',
+        name: 'Bia',
+        shared: true,
+        show_movements: false,
+      },
+    ],
+  });
+
+export type CardShareBody = z.output<typeof PrepaidCardShare>;
+
+export const PrepaidCardShareList = z
+  .object({
+    items: z
+      .array(PrepaidCardShare)
+      .describe('Todas as pessoas ligadas a um usuário, por nome. Vazia: convide alguém antes.'),
+  })
+  .meta({ id: 'PrepaidCardShareList', description: 'Quem pode ver o cartão, e quem vê.' });
+
+export type CardShareListBody = z.output<typeof PrepaidCardShareList>;
+
+export const PutPrepaidShareBody = z
+  .strictObject({
+    show_movements: z
+      .boolean({ error: () => 'must be a boolean' })
+      .default(false)
+      .describe('`true` mostra também data, tipo, descrição e valor de cada movimento.'),
+  })
+  .meta({
+    id: 'PutPrepaidShare',
+    description: 'O que a pessoa vê do cartão.',
+    examples: [{ show_movements: false }],
+  });
