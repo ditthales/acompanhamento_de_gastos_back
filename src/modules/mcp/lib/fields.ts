@@ -56,7 +56,7 @@ export const pageFields = {
     .describe('Há mais itens: chame de novo com este `cursor`. `null`: acabou.'),
 };
 
-const invalidCursor = () =>
+export const invalidCursor = () =>
   new ApiError(
     400,
     'VALIDATION_ERROR',

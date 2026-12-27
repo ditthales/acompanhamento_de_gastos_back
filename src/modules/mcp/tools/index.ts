@@ -3,6 +3,7 @@ import { acertos } from './acertos.js';
 import { buscarLancamentos } from './buscar-lancamentos.js';
 import { faturas } from './faturas.js';
 import { gastosPorCategoria } from './gastos-por-categoria.js';
+import { historicoDeAlteracoes } from './historico-de-alteracoes.js';
 import { listarCadastros } from './listar-cadastros.js';
 import { listarCiclos } from './listar-ciclos.js';
 import { orcamentos } from './orcamentos.js';
@@ -30,6 +31,7 @@ export const TOOLS: readonly Tool[] = [
   acertos,
   reservas,
   prePagos,
+  historicoDeAlteracoes,
   listarCiclos,
   listarCadastros,
 ];

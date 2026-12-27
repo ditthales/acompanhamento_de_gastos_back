@@ -186,5 +186,10 @@
     "pergunta": "Se eu comprar no Cartão Roxo no dia 29/12/2026, em que mês eu pago?",
     "ferramentas": ["faturas"],
     "resposta": ["fevereiro", "fev-27"]
+  },
+  {
+    "pergunta": "O que eu mudei por último no app?",
+    "ferramentas": ["historico_de_alteracoes"],
+    "resposta": ["vale-refeição"]
   }
 ]
