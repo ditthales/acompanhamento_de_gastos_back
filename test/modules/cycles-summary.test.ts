@@ -88,6 +88,7 @@ describe('GET {ws}/cycles/{id}/summary (BE-058)', () => {
       cycle_id: jan.id,
       pending_income_cents: 0,
       pending_expense_cents: 0,
+      bank_balance_cents: null,
       projected_balance_cents: 0,
       total_income_cents: 0,
       total_expense_cents: 0,
@@ -108,6 +109,7 @@ describe('GET {ws}/cycles/{id}/summary (BE-058)', () => {
       cycle_id: dec.id,
       pending_income_cents: 900000,
       pending_expense_cents: 41235,
+      bank_balance_cents: null,
       projected_balance_cents: 858765,
       total_income_cents: 900000,
       total_expense_cents: 106235,
@@ -128,6 +130,7 @@ describe('GET {ws}/cycles/{id}/summary (BE-058)', () => {
     expect(before.pending_expense_cents - after.pending_expense_cents).toBe(41235);
     expect(after).toMatchObject({
       pending_expense_cents: 0,
+      bank_balance_cents: null,
       projected_balance_cents: 900000,
       total_expense_cents: 106235,
       budget_reserved_cents: 0,
