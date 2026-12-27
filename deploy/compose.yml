@@ -61,6 +61,8 @@ services:
       MAIL_FROM: Tudo Acertado <nao-responda@tudoacertado.com.br>
       APP_URL: https://app.tudoacertado.com.br
       API_URL: https://api.tudoacertado.com.br
+      # Domínio das chaves de acesso (BE-203). Nunca mude: todas deixariam de valer.
+      WEBAUTHN_RP_ID: tudoacertado.com.br
       # Criadas pelo setup-push.sh. Sem elas, as notificações ficam desligadas (BE-200).
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}

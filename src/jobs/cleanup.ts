@@ -47,6 +47,7 @@ const TARGETS: Target[] = [
   rows('agent_tokens', `expires_at <= now() - interval '1 day'`),
   rows('oauth_requests', `expires_at <= now() - interval '1 day'`),
   rows('oauth_codes', `expires_at <= now() - interval '1 day'`),
+  rows('passkey_challenges', `expires_at <= now() - interval '1 day'`),
   rows('signup_invites', `least(expires_at, used_at) <= now() - interval '90 days'`),
   rows(
     'workspace_invitations',

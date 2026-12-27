@@ -293,6 +293,18 @@ const expectedColumns: Record<string, string[]> = {
     'show_details',
     'updated_at',
   ],
+  passkeys: [
+    'id',
+    'user_id',
+    'credential_id',
+    'public_key',
+    'sign_count',
+    'transports',
+    'name',
+    'created_at',
+    'last_used_at',
+  ],
+  passkey_challenges: ['id', 'challenge_hash', 'user_id', 'expires_at'],
   due_reminders_sent: ['user_id', 'workspace_id', 'local_date', 'created_at'],
   email_outbox: [
     'id',

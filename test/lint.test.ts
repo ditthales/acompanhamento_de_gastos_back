@@ -79,6 +79,9 @@ describe('regra de lint das tabelas de agentes, sem RLS (BE-162, BE-165)', () =>
     expect(await errors('src/modules/auth/repository.ts', push)).toBe(1);
     expect(await errors('src/modules/oauth/repository.ts', push)).toBe(1);
     expect(await errors('src/modules/push/repository.ts', push)).toBe(0);
+    const passkeys = `export const a = 'SELECT 1 FROM passkeys';\n`;
+    expect(await errors('src/modules/auth/repository.ts', passkeys)).toBe(1);
+    expect(await errors('src/modules/passkeys/repository.ts', passkeys)).toBe(0);
     expect(await errors('src/modules/oauth/service.ts', `export const a = '${sql}';\n`)).toBe(1);
   });
 });

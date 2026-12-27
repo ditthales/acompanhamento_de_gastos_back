@@ -38,6 +38,7 @@ const NOTHING = {
   agent_tokens: 0,
   oauth_requests: 0,
   oauth_codes: 0,
+  passkey_challenges: 0,
   signup_invites: 0,
   workspace_invitations: 0,
   email_outbox: 0,
@@ -211,6 +212,16 @@ describe('limpeza diária (BE-151)', () => {
             ),
         ],
       ),
+      [
+        'passkey_challenges',
+        1,
+        (days) =>
+          asOwner(
+            `INSERT INTO passkey_challenges (challenge_hash, expires_at)
+             VALUES (sha256('x'), now() - make_interval(days => $1))`,
+            [days],
+          ),
+      ],
       [
         'due_reminders_sent',
         30,

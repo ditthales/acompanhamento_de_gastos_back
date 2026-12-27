@@ -12,6 +12,7 @@ export const MESSAGES = {
   INVALID_CREDENTIALS: 'E-mail ou senha incorretos.',
   INVALID_REFRESH_TOKEN: 'Sessão inválida. Entre novamente.',
   INVALID_TOKEN: 'Este link não vale mais. Peça outro.',
+  INVALID_PASSKEY: 'Não foi possível confirmar a chave de acesso.',
   FORBIDDEN: 'Você não tem permissão para fazer isso.',
   DEMO_ACCOUNT: 'Isso não está disponível na conta de demonstração.',
   REGISTRATION_NOT_ALLOWED: 'O cadastro é só por convite, e este não vale.',

@@ -2,7 +2,7 @@
 import { withUserTx, type Tx } from '../../db/tx.js';
 import { ApiError } from '../../lib/errors.js';
 import { hashPassword, verifyPassword } from '../../lib/password.js';
-import type { LoginLockout } from '../auth/lockout.js';
+import { checkCurrentPassword, type PasswordLockout } from '../auth/current-password.js';
 import {
   DELETION_GRACE_DAYS,
   findPasswordHash,
@@ -101,25 +101,17 @@ export async function updateMe(
  * - Espaço com outros membros e nenhum outro dono → `409 LAST_OWNER`, e nada muda.
  */
 export async function deleteMe(
-  lockout: Pick<LoginLockout, 'assertNotLocked' | 'registerFailure' | 'registerSuccess'>,
+  lockout: PasswordLockout,
   userId: string,
   password: string,
 ): Promise<void> {
-  const { email, stored } = await withUserTx(userId, async (tx) => ({
-    email: (await findCurrentUser(tx))!.email,
-    stored: await findPasswordHash(tx, userId),
-  }));
-  lockout.assertNotLocked(email);
-  const ok = stored !== undefined && (await verifyPassword(stored, password));
-  lockout.assertNotLocked(email);
-  if (!ok) {
-    lockout.registerFailure(email);
-    throw new ApiError(401, 'INVALID_CREDENTIALS');
-  }
-  lockout.registerSuccess(email);
+  const {
+    user: { email },
+    hash,
+  } = await checkCurrentPassword(lockout, userId, password);
 
   await withUserTx(userId, async (tx) => {
-    if (!(await lockVerifiedCredential(tx, userId, stored))) {
+    if (!(await lockVerifiedCredential(tx, userId, hash))) {
       throw new ApiError(401, 'INVALID_CREDENTIALS');
     }
     const owned = await lockSoleOwnedWorkspaces(tx);
