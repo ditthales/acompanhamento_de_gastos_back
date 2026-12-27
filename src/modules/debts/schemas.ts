@@ -17,6 +17,10 @@ const debtFields = {
   ),
 };
 
+const pending = int.describe(
+  'O que se espera que você pague no ciclo, com o que veio previsto e o combinado. Negativo: devem a você.',
+);
+
 const DEBT = {
   person_id: 'a1000000-0000-4000-8000-000000000003',
   owner_name: 'Ana',
@@ -28,7 +32,12 @@ const Debt = z
   .strictObject({
     ...debtFields,
     current_cycle: z
-      .strictObject({ cycle_id: uuid, label: z.string(), balance_cents: int })
+      .strictObject({
+        cycle_id: uuid,
+        label: z.string(),
+        balance_cents: int,
+        pending_cents: pending,
+      })
       .nullable()
       .describe('O ciclo aberto, com o saldo só dele. `null` se não há ciclo aberto.'),
   })
@@ -49,6 +58,7 @@ export const DebtList = z
               cycle_id: 'e4000000-0000-4000-8000-000000000001',
               label: 'dez-26-jan-27',
               balance_cents: 90000,
+              pending_cents: 40000,
             },
           },
         ],
@@ -75,6 +85,17 @@ const DebtCycle = z.strictObject({
   balance_cents: int.describe(
     '`owed − owed_to_me − paid + received + carried_in − carried_out`. Positivo: você deve.',
   ),
+  agreed_cents: int
+    .nullable()
+    .describe('Quanto você combinou pagar no ciclo; `null` sem combinado.'),
+  forecast_in_cents: int.describe(
+    'Previsto do ciclo anterior ainda não fechado: o que passou do combinado lá. Não está em ' +
+      '`balance_cents`, porque ainda pode mudar.',
+  ),
+  deferred_cents: int.describe(
+    'O que passa do combinado e fica previsto para o próximo ciclo; 0 sem combinado.',
+  ),
+  pending_cents: pending,
 });
 export type DebtCycleBody = z.output<typeof DebtCycle>;
 
@@ -108,7 +129,11 @@ export type DebtItemBody = z.output<typeof DebtItem>;
 export const DebtDetail = z
   .strictObject({
     ...debtFields,
-    cycles: z.array(DebtCycle).describe('Os ciclos com algo seu, do mais recente ao mais antigo.'),
+    cycles: z
+      .array(DebtCycle)
+      .describe(
+        'Os ciclos com algo seu, ou com o que passou do combinado antes, do mais recente ao mais antigo.',
+      ),
     items: z.array(DebtItem).optional().describe('Só com `cycle_id`, por data.'),
   })
   .meta({
@@ -130,6 +155,10 @@ export const DebtDetail = z
             carried_in_cents: 50000,
             carried_out_cents: 0,
             balance_cents: 140000,
+            agreed_cents: 60000,
+            forecast_in_cents: 0,
+            deferred_cents: 100000,
+            pending_cents: 40000,
           },
         ],
         items: [

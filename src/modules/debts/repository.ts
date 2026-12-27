@@ -1,6 +1,6 @@
 // Só SQL. Funções pequenas, nomeadas pelo que fazem.
 //
-// Só as funções `my_debt*` do banco (migração 045), que escolhem as colunas permitidas (BE-183). Nenhuma
+// Só as funções `my_debt*` do banco (migrações 045 e 051), que escolhem as colunas permitidas (BE-183). Nenhuma
 // consulta direta às tabelas do espaço: a pessoa não é membro dele.
 import type { Tx } from '../../db/tx.js';
 import type { IsoDate } from '../../lib/dates.js';
@@ -14,6 +14,7 @@ export interface DebtRow {
   current_cycle_id: string | null;
   current_cycle_label: string | null;
   current_balance_cents: number | null;
+  current_pending_cents: number | null;
 }
 
 /** Os cadastros ligados ao usuário da transação. */
@@ -23,7 +24,7 @@ export async function listMyDebts(tx: Tx): Promise<DebtRow[]> {
 
 export async function listMyDebtCycles(tx: Tx, personId: string): Promise<DebtCycleBody[]> {
   const { rows } = await tx.query<DebtCycleBody & { reference_month: IsoDate }>(
-    'SELECT * FROM my_debt_cycles($1)',
+    'SELECT * FROM my_debt_cycle_balances($1)',
     [personId],
   );
   return rows;

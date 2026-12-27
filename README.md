@@ -109,8 +109,8 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
 - **O que eu devo** (BE-183, D-038): `GET /v1/debts` e `/v1/debts/{personId}` mostram a quem está ligado a
   um cadastro a própria conta, com o sinal dela. Só chamam as funções `my_debt*` do banco
   (`SECURITY DEFINER`, filtradas por `linked_user_id`). **Nunca** saem: valor total da compra, parte dos
-  outros, conta, categoria, notas, combinado (nem a previsão, que o revela), outros lançamentos e outras
-  pessoas. Um teste fixa o conjunto exato de campos: campo novo só depois de conferir esta lista.
+  outros, conta, categoria, notas, outros lançamentos e outras pessoas. O combinado da própria pessoa e o
+  que passa por causa dele aparecem (BE-198, D-047). Um teste fixa o conjunto exato de campos: campo novo só depois de conferir esta lista.
 - **Queda do banco** (BE-144): conexão que cai vira uma linha `warn` e o pool abre outra. Enquanto o
   banco está fora, as rotas respondem `500` e o `/health`, `503`.
 - **Conta de demonstração** (BE-193): recusa com `403 DEMO_ACCOUNT` o que muda a conta, e não os dados:
@@ -555,6 +555,14 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   errado só mudam se o usuário escolher, e reabrir não as traz de volta. Os recálculos não mexem em fatura
   fechada, e um cartão com uma delas num ciclo não fechado não troca de tipo. Muda BE-033, BE-054, BE-059,
   BE-061, BE-155, BE-157 e BE-191. Migração `050`. Código: `src/modules/cycles/statement-close.ts`.
+
+- **D-047 · A pessoa ligada vê o próprio combinado (BE-198).** A D-038 escondia o combinado e a previsão, e
+  "O que devo" mostrava a dívida inteira no ciclo enquanto o extrato do dono mostra o combinado. O combinado é
+  um acordo entre os dois, então ela vê o seu, o que passa para o próximo ciclo e o que chegou do anterior, com
+  os números de `person_cycle_expected`. O saldo real e o total não mudam. O resto do que a D-038 esconde
+  continua escondido, e o combinado de outra pessoa também. Um ciclo só com previsão entra na lista. A função
+  nova, `my_debt_cycle_balances`, tem outro nome para a API anterior continuar lendo `my_debt_cycles` durante o
+  deploy; a antiga pode sair numa migração futura. A D-046 é do frontend. Migração `051`.
 
 ## Produção
 
