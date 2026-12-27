@@ -185,7 +185,7 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   ```
 
   As ferramentas (BE-164) respondem perguntas de finanças, não espelham as rotas: `resumo_do_ciclo`, `vencimentos`,
-  `previsao_dos_ciclos`, `buscar_lancamentos`, `gastos_por_categoria`, `orcamentos`, `recorrentes`,
+  `previsao_dos_ciclos`, `buscar_lancamentos`, `gastos_por_categoria`, `faturas`, `orcamentos`, `recorrentes`,
   `parcelamentos`, `saldos_de_pessoas`, `acertos`, `reservas`, `pre_pagos`, `listar_ciclos` e
   `listar_cadastros`.
   Aceitam nomes sem acento (`lib/resolve.ts`), devolvem valores em centavos e formatados, até 50 itens
@@ -197,7 +197,8 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   "eu" trazem `point_of_view` com o nome dela (BE-207), e toda ferramenta nova diz em `usesPointOfView` se é
   uma delas. `vencimentos` junta todos os ciclos não fechados, sobre a mesma conta de `{ws}/due-items`, e
   mostra sempre as receitas (BE-208). Num ciclo só, `gastos_por_categoria` traz em `reconciliation` por que
-  o total dela não é o do resumo (BE-209). `previsao_dos_ciclos` traz o mesmo saldo do ciclo
+  o total dela não é o do resumo (BE-209). `faturas` traz as datas de cada ciclo, que podem não ser as do
+  cadastro, e em que fatura cai uma compra (BE-210). `previsao_dos_ciclos` traz o mesmo saldo do ciclo
   aberto e dos próximos (BE-188). Ferramenta nova: um arquivo em `tools/` e uma linha em
   `tools/index.ts`. Depois de mudar nome ou descrição, `npm run mcp:eval` faz as perguntas de
   `evals/perguntas.json` a um modelo pelo Claude Code, contra a API local, e confere a ferramenta
