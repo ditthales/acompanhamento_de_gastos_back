@@ -12,10 +12,12 @@ import { recorrentes } from './recorrentes.js';
 import { reservas } from './reservas.js';
 import { resumoDoCiclo } from './resumo-do-ciclo.js';
 import { saldosDePessoas } from './saldos-de-pessoas.js';
+import { vencimentos } from './vencimentos.js';
 
 /** Todas as ferramentas, na ordem em que o agente as vê. */
 export const TOOLS: readonly Tool[] = [
   resumoDoCiclo,
+  vencimentos,
   previsaoDosCiclos,
   buscarLancamentos,
   gastosPorCategoria,

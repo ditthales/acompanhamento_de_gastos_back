@@ -1,6 +1,7 @@
 import type { Client } from '@modelcontextprotocol/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { App } from '../../src/app.js';
+import { addDays } from '../../src/lib/dates.js';
 import { TOOLS } from '../../src/modules/mcp/tools/index.js';
 import { buildTestApp, login } from '../helpers/app.js';
 import { asOwner, asOwnerUnguarded, resetDb } from '../helpers/db.js';
@@ -419,6 +420,90 @@ describe('ferramentas de leitura dos agentes (BE-164)', () => {
     };
     expect((await ask('resumo_do_ciclo')).summary).toMatchObject(expected);
     expect((await ask('previsao_dos_ciclos')).cycles[0]).toMatchObject(expected);
+  });
+
+  it('vencimentos: todos os ciclos não fechados, como em {ws}/due-items (BE-208)', async () => {
+    const { agent, space, send, ask } = await openSpace('Vencimentos');
+    const { today } = await send('GET', 'due-items');
+    const day = (n: number) => addDays(today, n);
+    const cycle = (label: string, start: number, status: 'closed' | 'open' | 'planned') =>
+      makeCycle(space, { label, start_date: day(start), end_date: day(start + 29), status });
+    const past = await cycle('passado', -45, 'open');
+    const now = await cycle('atual', -15, 'planned');
+    const next = await cycle('seguinte', 15, 'planned');
+    const bill = async (
+      where: typeof now,
+      description: string,
+      amount_cents: number,
+      due: number,
+      type: 'income' | 'expense' = 'expense',
+    ) => {
+      const { id } = await makeTransaction(space, {
+        cycle: where,
+        description,
+        amount_cents,
+        type,
+      });
+      await asOwner('UPDATE transactions SET due_date = $2 WHERE id = $1', [id, day(due)]);
+    };
+    await bill(past, 'Esquecida', 7_000, -20);
+    await bill(now, 'Internet', 10_000, -3);
+    await bill(now, 'Luz', 5_000, 0);
+    await bill(next, 'Aluguel', 180_000, 6);
+    await bill(next, 'Salário', 500_000, 7, 'income');
+    await bill(next, 'Longe', 1_000, 8);
+    await asOwnerUnguarded(`UPDATE cycles SET status = 'closed' WHERE id = $1`, [past.id]);
+    await asOwnerUnguarded(`UPDATE cycles SET status = 'open' WHERE id = $1`, [now.id]);
+
+    const card = await makeAccount(space, { name: 'Azul', kind: 'credit_card' });
+    await makeTransaction(space, { cycle: now, account_id: card.id, amount_cents: 50_000 });
+    const { rows } = await asOwner<{ id: string }>(
+      `INSERT INTO account_statements (workspace_id, cycle_id, account_id, due_date)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (cycle_id, account_id) DO UPDATE SET due_date = $4 RETURNING id`,
+      [space.id, now.id, card.id, day(1)],
+    );
+    await send('POST', `statements/${rows[0]!.id}/settle`, { settled_amount_cents: 30_000 });
+
+    const got = await ask('vencimentos');
+    const api = await send('GET', `due-items?until=${day(7)}`);
+    expect(got).toMatchObject({
+      today,
+      until: day(7),
+      overdue_count: api.overdue_count,
+      today_count: api.today_count,
+      total_pending_expense: { cents: 215_000 },
+      total_pending_income: { cents: 500_000 },
+      total_items: 5,
+    });
+    expect(got.items.map((i: Json) => [i.user_text.label, i.pending.cents, i.due_date])).toEqual(
+      api.items.map((i: Json) => [i.label, i.pending_cents, i.due_date]),
+    );
+    expect(got.items.map((i: Json) => [i.user_text.label, i.status, i.kind, i.cycle])).toEqual([
+      ['Internet', 'overdue', 'transaction', 'atual'],
+      ['Luz', 'today', 'transaction', 'atual'],
+      ['Azul', 'upcoming', 'statement', 'atual'],
+      ['Aluguel', 'upcoming', 'transaction', 'seguinte'],
+      ['Salário', 'upcoming', 'transaction', 'seguinte'],
+    ]);
+    expect(got.items[2].pending.cents).toBe(20_000);
+
+    const past_only = await ask('vencimentos', { until: day(-1) });
+    expect(past_only).toMatchObject({ overdue_count: 1, today_count: 1, total_items: 1 });
+    expect(past_only.items[0].user_text.label).toBe('Internet');
+    expect((await ask('vencimentos', { type: 'income' })).total_items).toBe(1);
+
+    // A preferência de receitas é das notificações: a resposta do agente não muda.
+    const res = await app.inject({
+      method: 'PATCH',
+      url: '/v1/me/notification-preferences',
+      headers: await login(owner),
+      payload: { include_income: false },
+    });
+    expect(res.statusCode).toBe(200);
+    expect((await send('GET', `due-items?until=${day(7)}`)).items).toHaveLength(4);
+    expect(await ask('vencimentos')).toEqual(got);
+    await agent.close();
   });
 
   describe('ciclo com valor combinado (BE-187)', () => {
@@ -882,6 +967,7 @@ describe('ferramentas de leitura dos agentes (BE-164)', () => {
   describe('ponto de vista (BE-207)', () => {
     const MARKED = [
       'resumo_do_ciclo',
+      'vencimentos',
       'previsao_dos_ciclos',
       'buscar_lancamentos',
       'gastos_por_categoria',
