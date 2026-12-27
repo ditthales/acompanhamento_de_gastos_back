@@ -21,6 +21,9 @@ interface LogLine {
 
 const USER = '00000000-0000-4000-8000-0000000000aa';
 
+/** O texto sem o relógio: uma duração de 2.987654 ms não é um valor em dinheiro (BE-196). */
+const withoutClock = (text: string) => text.replace(/"(time|ms|responseTime)":[\d.e-]+/g, '"$1":0');
+
 describe('logs (BE-010)', () => {
   let app: App;
   let raw: string;
@@ -106,7 +109,7 @@ describe('logs (BE-010)', () => {
     expect(typeof completed?.ms).toBe('number');
 
     // Nada do corpo da resposta (valores financeiros) nem do token.
-    expect(raw).not.toContain('987654');
+    expect(withoutClock(raw)).not.toContain('987654');
     expect(raw).not.toContain(auth.authorization.slice(7));
   });
 
@@ -137,7 +140,7 @@ describe('logs (BE-010)', () => {
     const line = lines.find((l) => l.msg === 'erro não tratado');
     expect(line).toMatchObject({ level: 50, reqId: 'req-log-5', err: { message: 'quebrou' } });
     expect(line?.err?.stack).toContain('logging.test.ts');
-    expect(raw).not.toMatch(/farmacia|Presente|123456|987654/);
+    expect(withoutClock(raw)).not.toMatch(/farmacia|Presente|123456|987654/);
   });
 
   it('objeto logado à mão também tem os campos sensíveis apagados', () => {
