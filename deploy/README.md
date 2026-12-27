@@ -351,7 +351,8 @@ Todo dia às 4h30, se o backup do dia terminou bem, o servidor apaga de vez:
 | --------------------------------------------------------- | --------- |
 | Sessões e links de e-mail vencidos                        | 30 dias   |
 | Acessos de agentes vencidos ou revogados                  | 30 dias   |
-| E-mails enviados ou que desistiram                        | 30 dias   |
+| E-mails e notificações enviados ou que desistiram         | 30 dias   |
+| Controle dos lembretes de vencimento já mandados          | 30 dias   |
 | Contas excluídas, com os espaços que eram só delas        | 30 dias   |
 | Convites vencidos ou usados                               | 90 dias   |
 | Lançamentos excluídos, menos os gerados por um recorrente | 90 dias   |
@@ -415,3 +416,21 @@ ssh -i ~/.ssh/tudoacertado admin@IP 'sudo -u deploy /srv/gastos/compose/demo.sh 
 
 Se a renovação falhar, o aviso do servidor (seção do monitoramento) diz "refazer a demonstração falhou"
 até uma dar certo.
+
+## 11. Notificações no celular (BE-200)
+
+A API avisa dos vencimentos por Web Push, direto pelos serviços da Apple, do Google, da Mozilla e da
+Microsoft. Não há conta para criar nem custo. Sem as chaves, o app funciona e só não oferece notificações.
+
+### Ligar (uma vez)
+
+Com a versão nova já publicada no servidor. O primeiro comando cria as chaves; o segundo recria a API com
+elas:
+
+```sh
+ssh -i ~/.ssh/tudoacertado admin@IP 'sudo bash /srv/gastos/compose/setup-push.sh'
+ssh -i ~/.ssh/tudoacertado admin@IP 'sudo -u deploy docker compose --project-directory /srv/gastos/compose up -d --no-deps api'
+```
+
+Pode rodar de novo: um par que já existe nunca é trocado. **Não apague as linhas `VAPID_` do `.env`**: com
+chaves novas, todo aparelho ligado para de receber até a pessoa ligar de novo.

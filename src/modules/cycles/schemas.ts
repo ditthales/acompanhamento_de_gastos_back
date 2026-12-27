@@ -1503,3 +1503,58 @@ export const CycleDeletionPreview = z
   });
 
 export type CycleDeletionPreviewBody = z.output<typeof CycleDeletionPreview>;
+
+/** Query de `GET {ws}/due-items` (BE-202). */
+export const DueItemsQuery = z.strictObject({
+  until: date.optional().describe('Último vencimento da lista. Padrão: hoje, no fuso da pessoa.'),
+});
+
+/** Resposta de `GET {ws}/due-items` (BE-202). */
+export const DueItems = z
+  .object({
+    today: date.describe('Hoje, no fuso da pessoa.'),
+    until: date,
+    overdue_count: z.number().int().describe('Quantos venceram antes de hoje.'),
+    today_count: z.number().int().describe('Quantos vencem hoje.'),
+    items: z.array(
+      z.object({
+        cycle_id: uuid,
+        item_kind: z
+          .enum(['statement', 'transaction', 'receivable', 'payable'])
+          .describe(
+            '`statement` (fatura), `transaction` (lançamento fora do cartão), `receivable` ou ' +
+              '`payable` (saldo com uma pessoa).',
+          ),
+        item_id: uuid.describe('Id da fatura, do lançamento ou da pessoa, conforme `item_kind`.'),
+        label: checklistBase.label,
+        type: checklistBase.type,
+        due_date: date,
+        pending_cents: pendingCents,
+      }),
+    ),
+  })
+  .meta({
+    id: 'DueItems',
+    description: 'O que falta pagar ou receber, por vencimento.',
+    examples: [
+      {
+        today: '2026-12-27',
+        until: '2026-12-28',
+        overdue_count: 0,
+        today_count: 1,
+        items: [
+          {
+            cycle_id: '0b2f6a0e-4d53-4c43-9f0f-6a5c1d6f3b10',
+            item_kind: 'transaction',
+            item_id: '5a4f7c52-63a8-4b0c-8a4e-0f1f7f0f9d21',
+            label: 'Aluguel',
+            type: 'expense',
+            due_date: '2026-12-27',
+            pending_cents: 120000,
+          },
+        ],
+      },
+    ],
+  });
+
+export type DueItemsBody = z.output<typeof DueItems>;

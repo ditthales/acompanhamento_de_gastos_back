@@ -41,6 +41,7 @@ export const ROUTE_ROLES: Record<string, Role> = {
   'PATCH {ws}/split-rules/:id': 'editor',
   'DELETE {ws}/split-rules/:id': 'editor',
   'GET {ws}/split-rules/:id/preview': 'viewer',
+  'GET {ws}/due-items': 'viewer',
   'GET {ws}/cycles': 'viewer',
   'GET {ws}/cycles/suggest': 'viewer',
   'POST {ws}/cycles': 'editor',

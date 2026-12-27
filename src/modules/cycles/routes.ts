@@ -8,6 +8,7 @@ import { withWorkspace } from '../../plugins/workspace.js';
 import { deleteAgreement, putAgreement } from './agreement.js';
 import { adjustBankBalance, deleteBankBalance, putBankBalance } from './bank-balance.js';
 import { deleteCycle, previewCycleDeletion } from './deletion.js';
+import { getDueItems } from './due-items.js';
 import {
   AdjustBankBalanceBody,
   Agreement,
@@ -30,6 +31,8 @@ import {
   Statement,
   CycleChecklist,
   Cycle,
+  DueItems,
+  DueItemsQuery,
   ListCyclesQuery,
   OpenCycleBody,
   PutAgreementBody,
@@ -669,6 +672,26 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       },
     },
     (req) => withWorkspace(req, ({ tx, ws }) => unsettleStatement(tx, ws.id, req.params.id)),
+  );
+
+  app.get(
+    '/v1/workspaces/:workspaceId/due-items',
+    {
+      config: { minRole: 'viewer' },
+      schema: {
+        summary: 'O que vence',
+        description:
+          'Faturas, lançamentos e saldos com pessoas que ainda faltam, dos ciclos não fechados, com ' +
+          'vencimento até `until`, incluindo os atrasados. É a mesma conta do lembrete diário: ' +
+          '`overdue_count + today_count` é o número no ícone do app e não muda com `until`. Quem ' +
+          'desligou `include_income` nas preferências de notificação não vê aqui o que tem a receber.',
+        tags: ['cycles'],
+        params: WsParams,
+        querystring: DueItemsQuery,
+        response: { 200: DueItems, ...errorResponses(400, 401, 404, 429) },
+      },
+    },
+    (req) => withWorkspace(req, ({ tx, ws, userId }) => getDueItems(tx, ws.id, userId, req.query)),
   );
 
   done();

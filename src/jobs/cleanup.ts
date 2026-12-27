@@ -47,12 +47,21 @@ const TARGETS: Target[] = [
   rows('agent_tokens', `expires_at <= now() - interval '1 day'`),
   rows('oauth_requests', `expires_at <= now() - interval '1 day'`),
   rows('oauth_codes', `expires_at <= now() - interval '1 day'`),
+  rows('passkey_challenges', `expires_at <= now() - interval '1 day'`),
   rows('signup_invites', `least(expires_at, used_at) <= now() - interval '90 days'`),
   rows(
     'workspace_invitations',
     `least(expires_at, accepted_at, revoked_at) <= now() - interval '90 days'`,
   ),
   rows('email_outbox', `coalesce(sent_at, failed_at) <= now() - interval '30 days'`),
+  rows('push_outbox', `coalesce(sent_at, failed_at, expires_at) <= now() - interval '30 days'`),
+  {
+    // Sem `id`: a chave são três colunas. A linha nunca muda, então o endereço dela serve.
+    name: 'due_reminders_sent',
+    expired: `SELECT ctid AS id FROM due_reminders_sent WHERE local_date <= current_date - 30`,
+    remove: 'DELETE FROM due_reminders_sent WHERE ctid = ANY($1::tid[])',
+    batch: CLEANUP_BATCH,
+  },
   // A linha de um recorrente fica: é ela que impede o item apagado de voltar ao ciclo (BE-094).
   rows(
     'transactions',

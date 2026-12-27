@@ -1,6 +1,7 @@
 import type { FastifyBaseLogger } from 'fastify';
 import { withAnonTx, type Tx } from '../../db/tx.js';
 import type { Mailer } from '../../lib/mailer/index.js';
+import { PollingQueue } from '../../lib/polling-queue.js';
 import {
   claimNextEmail,
   failAbandonedEmails,
@@ -9,8 +10,6 @@ import {
   markEmailSent,
 } from './repository.js';
 import { renderTemplate, type TemplateName, type TemplatePayload } from './templates.js';
-
-const POLL_MS = 10_000;
 
 /** Espera depois de cada tentativa: 5 tentativas em cerca de 7 h. */
 export const BACKOFF_SECONDS = [2 * 60, 10 * 60, 60 * 60, 6 * 60 * 60, 5 * 60] as const;
@@ -33,41 +32,20 @@ function errorCodes(error: unknown) {
  * Envia os e-mails da fila, um por vez, no próprio processo da API (BE-146). Nenhuma conexão com o
  * banco fica presa enquanto o provedor responde.
  */
-export class Outbox {
-  private timer: NodeJS.Timeout | undefined;
-  private running: Promise<void> | undefined;
-  private stopping = false;
-
+export class Outbox extends PollingQueue {
   constructor(
     private readonly mailer: Mailer,
-    private readonly log: FastifyBaseLogger,
-  ) {}
-
-  /** Liga o laço. Só `src/server.ts` chama; os testes usam `flush()`. */
-  start(): void {
-    this.timer = setInterval(() => void this.flush(), POLL_MS);
-    void this.flush();
+    log: FastifyBaseLogger,
+  ) {
+    super('e-mails', log);
   }
 
-  /** Para o laço e espera o envio em andamento, para ele não se repetir depois. */
-  async stop(): Promise<void> {
-    this.stopping = true;
-    clearInterval(this.timer);
-    await this.running;
+  override async stop(): Promise<void> {
+    await super.stop();
     this.mailer.close();
   }
 
-  /** Envia tudo o que já pode sair. Nunca rejeita. */
-  flush(): Promise<void> {
-    this.running ??= this.sendAll()
-      .catch((err: unknown) => this.log.error({ err }, 'a fila de e-mails falhou'))
-      .finally(() => {
-        this.running = undefined;
-      });
-    return this.running;
-  }
-
-  private async sendAll(): Promise<void> {
+  protected async sendAll(): Promise<void> {
     const abandoned = await withAnonTx((tx) => failAbandonedEmails(tx, BACKOFF_SECONDS.length));
     if (abandoned) this.log.error({ emails: abandoned }, 'e-mails abandonados na última tentativa');
 

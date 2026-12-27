@@ -208,6 +208,37 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   renovação ainda vale por 10 segundos, como na sessão do app; depois disso, usá-lo de novo revoga a
   autorização inteira. No banco ficam só os hashes (`agent_tokens`). Revogar na lista ou por
   `/oauth/revoke` corta na hora. Trocar a senha não desconecta os agentes, e o e-mail de aviso leva à lista.
+- **Notificações, aparelhos** (BE-200, D-040): `/v1/me/push` diz se o servidor envia (`VAPID_*`) e guarda o
+  endereço que o navegador deu a cada aparelho, e `/v1/me/notification-preferences`, o que a pessoa quer
+  receber. O aparelho é ligado à sessão: quem revoga sessões em `src/modules/auth/repository.ts` já o apaga
+  junto. O endereço só é aceito se for de um serviço de envio conhecido (`src/modules/push/endpoint.ts`),
+  porque a API manda pedidos para ele. `push_subscriptions` e `notification_preferences` não têm RLS: só
+  `src/modules/push/` as consulta (regra de lint). Para testar local: `deploy/setup-push.sh --print`.
+- **Notificações, envio** (BE-201): quem precisa avisar chama `enqueuePush(tx, userId, …)`, que põe uma linha por
+  aparelho em `push_outbox`, na transação da ação. A API envia a cada 10 s, cifrado para o aparelho e assinado
+  com o par VAPID, no formato do [Declarative Web Push](https://webkit.org/blog/16535/meet-declarative-web-push/),
+  que o iPhone mostra sem o service worker. São até 5 tentativas em cerca de 3 h, só até `expires_at`; `404` e
+  `410` apagam o aparelho; outro erro `4xx` é nosso e sai no log em `error`. `topic` faz a nova substituir a que
+  ainda não chegou. O log diz o serviço e o código, nunca o endereço nem o texto. A pessoa confere com
+  `POST /v1/me/push/test`. O laço é o mesmo da fila de e-mails (`src/lib/polling-queue.ts`).
+- **Notificações, lembretes de vencimento** (BE-202): a cada 5 minutos, a API procura quem tem aparelho, não
+  desligou `due_reminders` e já passou da hora escolhida no próprio fuso (até as 22h). Manda no máximo um aviso
+  por dia e por espaço: quem grava a linha em `due_reminders_sent` manda, e ela fica mesmo quando não havia nada
+  a avisar. Só o que venceu ontem, vence hoje ou vence em exatamente `days_before` dias gera aviso; atraso mais
+  antigo entra só no número do ícone. A conta é uma só, `findDueItems` (`src/modules/cycles/due-items.ts`),
+  também usada por `GET {ws}/due-items`. O número da notificação soma todos os espaços da pessoa, e o da rota é
+  de um. O toque abre `/ciclos/{id}?espaco={ws}`. Medido com 3 anos e meio de lançamentos num espaço: cerca de
+  45 ms por pessoa, uma vez por dia. Os textos estão em `src/modules/push/due-text.ts`.
+- **Chaves de acesso** (passkeys, BE-203, D-041): entrar com Face ID, Touch ID ou a digital, sem digitar nem o
+  e-mail. O servidor guarda só a chave pública (`passkeys`). Criar pede a senha (`/v1/me/passkeys/options`),
+  conta para o bloqueio do login e manda um e-mail de aviso; são até 10 por pessoa. Entrar é
+  `/v1/auth/passkey/options` e `/login`, com a mesma sessão do login com senha. Cada desafio vale 5 minutos e
+  uma tentativa, mesmo recusada. O aparelho precisa conferir a pessoa, a origem é só a de `APP_URL`, e um
+  contador que volta para trás recusa (nas chaves sincronizadas ele é sempre 0). Trocar a senha não apaga as
+  chaves, e o e-mail da troca diz isso. **`WEBAUTHN_RP_ID` nunca pode mudar** em produção
+  (`tudoacertado.com.br`): todas as chaves deixariam de valer. As tabelas não têm RLS: só
+  `src/modules/passkeys/` as consulta (regra de lint). Nos testes, `test/helpers/passkey.ts` é um aparelho que
+  assina de verdade.
 - **Requisito de implantação**: por causa do `SameSite=Strict`, o app e a API precisam ficar no
   **mesmo site** (mesmo domínio registrável, por exemplo `app.tudoacertado.com.br` e
   `api.tudoacertado.com.br`, com `COOKIE_DOMAIN=tudoacertado.com.br`). Em domínios
@@ -501,6 +532,18 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   apagado depois de 90 dias. O nome do espaço também aparece, como no convite. O saldo é o real do extrato;
   a previsão e o adiado ficam de fora, porque revelam o combinado. O número da parcela aparece ("3 de 12").
   Do que ela mesma pagou, só sai a parte que lhe devem. Espaço arquivado some da lista. Migração `045`.
+
+- **D-040 · Notificações por Web Push, enviadas pela própria API (BE-200).** Sem Firebase nem outro serviço no
+  meio: o navegador já dá o endereço de envio, e o par VAPID basta para assinar, sem custo nem conta de
+  desenvolvedor. O aparelho sai com a sessão que o ligou, mas não quando ela só vence: os lembretes seguem
+  até a pessoa sair. O access token que ainda vale depois da saída não religa o aparelho (`401`). Na conta de
+  demonstração, ligar e mudar as preferências dá `403`, porque os visitantes a dividem. Migração `046`.
+
+- **D-041 · Chaves de acesso conferidas com `@simplewebauthn/server` (BE-203).** A conferência do WebAuthn tem
+  muitos passos fáceis de errar, então ela não é escrita à mão. A senha continua existindo: a chave é outra
+  porta, e não um segundo fator. Só se aceita o que os navegadores mandam sem certificado do fabricante, porque
+  a biblioteca buscaria na internet os endereços escritos nele. O domínio das chaves é `tudoacertado.com.br`, e
+  não `app.`, para o app poder mudar de endereço dentro dele. Migração `049`.
 
 ## Produção
 

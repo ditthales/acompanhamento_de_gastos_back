@@ -6,6 +6,8 @@ import { buildTestApp } from '../helpers/app.js';
 import { parseSetCookie } from '../helpers/cookies.js';
 import { asOwner, resetDb } from '../helpers/db.js';
 import { makeRegisteredUser, TEST_PASSWORD } from '../helpers/factories.js';
+import { FakeAuthenticator } from '../helpers/passkey.js';
+import { makeDevice } from '../helpers/push.js';
 
 const DEMO = 'demo@exemplo.com';
 const OTHER = 'ana@exemplo.com';
@@ -63,41 +65,67 @@ describe('o que a conta de demonstração não muda (BE-193)', () => {
   const count = async (table: string) =>
     (await asOwner<{ n: number }>(`SELECT count(*)::int AS n FROM ${table}`)).rows[0]!.n;
 
-  const BLOCKED: [string, 'PATCH' | 'DELETE' | 'POST', (ws: string) => string, object?][] = [
-    ['mudar o nome', 'PATCH', () => '/v1/me', { display_name: 'Outra' }],
+  const BLOCKED: [string, 'PATCH' | 'DELETE' | 'POST' | 'PUT', (ws: string) => string, object?][] =
     [
-      'trocar a senha',
-      'PATCH',
-      () => '/v1/me',
-      { current_password: TEST_PASSWORD, new_password: 'outra-senha-bem-longa' },
-    ],
-    ['excluir a conta', 'DELETE', () => '/v1/me', { password: TEST_PASSWORD }],
-    ['excluir com a senha errada', 'DELETE', () => '/v1/me', { password: 'errada' }],
-    ['reenviar a confirmação', 'POST', () => '/v1/me/email/resend'],
-    ['criar um espaço', 'POST', () => '/v1/workspaces', { name: 'Outro' }],
-    ['arquivar o espaço', 'DELETE', (ws) => ws],
-    [
-      'mudar o papel de um membro',
-      'PATCH',
-      (ws) => `${ws}/members/0f4a7f1e-52a3-4a65-9f0f-7a3c5b0e2d11`,
-      { role: 'viewer' },
-    ],
-    ['remover um membro', 'DELETE', (ws) => `${ws}/members/0f4a7f1e-52a3-4a65-9f0f-7a3c5b0e2d11`],
-    [
-      'convidar',
-      'POST',
-      (ws) => `${ws}/invitations`,
-      { email: 'bia@exemplo.com', access: 'viewer' },
-    ],
-    ['aceitar um convite', 'POST', () => '/v1/invitations/x'],
-    ['criar acesso de agente', 'POST', (ws) => `${ws}/agent-grants`, { name: 'Agente' }],
-    [
-      'autorizar um agente',
-      'POST',
-      () => '/v1/oauth/consent',
-      { request_id: '0f4a7f1e-52a3-4a65-9f0f-7a3c5b0e2d11', approve: true },
-    ],
-  ];
+      ['mudar o nome', 'PATCH', () => '/v1/me', { display_name: 'Outra' }],
+      [
+        'trocar a senha',
+        'PATCH',
+        () => '/v1/me',
+        { current_password: TEST_PASSWORD, new_password: 'outra-senha-bem-longa' },
+      ],
+      ['ligar notificações', 'PUT', () => '/v1/me/push/subscription', makeDevice()],
+      ['testar as notificações', 'POST', () => '/v1/me/push/test', { endpoint: 'x' }],
+      ['mudar as notificações', 'PATCH', () => '/v1/me/notification-preferences', { hour: 8 }],
+      [
+        'criar uma chave de acesso',
+        'POST',
+        () => '/v1/me/passkeys/options',
+        { password: TEST_PASSWORD },
+      ],
+      [
+        'gravar uma chave',
+        'POST',
+        () => '/v1/me/passkeys',
+        {
+          name: 'x',
+          credential: new FakeAuthenticator().create({ challenge: 'eA', user: { id: 'eA' } }),
+        },
+      ],
+      [
+        'renomear uma chave',
+        'PATCH',
+        () => '/v1/me/passkeys/0f4a7f1e-52a3-4a65-9d6d-5d0f6f1f2a3b',
+        { name: 'x' },
+      ],
+      ['apagar uma chave', 'DELETE', () => '/v1/me/passkeys/0f4a7f1e-52a3-4a65-9d6d-5d0f6f1f2a3b'],
+      ['excluir a conta', 'DELETE', () => '/v1/me', { password: TEST_PASSWORD }],
+      ['excluir com a senha errada', 'DELETE', () => '/v1/me', { password: 'errada' }],
+      ['reenviar a confirmação', 'POST', () => '/v1/me/email/resend'],
+      ['criar um espaço', 'POST', () => '/v1/workspaces', { name: 'Outro' }],
+      ['arquivar o espaço', 'DELETE', (ws) => ws],
+      [
+        'mudar o papel de um membro',
+        'PATCH',
+        (ws) => `${ws}/members/0f4a7f1e-52a3-4a65-9f0f-7a3c5b0e2d11`,
+        { role: 'viewer' },
+      ],
+      ['remover um membro', 'DELETE', (ws) => `${ws}/members/0f4a7f1e-52a3-4a65-9f0f-7a3c5b0e2d11`],
+      [
+        'convidar',
+        'POST',
+        (ws) => `${ws}/invitations`,
+        { email: 'bia@exemplo.com', access: 'viewer' },
+      ],
+      ['aceitar um convite', 'POST', () => '/v1/invitations/x'],
+      ['criar acesso de agente', 'POST', (ws) => `${ws}/agent-grants`, { name: 'Agente' }],
+      [
+        'autorizar um agente',
+        'POST',
+        () => '/v1/oauth/consent',
+        { request_id: '0f4a7f1e-52a3-4a65-9f0f-7a3c5b0e2d11', approve: true },
+      ],
+    ];
 
   it.each(BLOCKED)('%s: 403 DEMO_ACCOUNT, e nada muda', async (_name, method, url, payload) => {
     const { headers, ws } = await enter(DEMO);

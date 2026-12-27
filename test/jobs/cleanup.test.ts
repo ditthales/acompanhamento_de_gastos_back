@@ -38,9 +38,12 @@ const NOTHING = {
   agent_tokens: 0,
   oauth_requests: 0,
   oauth_codes: 0,
+  passkey_challenges: 0,
   signup_invites: 0,
   workspace_invitations: 0,
   email_outbox: 0,
+  push_outbox: 0,
+  due_reminders_sent: 0,
   transactions: 0,
   installment_plans: 0,
   audit_log: 0,
@@ -193,6 +196,42 @@ describe('limpeza diária (BE-151)', () => {
             ),
         ],
       ),
+      ...(['sent_at', 'failed_at', 'expires_at'] as const).map(
+        (column): [string, number, (days: number) => Promise<unknown>] => [
+          'push_outbox',
+          30,
+          (days) =>
+            asOwner(
+              `WITH s AS (INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth)
+                          VALUES ($2, 'https://exemplo.com/' || $1::int, 'x', 'x') RETURNING id)
+               INSERT INTO push_outbox (subscription_id, expires_at, sent_at, failed_at)
+               SELECT id, now() - make_interval(days => $1::int),
+                      CASE $3 WHEN 'sent_at' THEN now() - make_interval(days => $1::int) END,
+                      CASE $3 WHEN 'failed_at' THEN now() - make_interval(days => $1::int) END FROM s`,
+              [days, ana.id, column],
+            ),
+        ],
+      ),
+      [
+        'passkey_challenges',
+        1,
+        (days) =>
+          asOwner(
+            `INSERT INTO passkey_challenges (challenge_hash, expires_at)
+             VALUES (sha256('x'), now() - make_interval(days => $1))`,
+            [days],
+          ),
+      ],
+      [
+        'due_reminders_sent',
+        30,
+        (days) =>
+          asOwner(
+            `INSERT INTO due_reminders_sent (user_id, workspace_id, local_date)
+             VALUES ($1, $2, current_date - $3::int)`,
+            [ana.id, ws.id, days],
+          ),
+      ],
       [
         'transactions',
         90,

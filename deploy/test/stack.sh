@@ -120,6 +120,20 @@ if grep -q re_teste "$tmp/out"; then fail 'mostrou a chave'; fi
 [[ $(secret SMTP_URL) == smtp://resend:re_teste_123@smtp.resend.com:587 ]] || fail 'SMTP_URL'
 [[ $(sudo stat -c '%a %U' "$COMPOSE_DIR/.env") == '600 deploy' ]] || fail 'modo do .env depois da chave'
 
+echo '== notificações (BE-200)'
+push_status() { web -H "Authorization: Bearer $token" "$api/v1/me/push"; }
+[[ $(push_status) == *'"enabled":false'* ]] || fail 'notificações ligadas sem chaves'
+# shellcheck disable=SC2024 # quem grava a saída é este usuário mesmo
+sudo bash "$COMPOSE_DIR/setup-push.sh" >"$tmp/out" 2>&1 || fail 'setup-push.sh'
+if grep -qF "$(secret VAPID_PRIVATE_KEY)" "$tmp/out"; then fail 'mostrou a chave privada'; fi
+[[ $(sudo stat -c '%a %U' "$COMPOSE_DIR/.env") == '600 deploy' ]] || fail 'modo do .env depois das chaves'
+env_before=$(sudo cat "$COMPOSE_DIR/.env")
+sudo bash "$COMPOSE_DIR/setup-push.sh" >/dev/null || fail 'setup-push.sh de novo'
+[[ $(sudo cat "$COMPOSE_DIR/.env") == "$env_before" ]] || fail 'trocou as chaves'
+sudo -u deploy docker compose --project-directory "$COMPOSE_DIR" up -d --no-deps --wait api >/dev/null 2>&1 ||
+  fail 'a API não subiu com as chaves'
+[[ $(push_status) == *"$(secret VAPID_PUBLIC_KEY)"* ]] || fail 'chave pública das notificações'
+
 echo '== X-Forwarded-For forjado não escapa do limite por IP'
 last=
 for i in $(seq 12); do

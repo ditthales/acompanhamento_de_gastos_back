@@ -24,6 +24,7 @@ export function testEnv(overrides: Record<string, string | undefined> = {}) {
           SMTP_URL: 'smtp://127.0.0.1:1',
           MAIL_FROM: 'teste@exemplo.com',
           API_URL: 'https://api.exemplo.com',
+          WEBAUTHN_RP_ID: 'localhost',
         }
       : {}),
     ...overrides,
