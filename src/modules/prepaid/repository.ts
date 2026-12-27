@@ -231,3 +231,73 @@ export async function listMovements(
   );
   return rows;
 }
+
+export interface CardShareRow {
+  person_id: string;
+  name: string;
+  shared: boolean;
+  show_movements: boolean;
+}
+
+/** As pessoas do espaço ligadas a um usuário, e se veem o cartão. */
+export async function listCardShares(
+  tx: Tx,
+  workspaceId: string,
+  cardId: string,
+): Promise<CardShareRow[]> {
+  const { rows } = await tx.query<CardShareRow>(
+    `SELECT p.id AS person_id, p.name, s.person_id IS NOT NULL AS shared,
+            COALESCE(s.show_movements, false) AS show_movements
+       FROM people p
+       LEFT JOIN prepaid_card_shares s
+              ON s.workspace_id = p.workspace_id AND s.person_id = p.id AND s.card_id = $2
+      WHERE p.workspace_id = $1 AND p.linked_user_id IS NOT NULL AND NOT p.is_self
+      ORDER BY lower(p.name), p.id`,
+    [workspaceId, cardId],
+  );
+  return rows;
+}
+
+/**
+ * Se a pessoa está ligada a um usuário; `undefined` se não existe no workspace. Trava o cadastro até o
+ * fim da transação, para ela não ser desligada antes de o compartilhamento ser gravado.
+ */
+export async function isLinkedPerson(
+  tx: Tx,
+  workspaceId: string,
+  personId: string,
+): Promise<boolean | undefined> {
+  const { rows } = await tx.query<{ linked: boolean }>(
+    `SELECT linked_user_id IS NOT NULL AND NOT is_self AS linked
+       FROM people WHERE workspace_id = $1 AND id = $2 FOR SHARE`,
+    [workspaceId, personId],
+  );
+  return rows[0]?.linked;
+}
+
+export async function upsertShare(
+  tx: Tx,
+  workspaceId: string,
+  cardId: string,
+  personId: string,
+  showMovements: boolean,
+): Promise<void> {
+  await tx.query(
+    `INSERT INTO prepaid_card_shares (workspace_id, card_id, person_id, show_movements)
+     VALUES ($1, $2, $3, $4)
+     ON CONFLICT (card_id, person_id) DO UPDATE SET show_movements = EXCLUDED.show_movements`,
+    [workspaceId, cardId, personId, showMovements],
+  );
+}
+
+export async function deleteShare(
+  tx: Tx,
+  workspaceId: string,
+  cardId: string,
+  personId: string,
+): Promise<void> {
+  await tx.query(
+    'DELETE FROM prepaid_card_shares WHERE workspace_id = $1 AND card_id = $2 AND person_id = $3',
+    [workspaceId, cardId, personId],
+  );
+}

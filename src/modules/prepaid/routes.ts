@@ -13,15 +13,20 @@ import {
   ListPrepaidMovementsQuery,
   PrepaidCard,
   PrepaidCardList,
+  PrepaidCardShare,
+  PrepaidCardShareList,
   PrepaidMovementList,
   PrepaidMovementResult,
+  PrepaidShareParams,
   PutPrepaidBalanceBody,
+  PutPrepaidShareBody,
   UpdatePrepaidCardBody,
   UpdatePrepaidMovementBody,
 } from './schemas.js';
 import * as service from './service.js';
+import * as shares from './shares.js';
 
-/** Rotas de `{ws}/prepaid-cards` e `{ws}/prepaid-movements` (BE-204). */
+/** Rotas de `{ws}/prepaid-cards` e `{ws}/prepaid-movements` (BE-204), e quem mais vê cada cartão (BE-205). */
 export const prepaidRoutes: FastifyPluginCallback = (instance, _opts, done) => {
   const app = instance.withTypeProvider<ZodTypeProvider>();
 
@@ -255,6 +260,73 @@ export const prepaidRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       },
     },
     (req) => withWorkspace(req, ({ tx, ws }) => movements.deleteMovement(tx, ws.id, req.params.id)),
+  );
+
+  app.get(
+    '/v1/workspaces/:workspaceId/prepaid-cards/:id/shares',
+    {
+      config: { minRole: 'owner' },
+      schema: {
+        summary: 'Ver quem vê o cartão',
+        description:
+          'As pessoas do cadastro que já aceitaram um convite, e se cada uma vê este cartão junto de ' +
+          '"O que devo". Membros do espaço já veem todos os cartões. Só o dono.',
+        tags: ['prepaid'],
+        params: WsIdParams,
+        response: { 200: PrepaidCardShareList, ...errorResponses(400, 401, 403, 404, 429) },
+      },
+    },
+    (req) => withWorkspace(req, ({ tx, ws }) => shares.listShares(tx, ws.id, req.params.id)),
+  );
+
+  app.put(
+    '/v1/workspaces/:workspaceId/prepaid-cards/:id/shares/:personId',
+    {
+      config: { minRole: 'owner' },
+      schema: {
+        summary: 'Compartilhar o cartão com uma pessoa',
+        description:
+          'Mostra o cartão a uma pessoa ligada, só para ver: nome, cor, saldo, quanto dá por dia e a ' +
+          'próxima recarga. Com `show_movements`, também cada movimento. Pessoa que não aceitou um ' +
+          'convite dá `422 person_not_linked`; cartão arquivado, `422 archived_reference`. O acesso ' +
+          'acaba se ela for desligada do cadastro, e não volta com um convite novo.',
+        tags: ['prepaid'],
+        params: PrepaidShareParams,
+        body: PutPrepaidShareBody,
+        response: {
+          200: PrepaidCardShare,
+          ...errorResponses(400, 401, 403, 404, 409, 422, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) =>
+        shares.putShare(tx, ws.id, req.params.id, req.params.personId, req.body.show_movements),
+      ),
+  );
+
+  app.delete(
+    '/v1/workspaces/:workspaceId/prepaid-cards/:id/shares/:personId',
+    {
+      config: { minRole: 'owner' },
+      schema: {
+        summary: 'Parar de compartilhar o cartão',
+        description:
+          'Tira o acesso na hora. Devolve `204`, também se a pessoa já não via o cartão.',
+        tags: ['prepaid'],
+        params: PrepaidShareParams,
+        response: {
+          204: z.null().describe('Acesso retirado.'),
+          ...errorResponses(400, 401, 403, 404, 409, 429),
+        },
+      },
+    },
+    async (req, reply) => {
+      await withWorkspace(req, ({ tx, ws }) =>
+        shares.removeShare(tx, ws.id, req.params.id, req.params.personId),
+      );
+      return reply.code(204).send(null);
+    },
   );
 
   done();

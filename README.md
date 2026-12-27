@@ -110,7 +110,10 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   um cadastro a própria conta, com o sinal dela. Só chamam as funções `my_debt*` do banco
   (`SECURITY DEFINER`, filtradas por `linked_user_id`). **Nunca** saem: valor total da compra, parte dos
   outros, conta, categoria, notas, outros lançamentos e outras pessoas. O combinado da própria pessoa e o
-  que passa por causa dele aparecem (BE-198, D-047). Um teste fixa o conjunto exato de campos: campo novo só depois de conferir esta lista.
+  que passa por causa dele aparecem (BE-198, D-047). Dos cartões pré-pagos, só os que o dono compartilhou
+  com ela (BE-205, D-049), pelas funções `my_prepaid_*`: nunca o valor cadastrado da recarga, nem quem mais
+  vê o cartão, e os movimentos só com `show_movements`. Um teste fixa o conjunto exato de campos: campo novo
+  só depois de conferir esta lista.
 - **Queda do banco** (BE-144): conexão que cai vira uma linha `warn` e o pool abre outra. Enquanto o
   banco está fora, as rotas respondem `500` e o `/health`, `503`.
 - **Conta de demonstração** (BE-193): recusa com `403 DEMO_ACCOUNT` o que muda a conta, e não os dados:
@@ -571,6 +574,13 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   recarga não entra sozinha, porque a data real muda com fim de semana e feriado: o cartão só avisa que ela
   era esperada, e registrar a recarga ou conferir o saldo resolve. Código: `src/modules/prepaid/`. Migração
   `052`.
+- **D-049 · O dono escolhe, cartão por cartão, quem mais o vê (BE-205).** Amplia a D-038: a pessoa ligada
+  pode ver cartões pré-pagos junto de "O que devo", mas nenhum nasce compartilhado, e só o `owner` decide.
+  O padrão mostra o saldo sem os movimentos, porque a descrição diz onde o dono comeu. São rotas próprias,
+  `/v1/debts/{personId}/prepaid-cards`, e não campos em `/v1/debts`: o pré-pago não é dívida e não entra em
+  nenhum saldo de lá. Desligar a pessoa apaga o compartilhamento, por um gatilho em `people`, para o acesso
+  não voltar num convite novo nem passar a outra pessoa no mesmo cadastro. Arquivar o cartão só esconde.
+  Migração `053`.
 
 ## Produção
 
