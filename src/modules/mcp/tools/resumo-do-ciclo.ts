@@ -88,6 +88,17 @@ export const resumoDoCiclo = defineTool({
         carried_out: amount(
           'Resto que passou para a fatura seguinte quando o ciclo fechou. Só em `statement`.',
         ).optional(),
+        closed_on: isoDate
+          .nullable()
+          .optional()
+          .describe(
+            'Dia em que a fatura fechou de verdade; `amount` é então o valor cobrado pelo banco. ' +
+              '`null`: ainda é a soma dos lançamentos. Só em `statement`.',
+          ),
+        difference: amount(
+          'Valor cobrado menos a soma dos lançamentos, numa fatura fechada: positivo indica compra ' +
+            'não lançada, juros ou IOF. Já está em `amount`. Só em `statement`.',
+        ).optional(),
         is_settled: z.boolean(),
       }),
     ),
@@ -129,6 +140,8 @@ export const resumoDoCiclo = defineTool({
           statement_status: item.status,
           carried_in: money(item.carried_in_cents),
           carried_out: money(item.carried_out_cents),
+          closed_on: item.closed_on,
+          difference: money(item.amount_cents - item.projected_cents),
         }),
         is_settled: item.is_settled,
       })),

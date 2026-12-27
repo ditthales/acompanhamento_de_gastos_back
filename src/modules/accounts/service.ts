@@ -6,6 +6,7 @@ import {
   currentReferenceMonth,
   deleteEmptyPlannedStatements,
   deleteWritableStatements,
+  hasClosedStatements,
   insertStatement,
   listRecalculableStatements,
   listWritableCycles,
@@ -117,6 +118,8 @@ async function recalcStatementDates(tx: Tx, workspaceId: string, account: Accoun
  * - Cartão precisa de `due_day` no **resultado** (atual + mudanças): `400 VALIDATION_ERROR`.
  * - Trocar `kind` de/para `credit_card` só sem lançamentos (contando os excluídos), senão
  *   `422 account_has_transactions`: o histórico do checklist mudaria de sentido.
+ * - Deixar de ser cartão com fatura fechada com o valor real num ciclo não fechado:
+ *   `422 account_has_closed_statements` (BE-197).
  * - Virar cartão com recorrente de receita não arquivado: `422 account_has_recurring_income`, com
  *   `recurring_template_ids` (BE-159: receita não fica em cartão).
  * - Virou cartão: ganha fatura nos ciclos `open`/`planned`. Deixou de ser cartão: perde as faturas
@@ -149,6 +152,9 @@ export async function updateAccount(
   const cardChanged = kindChanged && (cur.kind === 'credit_card' || fields.kind === 'credit_card');
   if (cardChanged && (await hasTransactions(tx, workspaceId, accountId))) {
     throw businessRule('account_has_transactions');
+  }
+  if (cardChanged && (await hasClosedStatements(tx, workspaceId, accountId))) {
+    throw businessRule('account_has_closed_statements');
   }
   if (cardChanged && fields.kind === 'credit_card') {
     const recurring = await recurringIncomeTemplateIds(tx, workspaceId, accountId);

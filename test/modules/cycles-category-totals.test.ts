@@ -38,6 +38,7 @@ interface Reconciliation {
   expenses_cents: number;
   people_cents: number;
   statement_carried_in_cents: number;
+  statement_adjustments_cents: number;
   goal_contributions_cents: number;
   budget_reserved_cents: number;
   total_expense_cents: number;
@@ -314,6 +315,7 @@ describe('GET {ws}/cycles/{id}/category-totals (BE-060)', () => {
         expenses_cents: 0,
         people_cents: 0,
         statement_carried_in_cents: 0,
+        statement_adjustments_cents: 0,
         goal_contributions_cents: 0,
         budget_reserved_cents: 0,
         total_expense_cents: 0,

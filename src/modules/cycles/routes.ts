@@ -27,7 +27,10 @@ import {
   CategoryTotalsQuery,
   CategoryTotals,
   StatementList,
+  StatementClosePreview,
   SettleStatementBody,
+  CloseStatementBody,
+  ClosePreviewQuery,
   Statement,
   CycleChecklist,
   Cycle,
@@ -43,6 +46,7 @@ import {
   UpdateStatementBody,
 } from './schemas.js';
 import * as service from './service.js';
+import { closeStatement, previewStatementClose, reopenStatement } from './statement-close.js';
 import {
   listCycleStatements,
   settleStatement,
@@ -611,13 +615,15 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
           'veio fica como está. `custom_dates: false`, sozinho, volta às datas calculadas pelos dias ' +
           'do cartão. O vencimento tem que ser depois do fechamento (`400 VALIDATION_ERROR`) e pode ' +
           'passar do fim do ciclo. Lançamentos que já existem não mudam de ciclo. Fatura de ciclo ' +
-          'fechado dá `409 CYCLE_CLOSED`. Resposta no formato de `GET {ws}/cycles/{id}/statements`.',
+          'fechado dá `409 CYCLE_CLOSED`. Fatura já fechada com o valor real só aceita `due_date`: ' +
+          '`closing_date` dá `422 BUSINESS_RULE` (`statement_closed`). Resposta no formato de ' +
+          '`GET {ws}/cycles/{id}/statements`.',
         tags: ['statements'],
         params: WsIdParams,
         body: UpdateStatementBody,
         response: {
           200: Statement,
-          ...errorResponses(400, 401, 403, 404, 409, 429),
+          ...errorResponses(400, 401, 403, 404, 409, 422, 429),
         },
       },
     },
@@ -672,6 +678,81 @@ export const cycleRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       },
     },
     (req) => withWorkspace(req, ({ tx, ws }) => unsettleStatement(tx, ws.id, req.params.id)),
+  );
+
+  app.get(
+    '/v1/workspaces/:workspaceId/statements/:id/close-preview',
+    {
+      config: { minRole: 'viewer' },
+      schema: {
+        summary: 'Prévia do fechamento da fatura',
+        description:
+          'O que mudaria ao fechar a fatura em `closed_on`: as compras posteriores, que são da próxima ' +
+          'fatura (`leaving`), e as feitas até o dia mas lançadas na próxima (`entering`). Parcelas e ' +
+          'recorrentes ficam de fora, porque a data deles não é a da compra. Nada é gravado. A data ' +
+          'segue as regras de `POST {ws}/statements/{id}/close`.',
+        tags: ['statements'],
+        params: WsIdParams,
+        querystring: ClosePreviewQuery,
+        response: {
+          200: StatementClosePreview,
+          ...errorResponses(400, 401, 403, 404, 429),
+        },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) =>
+        previewStatementClose(tx, ws.id, req.params.id, req.query.closed_on),
+      ),
+  );
+
+  app.post(
+    '/v1/workspaces/:workspaceId/statements/:id/close',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Fechar a fatura com a data e o valor reais',
+        description:
+          'Grava quando e em quanto a fatura fechou de verdade. A partir daí `amount_cents` é o valor ' +
+          'informado, em todas as contas do ciclo, e lançar mais uma compra só muda a diferença para ' +
+          '`projected_cents`. Não marca a fatura como paga nem fecha o ciclo. Repetir corrige os dois. ' +
+          '`closed_on` não pode ser no futuro, tem que ser antes do vencimento e depois do fechamento ' +
+          'da fatura anterior (`400 VALIDATION_ERROR`). `move_transaction_ids` muda de fatura as ' +
+          'compras escolhidas da prévia dessa data; qualquer outra dá `422 BUSINESS_RULE` ' +
+          '(`transaction_not_movable`, com `transaction_ids`), e nada é gravado. Fatura de ciclo ' +
+          'fechado dá `409 CYCLE_CLOSED`. Resposta no formato de `GET {ws}/cycles/{id}/statements`.',
+        tags: ['statements'],
+        params: WsIdParams,
+        body: CloseStatementBody,
+        response: {
+          200: Statement,
+          ...errorResponses(400, 401, 403, 404, 409, 422, 429),
+        },
+      },
+    },
+    (req) => withWorkspace(req, ({ tx, ws }) => closeStatement(tx, ws.id, req.params.id, req.body)),
+  );
+
+  app.delete(
+    '/v1/workspaces/:workspaceId/statements/:id/close',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Reabrir a fatura',
+        description:
+          'Apaga a data e o valor reais: a fatura volta à soma dos lançamentos e ao fechamento ' +
+          'previsto. O pagamento registrado e as compras que mudaram de fatura ficam como estão. ' +
+          'Fatura que não foi fechada devolve `200` sem mudança. Fatura de ciclo fechado dá ' +
+          '`409 CYCLE_CLOSED`. Resposta no formato de `GET {ws}/cycles/{id}/statements`.',
+        tags: ['statements'],
+        params: WsIdParams,
+        response: {
+          200: Statement,
+          ...errorResponses(400, 401, 403, 404, 409, 429),
+        },
+      },
+    },
+    (req) => withWorkspace(req, ({ tx, ws }) => reopenStatement(tx, ws.id, req.params.id)),
   );
 
   app.get(

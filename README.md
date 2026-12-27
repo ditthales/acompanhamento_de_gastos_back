@@ -545,6 +545,16 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   a biblioteca buscaria na internet os endereços escritos nele. O domínio das chaves é `tudoacertado.com.br`, e
   não `app.`, para o app poder mudar de endereço dentro dele. Migração `049`.
 
+- **D-044 · A fatura fechada vale o que o banco cobrou (BE-197).** A fatura era só uma projeção: o fechamento
+  previsto no cadastro e a soma dos lançamentos. Fechá-la, à mão, grava a data e o valor reais, e o valor real
+  substitui a soma em todas as contas do ciclo. A diferença não vira lançamento, porque ninguém sabe a que
+  categoria ou pessoa ela pertence: fica à vista até a compra que faltou ser lançada, e entra na conta entre o
+  total por categoria e o resumo. O valor já inclui o resto da fatura anterior, como o banco cobra. Fechar não
+  paga a fatura nem fecha o ciclo. A data real decide a fatura de uma compra nova; as já lançadas do lado
+  errado só mudam se o usuário escolher, e reabrir não as traz de volta. Os recálculos não mexem em fatura
+  fechada, e um cartão com uma delas num ciclo não fechado não troca de tipo. Muda BE-033, BE-054, BE-059,
+  BE-061, BE-155, BE-157 e BE-191. Migração `050`. Código: `src/modules/cycles/statement-close.ts`.
+
 ## Produção
 
 O passo a passo do servidor está em [`deploy/README.md`](deploy/README.md) (M10).

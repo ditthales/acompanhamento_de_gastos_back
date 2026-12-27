@@ -133,6 +133,8 @@ describe('GET {ws}/cycles/{id}/statements (BE-061)', () => {
         status: 'open',
         carried_in_cents: 0,
         carried_out_cents: 0,
+        closed_on: null,
+        projected_cents: 412350,
       },
       {
         id: s.sNubank,
@@ -149,6 +151,8 @@ describe('GET {ws}/cycles/{id}/statements (BE-061)', () => {
         status: 'open',
         carried_in_cents: 0,
         carried_out_cents: 0,
+        closed_on: null,
+        projected_cents: 0,
       },
       {
         id: s.sC6,
@@ -165,6 +169,8 @@ describe('GET {ws}/cycles/{id}/statements (BE-061)', () => {
         status: 'paid',
         carried_in_cents: 0,
         carried_out_cents: 0,
+        closed_on: null,
+        projected_cents: 41000,
       },
     ]);
   });
