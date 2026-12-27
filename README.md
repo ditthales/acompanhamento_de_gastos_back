@@ -563,6 +563,14 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   continua escondido, e o combinado de outra pessoa também. Um ciclo só com previsão entra na lista. A função
   nova, `my_debt_cycle_balances`, tem outro nome para a API anterior continuar lendo `my_debt_cycles` durante o
   deploy; a antiga pode sair numa migração futura. A D-046 é do frontend. Migração `051`.
+- **D-048 · Pré-pago é só acompanhamento: fica fora de ciclos e totais (BE-204).** Vale-alimentação e
+  vale-refeição têm tabelas próprias, `prepaid_cards` e `prepaid_movements`, sem `cycle_id`. O cartão não é
+  uma conta e o gasto não é um lançamento, então nenhum total, categoria ou orçamento precisa aprender a
+  ignorá-los, e fechar um ciclo não trava o cartão. O saldo é a soma dos movimentos, vale para hoje (data
+  futura dá `422 future_date`) e pode ficar negativo. Conferir o saldo grava a diferença como ajuste. A
+  recarga não entra sozinha, porque a data real muda com fim de semana e feriado: o cartão só avisa que ela
+  era esperada, e registrar a recarga ou conferir o saldo resolve. Código: `src/modules/prepaid/`. Migração
+  `052`.
 
 ## Produção
 

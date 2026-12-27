@@ -20,6 +20,9 @@ import { CreateRecurringTemplateBody } from '../recurring/schemas.js';
 import { createTemplate } from '../recurring/service.js';
 import { CreateSettlementBody } from '../settlements/schemas.js';
 import { createSettlement } from '../settlements/service.js';
+import { CreatePrepaidCardBody, CreatePrepaidMovementBody } from '../prepaid/schemas.js';
+import { createMovement as createPrepaidMovement } from '../prepaid/movements.js';
+import { createCard } from '../prepaid/service.js';
 import { createSplitRule } from '../split-rules/service.js';
 import {
   CreateTransactionBody,
@@ -40,6 +43,7 @@ import {
   GOALS,
   INSTALLMENTS,
   PEOPLE,
+  PREPAID,
   RAFAEL_IN_CURRENT,
   RECURRING,
   SPLIT_RULE,
@@ -97,6 +101,37 @@ export async function fill(tx: Tx, ws: string, today: IsoDate): Promise<void> {
   for (const [i, cycle] of cycles.slice(0, CLOSED_CYCLES + 1).entries()) {
     await openCycle(tx, ws, cycle.id, { close_current: true });
     await liveThrough(tx, ws, ids, cycle, today, i === CLOSED_CYCLES);
+  }
+  await fillPrepaid(tx, ws, today);
+}
+
+/** O vale-refeição: saldo de abertura, gastos e a última recarga. */
+async function fillPrepaid(tx: Tx, ws: string, today: IsoDate): Promise<void> {
+  const daysAgo = (days: number) => addDays(today, -days);
+  const toppedUpOn = daysAgo(PREPAID.topupDaysAgo);
+  const card = await createCard(
+    tx,
+    ws,
+    CreatePrepaidCardBody.parse({
+      name: PREPAID.name,
+      color: PREPAID.color,
+      balance_cents: PREPAID.opening.cents,
+      topup_cents: PREPAID.topup,
+      topup_day: Number(toppedUpOn.slice(8)),
+    }),
+    daysAgo(PREPAID.opening.daysAgo),
+  );
+  const movements = [
+    { kind: 'topup', amount_cents: PREPAID.topup, occurred_on: toppedUpOn },
+    ...PREPAID.spends.map((s) => ({
+      kind: 'spend',
+      description: s.description,
+      amount_cents: s.cents,
+      occurred_on: daysAgo(s.daysAgo),
+    })),
+  ];
+  for (const m of movements) {
+    await createPrepaidMovement(tx, ws, card.id, CreatePrepaidMovementBody.parse(m), today);
   }
 }
 

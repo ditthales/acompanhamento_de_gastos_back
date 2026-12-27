@@ -150,6 +150,7 @@ describe('conta de demonstração (BE-192)', () => {
       '/installment-plans',
       '/installment-plans?type=income',
       '/goals',
+      '/prepaid-cards',
       '/budgets',
       '/settlements',
       `/cycles/${now.id}/budgets`,

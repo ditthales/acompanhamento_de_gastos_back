@@ -154,6 +154,27 @@ export const GOALS: {
   { name: 'Viagem', target: 600000, initial: 210000, monthly: 30000, color: '#3D85C6' },
 ];
 
+/**
+ * Cartão pré-pago (BE-204). Aqui `daysAgo` conta de hoje para trás, porque o cartão não segue o ciclo. A
+ * recarga caiu há 12 dias e se repete no mesmo dia do mês.
+ */
+export const PREPAID = {
+  name: 'Vale-refeição',
+  color: '#E69138',
+  topup: 80000,
+  topupDaysAgo: 12,
+  opening: { cents: 9640, daysAgo: 20 },
+  spends: [
+    { description: 'Almoço', cents: 3890, daysAgo: 18 },
+    { description: 'Padaria', cents: 2150, daysAgo: 14 },
+    { description: 'Almoço', cents: 4280, daysAgo: 11 },
+    { description: 'Restaurante por quilo', cents: 5160, daysAgo: 8 },
+    { description: 'Almoço com o time', cents: 7240, daysAgo: 5 },
+    { description: 'Cafeteria', cents: 1890, daysAgo: 3 },
+    { description: 'Almoço', cents: 3990, daysAgo: 1 },
+  ],
+};
+
 /** O Rafael já pagou uma parte do ciclo atual e combinou pagar menos do que deve (D-029). */
 export const RAFAEL_IN_CURRENT = { paid: 70000, paidOnDay: 13, agreed: 120000 };
 
