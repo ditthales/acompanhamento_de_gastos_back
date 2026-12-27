@@ -1060,6 +1060,7 @@ describe('ferramentas de leitura dos agentes (BE-164)', () => {
         const seen: Json = {};
         for (const { name } of TOOLS) {
           const args = name === 'listar_cadastros' ? { kind: 'accounts' } : {};
+          if (name === 'historico_de_alteracoes') continue;
           if (name !== 'pre_pagos') seen[name] = await ask(name, args);
         }
         return seen;
@@ -1157,7 +1158,8 @@ describe('ferramentas de leitura dos agentes (BE-164)', () => {
     ];
     const answers = async (agent: Client) => {
       const seen: Record<string, Json> = {};
-      for (const { name } of TOOLS) {
+      // O histórico é só do dono do espaço (BE-211).
+      for (const { name } of TOOLS.filter((t) => t.name !== 'historico_de_alteracoes')) {
         const args = name === 'listar_cadastros' ? { kind: 'people' } : {};
         const res = await agent.callTool({ name, arguments: args });
         expect(res.isError ?? false, name).toBe(false);

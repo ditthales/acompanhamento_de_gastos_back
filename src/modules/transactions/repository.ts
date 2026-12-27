@@ -602,3 +602,24 @@ export async function findSelfId(tx: Tx, workspaceId: string): Promise<string | 
   );
   return rows[0]?.id;
 }
+
+/**
+ * O valor de lançamentos excluídos, por id. O histórico guarda só a exclusão; o `deleted_at` dela garante
+ * que o lançamento não foi restaurado e alterado depois.
+ */
+export async function deletedTransactionAmounts(
+  tx: Tx,
+  workspaceId: string,
+  deletions: readonly { id: string; deleted_at: string }[],
+): Promise<Map<string, number>> {
+  if (deletions.length === 0) return new Map();
+  const { rows } = await tx.query<{ id: string; amount_cents: number }>(
+    `SELECT t.id, t.amount_cents
+       FROM transactions t
+       JOIN unnest($2::uuid[], $3::timestamptz[]) AS d (id, deleted_at)
+         ON d.id = t.id AND d.deleted_at = t.deleted_at
+      WHERE t.workspace_id = $1`,
+    [workspaceId, deletions.map((d) => d.id), deletions.map((d) => d.deleted_at)],
+  );
+  return new Map(rows.map((row) => [row.id, row.amount_cents]));
+}
