@@ -33,6 +33,7 @@ export const OPENAPI_TAGS = [
   { name: 'recurring', description: 'Recorrentes' },
   { name: 'settlements', description: 'Acertos e saldos' },
   { name: 'goals', description: 'Metas e reservas' },
+  { name: 'prepaid', description: 'Cartões pré-pagos' },
   { name: 'reports', description: 'Relatórios' },
   { name: 'agents', description: 'Agentes de IA' },
   { name: 'audit', description: 'Histórico de alterações' },

@@ -114,6 +114,17 @@ export async function fillWorkspace(ws: { id: string }) {
      VALUES ($1, $2, $3, 100, '2027-01-10')`,
     [...w, goal.rows[0]!.id, jan.id],
   );
+  const prepaid = await asOwner<{ id: string }>(
+    `INSERT INTO prepaid_cards (workspace_id, name, topup_cents, topup_day)
+     VALUES ($1, 'Refeição', 80000, 1) RETURNING id`,
+    w,
+  );
+  await asOwner(
+    `INSERT INTO prepaid_movements (workspace_id, card_id, kind, amount_cents, occurred_on, description)
+     VALUES ($1, $2, 'opening', 50000, '2027-01-05', NULL),
+            ($1, $2, 'spend', -8000, '2027-01-10', 'Almoço')`,
+    [...w, prepaid.rows[0]!.id],
+  );
   await asOwnerUnguarded(
     `INSERT INTO account_statements (workspace_id, account_id, cycle_id, closing_date, due_date)
      VALUES ($1, $2, $3, '2027-01-20', '2027-01-28') ON CONFLICT DO NOTHING`,

@@ -113,6 +113,12 @@ export function statementDates(
   return { closingDate, dueDate };
 }
 
+/** Dias de `from` até `to` (`to − from`): `daysBetween('2026-12-27', '2027-01-01')` = 5. */
+export function daysBetween(from: IsoDate, to: IsoDate): number {
+  const utc = ({ year, month, day }: Ymd) => Date.UTC(year, month - 1, day);
+  return (utc(parse(to)) - utc(parse(from))) / 86_400_000;
+}
+
 /** Soma `n` dias (pode ser negativo): `addDays('2027-01-04', 1)` = `'2027-01-05'`. */
 export function addDays(date: IsoDate, n: number): IsoDate {
   const d = parse(date);

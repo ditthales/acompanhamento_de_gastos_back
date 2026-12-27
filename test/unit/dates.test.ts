@@ -4,6 +4,7 @@ import {
   addMonths,
   clampDay,
   dayInCycle,
+  daysBetween,
   daysInMonth,
   defaultEnd,
   defaultLabel,
@@ -17,6 +18,13 @@ describe('lib/dates (BE-031)', () => {
     expect(daysInMonth(2027, 2)).toBe(28);
     expect(daysInMonth(2028, 2)).toBe(29);
     expect(daysInMonth(2026, 4)).toBe(30);
+  });
+
+  it('daysBetween atravessa o mês e o ano', () => {
+    expect(daysBetween('2026-12-27', '2027-01-01')).toBe(5);
+    expect(daysBetween('2027-02-01', '2027-03-01')).toBe(28);
+    expect(daysBetween('2027-01-01', '2027-01-01')).toBe(0);
+    expect(daysBetween('2027-01-02', '2027-01-01')).toBe(-1);
   });
 
   it('clampDay limita ao fim do mês', () => {

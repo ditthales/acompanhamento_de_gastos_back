@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { date, multi, uuid } from '../../lib/schemas.js';
 
-/** Tabelas com o gatilho do histórico (migrações 040 e 043). Um teste compara a lista com o banco. */
+/** Tabelas com o gatilho do histórico (migrações 040, 043 e 052). Um teste compara a lista com o banco. */
 export const AUDITED_TABLES = [
   'transactions',
   'transaction_shares',
@@ -21,6 +21,8 @@ export const AUDITED_TABLES = [
   'goal_cycle_plans',
   'goal_movements',
   'workspace_members',
+  'prepaid_cards',
+  'prepaid_movements',
 ] as const;
 
 const Table = z.enum(AUDITED_TABLES, { error: 'must be an audited table' });

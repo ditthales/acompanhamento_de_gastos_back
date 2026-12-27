@@ -32,6 +32,7 @@ import { peopleRoutes } from './modules/people/routes.js';
 import { passkeyRoutes } from './modules/passkeys/routes.js';
 import pushPlugin from './modules/push/plugin.js';
 import { pushRoutes } from './modules/push/routes.js';
+import { prepaidRoutes } from './modules/prepaid/routes.js';
 import { recurringRoutes } from './modules/recurring/routes.js';
 import { reportRoutes } from './modules/reports/routes.js';
 import { settlementRoutes } from './modules/settlements/routes.js';
@@ -169,6 +170,9 @@ export async function buildApp(config: Config, options: BuildAppOptions = {}) {
 
   // BE-124: {ws}/goals e {ws}/goal-movements.
   await app.register(goalRoutes);
+
+  // BE-204: {ws}/prepaid-cards e {ws}/prepaid-movements.
+  await app.register(prepaidRoutes);
 
   // BE-161: {ws}/reports.
   await app.register(reportRoutes);
