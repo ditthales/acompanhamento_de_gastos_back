@@ -11,7 +11,7 @@ import {
   PushOutbox,
   type PushMessage,
 } from '../../src/modules/push/outbox.js';
-import { parseRetryAfter, PushSender } from '../../src/modules/push/sender.js';
+import { parseRetryAfter, PushSender, topicHeader } from '../../src/modules/push/sender.js';
 import { login, testConfig } from '../helpers/app.js';
 import { asOwner, resetDb } from '../helpers/db.js';
 import { makeUser } from '../helpers/factories.js';
@@ -105,7 +105,10 @@ describe('fila de notificações (BE-201)', () => {
       },
       app_badge: '3',
     });
-    expect(headers).toMatchObject({ 'content-encoding': 'aes128gcm', topic: 'vencimentos' });
+    expect(headers).toMatchObject({
+      'content-encoding': 'aes128gcm',
+      topic: topicHeader('vencimentos'),
+    });
     expect(Number(headers.ttl)).toBeGreaterThan(3500);
     expect(Number(headers.ttl)).toBeLessThanOrEqual(3600);
     expect(await rows()).toMatchObject([
@@ -186,6 +189,36 @@ describe('fila de notificações (BE-201)', () => {
     expect(service.deliveries).toHaveLength(1);
     expect(await rows()).toMatchObject([{ failed: true, has_payload: false }]);
     expect(raw).toMatch(new RegExp(`"level":50.*"status":${status}`));
+  });
+
+  it.each(['teste', 'x', 'v-abcdefghijklmnop', 'nove-letr'])(
+    'o assunto "%s" chega em um Topic que a Apple aceita (BE-199)',
+    async (topic) => {
+      await service.addDevice(user, '/a');
+      await enqueue({ topic });
+      await outbox.flush();
+      expect(await rows()).toMatchObject([{ sent: true }]);
+      const sent = service.deliveries[0]!.headers.topic as string;
+      expect(sent).toMatch(/^[\w-]{32}$/);
+      expect(sent).not.toBe(topicHeader(`${topic}2`));
+      expect(service.deliveries[0]!.message).toMatchObject({ notification: { tag: topic } });
+    },
+  );
+
+  it.each([
+    ['{"reason":"BadJwtToken"}', 'BadJwtToken'],
+    ['{"reason":"https://web.push.apple.com/segredo"}', undefined],
+    ['<html>segredo</html>', undefined],
+    [`{"reason":"Grande","x":"${'segredo'.repeat(500)}"}`, undefined],
+  ])('a recusa vai para o log só com o motivo: %.40s', async (answer, reason) => {
+    await service.addDevice(user, '/a');
+    service.respond.set('/a', 403);
+    service.answer = answer;
+    await enqueue();
+    await outbox.flush();
+    const line = raw.split('\n').find((l) => l.includes('recusada'))!;
+    expect((JSON.parse(line) as { reason?: string }).reason).toBe(reason);
+    expect(raw).not.toContain('segredo');
   });
 
   it.each([429, 500, 503])('%i tenta de novo, até 5 vezes', async (status) => {

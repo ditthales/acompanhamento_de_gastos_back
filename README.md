@@ -219,7 +219,8 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   com o par VAPID, no formato do [Declarative Web Push](https://webkit.org/blog/16535/meet-declarative-web-push/),
   que o iPhone mostra sem o service worker. São até 5 tentativas em cerca de 3 h, só até `expires_at`; `404` e
   `410` apagam o aparelho; outro erro `4xx` é nosso e sai no log em `error`. `topic` faz a nova substituir a que
-  ainda não chegou. O log diz o serviço e o código, nunca o endereço nem o texto. A pessoa confere com
+  ainda não chegou, e vai como hash de 32 caracteres: a Apple recusa o que não decodifica como base64url (BE-199).
+  O log diz o serviço, o código e o motivo da recusa, nunca o endereço nem o texto. A pessoa confere com
   `POST /v1/me/push/test`. O laço é o mesmo da fila de e-mails (`src/lib/polling-queue.ts`).
 - **Notificações, lembretes de vencimento** (BE-202): a cada 5 minutos, a API procura quem tem aparelho, não
   desligou `due_reminders` e já passou da hora escolhida no próprio fuso (até as 22h). Manda no máximo um aviso
