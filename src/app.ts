@@ -24,6 +24,7 @@ import { healthRoutes } from './modules/health/routes.js';
 import { installmentRoutes } from './modules/installments/routes.js';
 import { mcpRoutes } from './modules/mcp/routes.js';
 import { meRoutes } from './modules/me/routes.js';
+import { memberRoutes } from './modules/members/routes.js';
 import { oauthRoutes } from './modules/oauth/routes.js';
 import { peopleRoutes } from './modules/people/routes.js';
 import { recurringRoutes } from './modules/recurring/routes.js';
@@ -115,6 +116,7 @@ export async function buildApp(config: Config, options: BuildAppOptions = {}) {
 
   // BE-020 e BE-021: /v1/workspaces e {ws}.
   await app.register(workspaceRoutes);
+  await app.register(memberRoutes);
 
   // BE-149: {ws}/export.
   await app.register(exportRoutes);

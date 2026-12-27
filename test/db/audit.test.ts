@@ -13,7 +13,7 @@ import {
 } from '../helpers/factories.js';
 import { fillWorkspace } from '../helpers/fill-workspace.js';
 
-/** Tabelas do espaço que ficam fora do histórico, de propósito: cadastros, membros e credenciais. */
+/** Tabelas do espaço que ficam fora do histórico, de propósito: cadastros e credenciais. */
 const NOT_AUDITED = [
   'accounts',
   'agent_grants',
@@ -23,7 +23,6 @@ const NOT_AUDITED = [
   'people',
   'split_rule_participants',
   'split_rules',
-  'workspace_members',
 ];
 
 interface Logged {
@@ -77,9 +76,12 @@ describe('gatilho do histórico (BE-170)', () => {
 
   it('grava a criação em cada tabela, com o que identifica o item', async () => {
     await fillWorkspace(ws);
+    await addMember(ws, await makeUser(), 'editor');
     for (const table of AUDITED_TABLES) {
+      // Quem cria o espaço entra como dono na mesma hora, e isso não é registrado.
+      const where = table === 'workspace_members' ? `AND role <> 'owner'` : '';
       const { rows } = await asOwner<{ n: number }>(
-        `SELECT count(*)::int AS n FROM ${table} WHERE workspace_id = $1`,
+        `SELECT count(*)::int AS n FROM ${table} WHERE workspace_id = $1 ${where}`,
         [ws.id],
       );
       const created = await logged(`table_name = $1 AND action = 'INSERT'`, [table]);
@@ -240,7 +242,8 @@ describe('gatilho do histórico (BE-170)', () => {
         asAppUser(user.id, async (c) => (await c.query('SELECT 1 FROM audit_log')).rowCount);
       const editor = await makeUser();
       await addMember(ws, editor, 'editor');
-      expect(await see(ana)).toBe(1);
+      // A mudança de antes e a entrada do editor.
+      expect(await see(ana)).toBe(2);
       expect(await see(editor)).toBe(0);
       expect(await see(await makeRegisteredUser())).toBe(0);
     });

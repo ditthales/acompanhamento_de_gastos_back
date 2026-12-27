@@ -344,6 +344,7 @@ const expectedFunctions = [
   'my_workspaces',
   'plan_self_ratio',
   'purge_workspace',
+  'remove_member',
   'self_ratio',
   'set_updated_at',
   'split_rule_ratios',

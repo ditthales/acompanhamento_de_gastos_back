@@ -76,6 +76,13 @@ describe('o que a conta de demonstração não muda (BE-193)', () => {
     ['reenviar a confirmação', 'POST', () => '/v1/me/email/resend'],
     ['criar um espaço', 'POST', () => '/v1/workspaces', { name: 'Outro' }],
     ['arquivar o espaço', 'DELETE', (ws) => ws],
+    [
+      'mudar o papel de um membro',
+      'PATCH',
+      (ws) => `${ws}/members/0f4a7f1e-52a3-4a65-9f0f-7a3c5b0e2d11`,
+      { role: 'viewer' },
+    ],
+    ['remover um membro', 'DELETE', (ws) => `${ws}/members/0f4a7f1e-52a3-4a65-9f0f-7a3c5b0e2d11`],
     ['criar acesso de agente', 'POST', (ws) => `${ws}/agent-grants`, { name: 'Agente' }],
     [
       'autorizar um agente',
