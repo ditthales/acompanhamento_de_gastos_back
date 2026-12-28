@@ -124,10 +124,15 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
 - **CORS**: só as origens de `CORS_ORIGINS`, com credenciais (cookie de refresh).
 - **Cabeçalhos de segurança**: `@fastify/helmet` com os padrões.
 - **Sessão (BE-011 a BE-013)**: access token de 15 min no `Authorization` e refresh token de 30
-  dias no cookie `refresh_token` (`HttpOnly; Secure; SameSite=Strict; Path=/v1/auth`, com
+  dias no cookie `refresh_token_<id do usuário>` (`HttpOnly; Secure; SameSite=Strict; Path=/v1/auth`, com
   `Domain` de `COOKIE_DOMAIN`). `POST /v1/auth/refresh` exige `X-Requested-With: fetch`, rotaciona
   o token e, se um token já usado voltar depois de 10 s, revoga a sessão inteira. A sessão termina
   30 dias depois do login, mesmo renovando.
+- **Várias contas no navegador** (BE-212, D-050): cada conta que entra tem o próprio cookie, até 5
+  (`409 TOO_MANY_ACCOUNTS`). `user_id` em `/refresh` e `/logout` diz de qual é a sessão; sem ele, vale o
+  login mais recente. `GET /v1/auth/accounts` lista as que ainda valem, e `all_accounts` no logout sai de
+  todas. O dono é sempre o do token, nunca o do nome do cookie. O cookie antigo, `refresh_token`, continua
+  aceito e é trocado na primeira renovação.
 - **Cadastro** (BE-145): `REGISTRATION_MODE` diz quem cria conta: `open` (padrão em desenvolvimento),
   `invite` (padrão em produção) ou `closed`. O convite vale 7 dias e um uso, pode ser preso a um
   e-mail, e o banco só guarda o hash dele. `npm run invite -- --email pessoa@exemplo.com` cria um e
@@ -227,6 +232,9 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   junto. O endereço só é aceito se for de um serviço de envio conhecido (`src/modules/push/endpoint.ts`),
   porque a API manda pedidos para ele. `push_subscriptions` e `notification_preferences` não têm RLS: só
   `src/modules/push/` as consulta (regra de lint). Para testar local: `deploy/setup-push.sh --print`.
+- **Notificações, várias contas** (BE-213, D-051): o mesmo endereço pode ser de todas as contas logadas no
+  aparelho. O toque leva `conta=<id>`. Com mais de uma, o texto termina em "Conta de Ana" e o número do ícone
+  não vai; isso é decidido no envio. Registrar o aparelho tira dele as contas cuja sessão acabou.
 - **Notificações, envio** (BE-201): quem precisa avisar chama `enqueuePush(tx, userId, …)`, que põe uma linha por
   aparelho em `push_outbox`, na transação da ação. A API envia a cada 10 s, cifrado para o aparelho e assinado
   com o par VAPID, no formato do [Declarative Web Push](https://webkit.org/blog/16535/meet-declarative-web-push/),
@@ -591,6 +599,19 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   nenhum saldo de lá. Desligar a pessoa apaga o compartilhamento, por um gatilho em `people`, para o acesso
   não voltar num convite novo nem passar a outra pessoa no mesmo cadastro. Arquivar o cartão só esconde.
   Migração `053`.
+- **D-050 · Uma sessão por conta no navegador, e a aba diz qual usar (BE-212).** Entrar com outra conta
+  escrevia por cima do cookie da primeira. Agora há um cookie por conta, com o id no nome, e os refresh tokens
+  continuam fora do alcance do JavaScript. O servidor não guarda uma "conta ativa": duas abas podem estar em
+  contas diferentes, e uma renovação em segundo plano de uma nunca troca a da outra. Sem `user_id` vale o
+  login mais recente, que é o que a versão anterior do app espera; por isso a API pode ser publicada antes
+  dele, e ninguém precisa entrar de novo. Rotação e detecção de reuso são por conta. O limite de 5 existe
+  para o cabeçalho `Cookie` ficar pequeno. Trocar de conta não pede senha: quem desbloqueou o aparelho já
+  tinha acesso às duas sessões. Muda BE-011 a BE-014, BE-150 e BE-203.
+- **D-051 · Notificações de todas as contas logadas no aparelho (BE-213).** O navegador tem um endereço de envio
+  só, e ele era de uma pessoa: trocar de conta calaria os lembretes da outra. Agora é um par de endereço e
+  pessoa. Quem sai deixa de receber, como antes; quem só deixou a sessão vencer deixa de receber quando outra
+  conta registra o aparelho. O aviso diz de quem é, mesmo com a opção de esconder nomes e valores, porque sem
+  isso não dá para saber que conta abrir. Muda BE-200, BE-201 e BE-202. Migração `054`.
 
 ## Produção
 

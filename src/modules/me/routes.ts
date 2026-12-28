@@ -6,7 +6,7 @@ import { withUserTx } from '../../db/tx.js';
 import { errorResponses } from '../../lib/schemas.js';
 import { resendVerification } from '../auth/email-verification.js';
 import { User } from '../auth/schemas.js';
-import { clearRefreshCookie } from '../auth/session.js';
+import { clearRefreshCookie, refreshCookieName } from '../auth/session.js';
 import { DeleteMeBody, Me, UpdateMeBody } from './schemas.js';
 import * as service from './service.js';
 
@@ -73,14 +73,14 @@ export const meRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         tags: ['me'],
         body: DeleteMeBody,
         response: {
-          204: z.null().describe('Conta excluída. `Set-Cookie` apaga o `refresh_token`.'),
+          204: z.null().describe('Conta excluída. `Set-Cookie` apaga o cookie da sessão.'),
           ...errorResponses(400, 401, 403, 409, 429),
         },
       },
     },
     async (req, reply) => {
       await service.deleteMe(app.loginLockout, req.user.id, req.body.password);
-      clearRefreshCookie(reply, app.config);
+      clearRefreshCookie(reply, app.config, refreshCookieName(req.user.id));
       return reply.code(204).send(null);
     },
   );

@@ -17,8 +17,8 @@ import type { PushResponse, PushSender } from './sender.js';
 export const PUSH_BACKOFF_SECONDS = [60, 5 * 60, 30 * 60, 2 * 60 * 60, 5 * 60] as const;
 /** Envios ao mesmo tempo, para um serviço lento não segurar os outros aparelhos. */
 const CONCURRENCY = 5;
-/** Os serviços aceitam 4 KB já cifrados. A folga é da cifra e do que `toDeclarative` acrescenta. */
-export const MAX_MESSAGE_BYTES = 3500;
+/** Os serviços aceitam 4 KB já cifrados. A folga é da cifra e do que `toDeclarative` acrescenta, com o nome da conta. */
+export const MAX_MESSAGE_BYTES = 3300;
 
 export interface PushMessage {
   title: string;
@@ -58,22 +58,29 @@ export async function enqueuePush(
  * O formato do Declarative Web Push: o iPhone mostra sem depender do service worker, e o do app lê o mesmo
  * JSON nos outros navegadores (FE-158). O `app_badge` é do WebKit, na raiz e como texto; ainda não está na
  * especificação do W3C.
+ *
+ * `conta` no endereço faz o toque abrir a conta certa (BE-213). Num aparelho com mais de uma, `accountName`
+ * diz de quem é o aviso, e o número do ícone não vai: ele é um só, e o de uma apagaria o da outra.
  */
 export function toDeclarative(
   appUrl: string,
   { title, body, path, badge }: StoredMessage,
   topic: string | null,
+  account: { id: string; name: string | null },
 ): string {
+  const url = new URL(appUrl + path);
+  url.searchParams.set('conta', account.id);
+  const text = [body, account.name && `Conta de ${account.name}`].filter(Boolean).join('\n');
   return JSON.stringify({
     web_push: 8030,
     notification: {
       title,
-      ...(body ? { body } : {}),
+      ...(text ? { body: text } : {}),
       lang: 'pt-BR',
-      navigate: appUrl + path,
+      navigate: url.href,
       ...(topic ? { tag: topic } : {}),
     },
-    ...(badge === undefined ? {} : { app_badge: String(badge) }),
+    ...(badge === undefined || account.name !== null ? {} : { app_badge: String(badge) }),
   });
 }
 
@@ -121,7 +128,10 @@ export class PushOutbox extends PollingQueue {
     const fields = { push_id: id, service: new URL(push.endpoint).hostname, attempts };
     let response: PushResponse;
     try {
-      const payload = toDeclarative(this.appUrl, push.payload as StoredMessage, topic);
+      const payload = toDeclarative(this.appUrl, push.payload as StoredMessage, topic, {
+        id: push.user_id,
+        name: push.account_name,
+      });
       response = await this.sender.send(push, payload, { ttl, topic });
     } catch (error) {
       const { code, name } = error as { code?: unknown; name?: unknown };
@@ -136,7 +146,7 @@ export class PushOutbox extends PollingQueue {
         this.log.info({ ...fields, status }, 'notificação enviada');
         return;
       case 'gone':
-        await withAnonTx((tx) => deleteDevice(tx, push.subscription_id));
+        await withAnonTx((tx) => deleteDevice(tx, push.endpoint));
         this.log.info({ ...fields, status }, 'aparelho não existe mais: apagado');
         return;
       case 'retry':

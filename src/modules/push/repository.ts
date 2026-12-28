@@ -4,7 +4,10 @@ import type { Tx } from '../../db/tx.js';
 import type { IsoDate } from '../../lib/dates.js';
 import type { NotificationPreferencesBody, UpdatePreferencesInput } from './schemas.js';
 
-/** Guarda o aparelho. O mesmo endereço é um aparelho só: se era de outra pessoa, passa para esta. */
+/**
+ * Guarda o aparelho para esta pessoa, sem tirá-lo das outras contas logadas nele (BE-213). As de sessão que
+ * já acabou saem: senão, os avisos de quem deixou de usar o aparelho chegariam a quem o usa agora.
+ */
 export async function upsertSubscription(
   tx: Tx,
   s: {
@@ -16,13 +19,19 @@ export async function upsertSubscription(
   },
 ): Promise<void> {
   await tx.query(
+    `DELETE FROM push_subscriptions s
+      WHERE s.endpoint = $1 AND s.user_id <> $2
+        AND NOT EXISTS (SELECT 1 FROM refresh_tokens t
+                         WHERE t.family_id = s.session_id AND t.revoked_at IS NULL
+                           AND t.expires_at > now())`,
+    [s.endpoint, s.userId],
+  );
+  await tx.query(
     `INSERT INTO push_subscriptions (user_id, session_id, endpoint, p256dh, auth)
      VALUES ($1, $2, $3, $4, $5)
-     ON CONFLICT (endpoint) DO UPDATE
-        SET user_id = excluded.user_id, session_id = excluded.session_id,
-            p256dh = excluded.p256dh, auth = excluded.auth, last_seen_at = now(),
-            created_at = CASE WHEN push_subscriptions.user_id = excluded.user_id
-                              THEN push_subscriptions.created_at ELSE now() END`,
+     ON CONFLICT (endpoint, user_id) DO UPDATE
+        SET session_id = excluded.session_id, p256dh = excluded.p256dh, auth = excluded.auth,
+            last_seen_at = now()`,
     [s.userId, s.sessionId ?? null, s.endpoint, s.p256dh, s.auth],
   );
 }
@@ -94,7 +103,9 @@ export async function insertPush(
 
 export interface PushRow extends PushTarget {
   id: string;
-  subscription_id: string;
+  user_id: string;
+  /** O nome de quem é o aviso, se o aparelho tem mais de uma conta (BE-213). */
+  account_name: string | null;
   payload: unknown;
   topic: string | null;
   /** Segundos até vencer. */
@@ -112,7 +123,7 @@ export async function claimNextPush(
     `UPDATE push_outbox o
         SET attempts = o.attempts + 1,
             next_attempt_at = now() + make_interval(secs => ($1::int[])[o.attempts + 1])
-       FROM push_subscriptions s
+       FROM push_subscriptions s JOIN users u ON u.id = s.user_id
       WHERE s.id = o.subscription_id
         AND o.id = (SELECT id FROM push_outbox
                      WHERE sent_at IS NULL AND failed_at IS NULL AND next_attempt_at <= now()
@@ -120,9 +131,12 @@ export async function claimNextPush(
                      ORDER BY next_attempt_at
                      LIMIT 1
                        FOR UPDATE SKIP LOCKED)
-      RETURNING o.id, o.subscription_id, o.payload, o.topic, o.attempts,
+      RETURNING o.id, s.user_id, o.payload, o.topic, o.attempts,
                 ceil(extract(epoch FROM o.expires_at - now()))::int AS ttl,
-                s.endpoint, s.p256dh, s.auth`,
+                s.endpoint, s.p256dh, s.auth,
+                CASE WHEN EXISTS (SELECT 1 FROM push_subscriptions other
+                                   WHERE other.endpoint = s.endpoint AND other.user_id <> s.user_id)
+                     THEN u.display_name END AS account_name`,
     [backoffSeconds],
   );
   return rows[0];
@@ -148,9 +162,9 @@ export async function delayPush(tx: Tx, id: string, seconds: number): Promise<vo
   );
 }
 
-/** O aparelho não existe mais. O que havia na fila para ele sai em cascata. */
-export async function deleteDevice(tx: Tx, subscriptionId: string): Promise<void> {
-  await tx.query('DELETE FROM push_subscriptions WHERE id = $1', [subscriptionId]);
+/** O aparelho não existe mais, para nenhuma conta. O que havia na fila para ele sai em cascata. */
+export async function deleteDevice(tx: Tx, endpoint: string): Promise<void> {
+  await tx.query('DELETE FROM push_subscriptions WHERE endpoint = $1', [endpoint]);
 }
 
 /** Desiste das que venceram e das que estavam na última tentativa quando a API caiu. Devolve quantas. */

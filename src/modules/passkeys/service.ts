@@ -14,7 +14,7 @@ import { checkCurrentPassword, type PasswordLockout } from '../auth/current-pass
 import { findUserById, lockActiveUserCredential } from '../auth/repository.js';
 import type { AuthSessionBody } from '../auth/schemas.js';
 import { openSession, type AuthServiceDeps } from '../auth/service.js';
-import type { Session } from '../auth/session.js';
+import type { BrowserToken, Session } from '../auth/session.js';
 import { enqueueEmail } from '../email/outbox.js';
 import * as repo from './repository.js';
 import type {
@@ -204,6 +204,7 @@ export async function passkeyLogin(
   deps: AuthServiceDeps & { config: RpConfig },
   { credential }: PasskeyLoginInput,
   userAgent: string | undefined,
+  browser: readonly BrowserToken[],
 ): Promise<{ body: AuthSessionBody; session: Session }> {
   const { config } = deps;
   const invalid = () => new ApiError(401, 'INVALID_PASSKEY');
@@ -245,6 +246,6 @@ export async function passkeyLogin(
     if (!(await repo.markPasskeyUsed(tx, stored.id, newCounter))) throw invalid();
     const user = await findUserById(tx, stored.user_id);
     if (!user) throw invalid();
-    return openSession(tx, deps, user, userAgent);
+    return openSession(tx, deps, user, userAgent, browser);
   });
 }

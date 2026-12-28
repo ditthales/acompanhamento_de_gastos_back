@@ -80,7 +80,7 @@ describe('POST /v1/auth/login (BE-012)', () => {
     });
 
     const cookie = parseSetCookie(res.headers['set-cookie']);
-    expect(cookie.name).toBe('refresh_token');
+    expect(cookie.name).toMatch(/^refresh_token_[0-9a-f-]{36}$/);
     expect(cookie.value).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(cookie.attrs).toMatchObject({
       httponly: true,

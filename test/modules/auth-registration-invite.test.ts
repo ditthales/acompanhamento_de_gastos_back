@@ -131,7 +131,7 @@ describe('cadastro só por convite (BE-145)', () => {
       accessTokens: { sign: () => Promise.reject(new Error('falha simulada')) },
     };
     const input = { ...BODY, email: 'b@exemplo.com', invite_code: code };
-    await expect(service.register(deps, input, undefined)).rejects.toThrow('falha simulada');
+    await expect(service.register(deps, input, undefined, [])).rejects.toThrow('falha simulada');
 
     expect((await register({ email: 'b@exemplo.com', invite_code: code })).statusCode).toBe(201);
   });

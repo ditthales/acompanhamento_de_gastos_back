@@ -67,7 +67,7 @@ describe('logs (BE-010)', () => {
     expect(res.statusCode).toBe(200);
     expect(raw.length).toBeGreaterThan(0);
 
-    const refresh = /refresh_token=([^;]+)/.exec(String(res.headers['set-cookie']))?.[1];
+    const refresh = /refresh_token_[0-9a-f-]+=([^;]+)/.exec(String(res.headers['set-cookie']))?.[1];
     const access = res.json<{ access_token: string }>().access_token;
     expect(refresh).toBeDefined();
     for (const secret of [

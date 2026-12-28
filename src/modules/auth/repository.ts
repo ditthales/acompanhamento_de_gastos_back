@@ -213,6 +213,40 @@ export async function findRefreshTokenForUpdate(
   return rows[0];
 }
 
+/** Uma sessão guardada neste navegador (BE-212). */
+export interface BrowserSessionRow {
+  token_hash: Buffer;
+  user_id: string;
+  family_id: string;
+  is_demo: boolean;
+  email: string;
+  display_name: string;
+  /** Ainda renova: nem vencida, nem revogada, nem já usada há mais que a tolerância, e de conta ativa. */
+  usable: boolean;
+}
+
+/**
+ * De quem são estes tokens, sem travar nem mudar nada. Primeiro as que ainda valem e, entre elas, a do
+ * login mais recente: o vencimento conta a partir dele e não muda ao renovar.
+ */
+export async function findBrowserSessions(
+  tx: Tx,
+  tokenHashes: Buffer[],
+  graceSeconds: number,
+): Promise<BrowserSessionRow[]> {
+  if (tokenHashes.length === 0) return [];
+  const { rows } = await tx.query<BrowserSessionRow>(
+    `SELECT t.token_hash, t.user_id, t.family_id, u.is_demo, u.email::text AS email, u.display_name,
+            (t.expires_at > now() AND t.revoked_at IS NULL AND u.deleted_at IS NULL
+             AND (t.used_at IS NULL OR now() - t.used_at <= make_interval(secs => $2))) AS usable
+       FROM refresh_tokens t JOIN users u ON u.id = t.user_id
+      WHERE t.token_hash = ANY ($1::bytea[])
+      ORDER BY usable DESC, t.expires_at DESC, t.created_at DESC, t.id`,
+    [tokenHashes, graceSeconds],
+  );
+  return rows;
+}
+
 /** Marca o refresh token como usado (rotação). */
 export async function markRefreshTokenUsed(tx: Tx, id: string): Promise<void> {
   await tx.query('UPDATE refresh_tokens SET used_at = now() WHERE id = $1', [id]);
@@ -240,20 +274,6 @@ export async function lockActiveSession(tx: Tx, familyId: string): Promise<boole
     [familyId],
   );
   return rows.length > 0;
-}
-
-/** Dono (e se é a demonstração) e família de um refresh token pelo `sha256`, sem checar validade (logout, BE-014). */
-export async function findRefreshTokenOwner(
-  tx: Tx,
-  tokenHash: Buffer,
-): Promise<{ user_id: string; family_id: string; is_demo: boolean } | undefined> {
-  const { rows } = await tx.query<{ user_id: string; family_id: string; is_demo: boolean }>(
-    `SELECT t.user_id, t.family_id, u.is_demo
-       FROM refresh_tokens t JOIN users u ON u.id = t.user_id
-      WHERE t.token_hash = $1`,
-    [tokenHash],
-  );
-  return rows[0];
 }
 
 /**

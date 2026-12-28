@@ -23,6 +23,7 @@ export const MESSAGES = {
   DUPLICATE_ID: 'Este registro já existe.',
   DUPLICATE_NAME: 'Já existe um registro com este nome.',
   DUPLICATE_CODE: 'Já existe uma categoria com este código.',
+  TOO_MANY_ACCOUNTS: 'Este navegador já tem 5 contas logadas. Saia de uma para entrar com outra.',
   EMAIL_TAKEN: 'Este e-mail já está cadastrado.',
   ALREADY_MEMBER: 'Esta pessoa já tem esse acesso ao espaço.',
   INVITATION_EMAIL_MISMATCH: 'Este convite é de outro e-mail. Entre com a conta convidada.',

@@ -120,14 +120,17 @@ export class FakePushService {
   }
 
   /** Grava um aparelho ligado a este serviço, direto no banco: a API recusaria `localhost`. */
+  /** O mesmo caminho com outra pessoa é o mesmo aparelho, com duas contas (BE-213). */
   async addDevice(user: { id: string }, pathname: string): Promise<string> {
-    const ecdh = createECDH('prime256v1');
-    const auth = randomBytes(16);
+    const known = this.devices.get(pathname);
+    const ecdh = known?.ecdh ?? createECDH('prime256v1');
+    const auth = known?.auth ?? randomBytes(16);
+    if (!known) ecdh.generateKeys();
     this.devices.set(pathname, { ecdh, auth });
     const endpoint = `https://localhost:${(this.server.address() as AddressInfo).port}${pathname}`;
     await asOwner(
       'INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth) VALUES ($1, $2, $3, $4)',
-      [user.id, endpoint, ecdh.generateKeys('base64url'), auth.toString('base64url')],
+      [user.id, endpoint, ecdh.getPublicKey('base64url'), auth.toString('base64url')],
     );
     return endpoint;
   }
@@ -135,6 +138,7 @@ export class FakePushService {
   reset(): void {
     this.deliveries.length = 0;
     this.respond.clear();
+    this.devices.clear();
     this.answer = 'corpo que ninguém lê';
   }
 
