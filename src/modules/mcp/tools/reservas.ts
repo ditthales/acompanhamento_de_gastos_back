@@ -26,6 +26,7 @@ export const reservas = defineTool({
     'Com `goal`, traz também os aportes e as retiradas dela, para "quanto guardei em novembro?".' +
     USER_TEXT_WARNING,
   scope: 'finance:read',
+  usesPointOfView: false,
   input: z.strictObject({
     goal: z
       .string()

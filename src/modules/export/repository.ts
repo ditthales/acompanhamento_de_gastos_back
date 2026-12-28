@@ -30,6 +30,9 @@ export const EXPORTED_TABLES = [
   'goals',
   'goal_cycle_plans',
   'goal_movements',
+  'prepaid_cards',
+  'prepaid_movements',
+  'prepaid_card_shares',
   'audit_log',
 ] as const;
 

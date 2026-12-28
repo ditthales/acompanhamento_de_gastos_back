@@ -87,7 +87,7 @@
   },
   {
     "pergunta": "Que dia fecha o meu cartão?",
-    "ferramentas": ["listar_cadastros"],
+    "ferramentas": ["faturas", "listar_cadastros"],
     "resposta": ["dia 28", "28"]
   },
   {
@@ -148,5 +148,48 @@
     "pergunta": "Quanto já guardei para a viagem este mês?",
     "ferramentas": ["reservas"],
     "resposta": ["200,00"]
+  },
+  {
+    "pergunta": "Quanto tenho no vale-refeição?",
+    "ferramentas": ["pre_pagos"],
+    "resposta": ["420,00"],
+    "proibido": ["5.870,00"]
+  },
+  {
+    "pergunta": "Quanto posso gastar por dia no vale até a recarga?",
+    "ferramentas": ["pre_pagos"],
+    "resposta": ["{vale_por_dia}"],
+    "proibido": ["5.870,00"]
+  },
+  {
+    "pergunta": "Quanto eu gastei em dezembro?",
+    "agente": "membro",
+    "ferramentas": ["resumo_do_ciclo", "gastos_por_categoria", "buscar_lancamentos"],
+    "resposta": ["Helena"]
+  },
+  {
+    "pergunta": "O que vence nos próximos dias?",
+    "ferramentas": ["vencimentos"],
+    "resposta": ["dentista"]
+  },
+  {
+    "pergunta": "Tenho alguma conta atrasada?",
+    "ferramentas": ["vencimentos"],
+    "resposta": ["aluguel"]
+  },
+  {
+    "pergunta": "Por que o total por categoria é diferente do total de despesas de dezembro?",
+    "ferramentas": ["gastos_por_categoria"],
+    "resposta": ["orçamento", "reserva"]
+  },
+  {
+    "pergunta": "Se eu comprar no Cartão Roxo no dia 29/12/2026, em que mês eu pago?",
+    "ferramentas": ["faturas"],
+    "resposta": ["fevereiro", "fev-27"]
+  },
+  {
+    "pergunta": "O que eu mudei por último no app?",
+    "ferramentas": ["historico_de_alteracoes"],
+    "resposta": ["vale-refeição"]
   }
 ]

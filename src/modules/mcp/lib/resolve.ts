@@ -11,6 +11,8 @@ import { listGoals } from '../../goals/service.js';
 import type { GoalBody } from '../../goals/schemas.js';
 import { listPeople } from '../../people/service.js';
 import type { PersonListItemBody } from '../../people/schemas.js';
+import { listCards } from '../../prepaid/service.js';
+import type { CardBody } from '../../prepaid/schemas.js';
 
 /** Opções citadas num erro: o bastante para escolher, sem despejar o cadastro inteiro. */
 const MAX_OPTIONS = 15;
@@ -132,7 +134,11 @@ export async function allGoals({ tx, ws }: WsCtx): Promise<GoalBody[]> {
   return (await listGoals(tx, ws.id, { include_archived: true })).items;
 }
 
-/** Conta, pessoa ou reserva pelo nome. */
+export async function allPrepaidCards({ tx, ws }: WsCtx): Promise<CardBody[]> {
+  return (await listCards(tx, ws.id, { include_archived: true })).items;
+}
+
+/** Conta, pessoa, reserva ou cartão pré-pago pelo nome. */
 export function pickNamed<T extends { id: string; name: string; archived_at: string | null }>(
   what: string,
   value: string,

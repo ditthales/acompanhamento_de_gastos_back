@@ -112,3 +112,17 @@ export async function isArchived(tx: Tx, workspaceId: string): Promise<boolean> 
   );
   return rows.length > 0;
 }
+
+/** Quem criou o espaço (`null` com a conta excluída) e o nome da pessoa "eu" dele. */
+export async function findCreator(
+  tx: Tx,
+  workspaceId: string,
+): Promise<{ user_id: string | null; self_person_name: string | null }> {
+  const { rows } = await tx.query<{ user_id: string | null; self_person_name: string | null }>(
+    `SELECT w.created_by AS user_id,
+            (SELECT p.name FROM people p WHERE p.workspace_id = w.id AND p.is_self) AS self_person_name
+       FROM workspaces w WHERE w.id = $1`,
+    [workspaceId],
+  );
+  return rows[0]!;
+}

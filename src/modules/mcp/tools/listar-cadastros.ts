@@ -21,8 +21,12 @@ const Item = z.object({
     .enum(['credit_card', 'checking', 'cash', 'loan', 'other'])
     .optional()
     .describe('Contas: `credit_card` é cartão, `loan` é empréstimo ou credor.'),
-  closing_day: z.int().nullable().optional().describe('Cartões: dia de fechamento.'),
-  due_day: z.int().nullable().optional().describe('Contas: dia de vencimento.'),
+  closing_day: z
+    .int()
+    .nullable()
+    .optional()
+    .describe('Cartões: dia de fechamento do cadastro. O da fatura de um ciclo pode ser outro.'),
+  due_day: z.int().nullable().optional().describe('Contas: dia de vencimento do cadastro.'),
   credit_limit: Money.nullable().optional().describe('Cartões: limite.'),
   code: z.string().nullable().optional().describe('Categorias: código curto.'),
   category_scope: z
@@ -77,9 +81,10 @@ export const listarCadastros = defineTool({
   description:
     'Os nomes que existem neste espaço: pessoas, contas e cartões, categorias ou regras de divisão. Use ' +
     'para descobrir o nome certo antes de filtrar em outra ferramenta, ou para "quais cartões eu ' +
-    'tenho?" e "que dia fecha o cartão?". Não traz gastos nem saldos.' +
+    'tenho?". Não traz gastos nem saldos. As datas de cada fatura estão em `faturas`.' +
     USER_TEXT_WARNING,
   scope: 'finance:read',
+  usesPointOfView: false,
   input: z.strictObject({
     kind: z.enum(['people', 'accounts', 'categories', 'split_rules']).describe('Qual cadastro.'),
     include_archived: z.boolean().default(false).describe('Traz também os arquivados.'),

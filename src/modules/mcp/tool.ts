@@ -4,6 +4,8 @@ import type { Tx } from '../../db/tx.js';
 import { ApiError, MESSAGES } from '../../lib/errors.js';
 import { runInWorkspace, type WsCtx } from '../../plugins/workspace.js';
 import type { ActiveGrant, AgentScope } from '../agents/repository.js';
+import { USER_TEXT_WARNING } from './lib/fields.js';
+import { findPointOfView, PointOfView } from './lib/point-of-view.js';
 
 /** Tempo máximo de uma ferramenta, somando todas as consultas dela. */
 export const TOOL_TIMEOUT_MS = 10_000;
@@ -16,14 +18,32 @@ export interface Tool<I extends z.ZodObject = z.ZodObject, O extends z.ZodObject
   description: string;
   /** Sem este escopo na autorização, a ferramenta nem aparece na lista. */
   scope: AgentScope;
+  /**
+   * A resposta fala de "eu", "minha parte" ou "me deve"? Se sim, ganha `point_of_view` quando quem
+   * autorizou o agente não é a pessoa "eu" do espaço (BE-207).
+   */
+  usesPointOfView: boolean;
   input: I;
   output: O;
   run(ctx: WsCtx, input: z.output<I>): Promise<z.output<O>>;
 }
 
 /** Guarda a ferramenta sem os tipos de entrada e saída, para caberem todas na mesma lista. */
-export const defineTool = <I extends z.ZodObject, O extends z.ZodObject>(tool: Tool<I, O>): Tool =>
-  tool;
+export function defineTool<I extends z.ZodObject, O extends z.ZodObject>(tool: Tool<I, O>): Tool {
+  if (!tool.usesPointOfView) return tool;
+  const warned = tool.description.includes(USER_TEXT_WARNING);
+  return {
+    ...tool,
+    description: warned ? tool.description : tool.description + USER_TEXT_WARNING,
+    output: tool.output.extend({ point_of_view: PointOfView.optional() }),
+    async run(ctx, input) {
+      const data = await tool.run(ctx, input as z.output<I>);
+      const pointOfView = await findPointOfView(ctx);
+      // Na frente, para o agente ler antes dos números.
+      return pointOfView ? { point_of_view: pointOfView, ...data } : data;
+    },
+  };
+}
 
 /** Os erros de validação em português. O resto da API os dá em inglês, para o frontend traduzir. */
 const PT_ERRORS = z.locales.pt().localeError;

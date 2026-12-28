@@ -110,7 +110,10 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   um cadastro a própria conta, com o sinal dela. Só chamam as funções `my_debt*` do banco
   (`SECURITY DEFINER`, filtradas por `linked_user_id`). **Nunca** saem: valor total da compra, parte dos
   outros, conta, categoria, notas, outros lançamentos e outras pessoas. O combinado da própria pessoa e o
-  que passa por causa dele aparecem (BE-198, D-047). Um teste fixa o conjunto exato de campos: campo novo só depois de conferir esta lista.
+  que passa por causa dele aparecem (BE-198, D-047). Dos cartões pré-pagos, só os que o dono compartilhou
+  com ela (BE-205, D-049), pelas funções `my_prepaid_*`: nunca o valor cadastrado da recarga, nem quem mais
+  vê o cartão, e os movimentos só com `show_movements`. Um teste fixa o conjunto exato de campos: campo novo
+  só depois de conferir esta lista.
 - **Queda do banco** (BE-144): conexão que cai vira uma linha `warn` e o pool abre outra. Enquanto o
   banco está fora, as rotas respondem `500` e o `/health`, `503`.
 - **Conta de demonstração** (BE-193): recusa com `403 DEMO_ACCOUNT` o que muda a conta, e não os dados:
@@ -181,14 +184,24 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
     --transport http --header "Authorization: Bearer agt_…" --method tools/list
   ```
 
-  As ferramentas (BE-164) respondem perguntas de finanças, não espelham as rotas: `resumo_do_ciclo`,
-  `previsao_dos_ciclos`, `buscar_lancamentos`, `gastos_por_categoria`, `orcamentos`, `recorrentes`,
-  `parcelamentos`, `saldos_de_pessoas`, `acertos`, `reservas`, `listar_ciclos` e `listar_cadastros`.
+  As ferramentas (BE-164) respondem perguntas de finanças, não espelham as rotas: `resumo_do_ciclo`, `vencimentos`,
+  `previsao_dos_ciclos`, `buscar_lancamentos`, `gastos_por_categoria`, `faturas`, `orcamentos`, `recorrentes`,
+  `parcelamentos`, `saldos_de_pessoas`, `acertos`, `reservas`, `pre_pagos`,
+  `historico_de_alteracoes`, `listar_ciclos` e
+  `listar_cadastros`.
   Aceitam nomes sem acento (`lib/resolve.ts`), devolvem valores em centavos e formatados, até 50 itens
   por vez, e põem o texto escrito por pessoas em `user_text`. O resultado de um ciclo é sempre o
   `projected_balance`, o "Saldo projetado" da tela: vem primeiro no resumo, e as instruções do servidor
   mandam abrir com ele. O valor combinado com uma pessoa aparece em `agreed`, e o que passa dele, em
-  `deferred`, para não parecer recebido (BE-187). `previsao_dos_ciclos` traz o mesmo saldo do ciclo
+  `deferred`, para não parecer recebido (BE-187). `pre_pagos` avisa que está fora de tudo isso (BE-206).
+  Os números são sempre da pessoa "eu" do espaço: se o agente é de outro membro, as ferramentas que falam em
+  "eu" trazem `point_of_view` com o nome dela (BE-207), e toda ferramenta nova diz em `usesPointOfView` se é
+  uma delas. `vencimentos` junta todos os ciclos não fechados, sobre a mesma conta de `{ws}/due-items`, e
+  mostra sempre as receitas (BE-208). Num ciclo só, `gastos_por_categoria` traz em `reconciliation` por que
+  o total dela não é o do resumo (BE-209). `faturas` traz as datas de cada ciclo, que podem não ser as do
+  cadastro, e em que fatura cai uma compra (BE-210). `historico_de_alteracoes` é só do dono do espaço, como
+  na tela, e nunca mostra mudanças em quem tem acesso; coluna nova numa tabela auditada pede uma decisão em
+  `lib/audit-fields.ts`, cobrada por teste (BE-211). `previsao_dos_ciclos` traz o mesmo saldo do ciclo
   aberto e dos próximos (BE-188). Ferramenta nova: um arquivo em `tools/` e uma linha em
   `tools/index.ts`. Depois de mudar nome ou descrição, `npm run mcp:eval` faz as perguntas de
   `evals/perguntas.json` a um modelo pelo Claude Code, contra a API local, e confere a ferramenta
@@ -563,6 +576,21 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   continua escondido, e o combinado de outra pessoa também. Um ciclo só com previsão entra na lista. A função
   nova, `my_debt_cycle_balances`, tem outro nome para a API anterior continuar lendo `my_debt_cycles` durante o
   deploy; a antiga pode sair numa migração futura. A D-046 é do frontend. Migração `051`.
+- **D-048 · Pré-pago é só acompanhamento: fica fora de ciclos e totais (BE-204).** Vale-alimentação e
+  vale-refeição têm tabelas próprias, `prepaid_cards` e `prepaid_movements`, sem `cycle_id`. O cartão não é
+  uma conta e o gasto não é um lançamento, então nenhum total, categoria ou orçamento precisa aprender a
+  ignorá-los, e fechar um ciclo não trava o cartão. O saldo é a soma dos movimentos, vale para hoje (data
+  futura dá `422 future_date`) e pode ficar negativo. Conferir o saldo grava a diferença como ajuste. A
+  recarga não entra sozinha, porque a data real muda com fim de semana e feriado: o cartão só avisa que ela
+  era esperada, e registrar a recarga ou conferir o saldo resolve. Código: `src/modules/prepaid/`. Migração
+  `052`.
+- **D-049 · O dono escolhe, cartão por cartão, quem mais o vê (BE-205).** Amplia a D-038: a pessoa ligada
+  pode ver cartões pré-pagos junto de "O que devo", mas nenhum nasce compartilhado, e só o `owner` decide.
+  O padrão mostra o saldo sem os movimentos, porque a descrição diz onde o dono comeu. São rotas próprias,
+  `/v1/debts/{personId}/prepaid-cards`, e não campos em `/v1/debts`: o pré-pago não é dívida e não entra em
+  nenhum saldo de lá. Desligar a pessoa apaga o compartilhamento, por um gatilho em `people`, para o acesso
+  não voltar num convite novo nem passar a outra pessoa no mesmo cadastro. Arquivar o cartão só esconde.
+  Migração `053`.
 
 ## Produção
 

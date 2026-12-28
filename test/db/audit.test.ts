@@ -102,6 +102,8 @@ describe('gatilho do histórico (BE-170)', () => {
     });
     const [movement] = await logged(`table_name = 'goal_movements'`);
     expect(movement!.item).toMatchObject({ name: 'Viagem' });
+    const [spend] = await logged(`table_name = 'prepaid_movements' AND item ->> 'kind' = 'spend'`);
+    expect(spend!.item).toMatchObject({ name: 'Refeição', description: 'Almoço' });
   });
 
   describe('com um lançamento', () => {

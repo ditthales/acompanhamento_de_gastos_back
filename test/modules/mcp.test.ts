@@ -246,6 +246,7 @@ describe('/mcp/workspaces/{id} (BE-163)', () => {
         title: 'Teste',
         description: 'Teste',
         scope: 'finance:read',
+        usesPointOfView: false,
         input: z.object({}),
         output: z.object({}),
         run,

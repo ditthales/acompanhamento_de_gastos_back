@@ -14,6 +14,7 @@ export const previsaoDosCiclos = defineTool({
     '(recorrentes, parcelas e compras futuras), então os mais distantes tendem a parecer melhores do ' +
     'que serão: avise isso ao responder. Para o detalhe de um deles, use `resumo_do_ciclo`.',
   scope: 'finance:read',
+  usesPointOfView: true,
   input: z.strictObject({
     cycles: z
       .int()

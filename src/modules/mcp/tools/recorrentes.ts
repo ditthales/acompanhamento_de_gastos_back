@@ -26,6 +26,7 @@ export const recorrentes = defineTool({
     '`buscar_lancamentos`. Compras parceladas não estão aqui, e sim em `parcelamentos`.' +
     USER_TEXT_WARNING,
   scope: 'finance:read',
+  usesPointOfView: true,
   input: z.strictObject({
     type: z
       .enum(['expense', 'income'])

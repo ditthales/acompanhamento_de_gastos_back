@@ -223,6 +223,7 @@ describe('criar, arquivar e restaurar espaços (BE-180)', () => {
         ['DELETE', `recurring-templates/${id}`],
         ['DELETE', `settlements/${id}`],
         ['DELETE', `goals/${id}`],
+        ['PUT', `prepaid-cards/${id}/balance`, { balance_cents: 0 }],
         ['POST', 'agent-grants', { name: 'Agente' }],
       ];
       for (const [method, path, payload] of writes) {

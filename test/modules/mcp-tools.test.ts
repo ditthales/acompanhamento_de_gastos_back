@@ -1,10 +1,12 @@
 import type { Client } from '@modelcontextprotocol/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { App } from '../../src/app.js';
+import { addDays } from '../../src/lib/dates.js';
 import { TOOLS } from '../../src/modules/mcp/tools/index.js';
 import { buildTestApp, login } from '../helpers/app.js';
 import { asOwner, asOwnerUnguarded, resetDb } from '../helpers/db.js';
 import {
+  addMember,
   makeAccount,
   makeCategory,
   makeCycle,
@@ -157,6 +159,10 @@ describe('ferramentas de leitura dos agentes (BE-164)', () => {
         report.categories.map((c: Json) => c.average_cents),
       );
       expect(many.categories[0].per_cycle).toHaveLength(2);
+      expect(many).not.toHaveProperty('reconciliation');
+      expect(await call('gastos_por_categoria', { last_cycles: 1 })).not.toHaveProperty(
+        'reconciliation',
+      );
     });
 
     it('orcamentos', async () => {
@@ -346,6 +352,7 @@ describe('ferramentas de leitura dos agentes (BE-164)', () => {
       'recorrentes',
       'acertos',
       'reservas',
+      'pre_pagos',
     ]) {
       expect((await ask(name)).isError, name).toBe(false);
     }
@@ -417,6 +424,264 @@ describe('ferramentas de leitura dos agentes (BE-164)', () => {
     };
     expect((await ask('resumo_do_ciclo')).summary).toMatchObject(expected);
     expect((await ask('previsao_dos_ciclos')).cycles[0]).toMatchObject(expected);
+  });
+
+  it('vencimentos: todos os ciclos não fechados, como em {ws}/due-items (BE-208)', async () => {
+    const { agent, space, send, ask } = await openSpace('Vencimentos');
+    const { today } = await send('GET', 'due-items');
+    const day = (n: number) => addDays(today, n);
+    const cycle = (label: string, start: number, status: 'closed' | 'open' | 'planned') =>
+      makeCycle(space, { label, start_date: day(start), end_date: day(start + 29), status });
+    const past = await cycle('passado', -45, 'open');
+    const now = await cycle('atual', -15, 'planned');
+    const next = await cycle('seguinte', 15, 'planned');
+    const bill = async (
+      where: typeof now,
+      description: string,
+      amount_cents: number,
+      due: number,
+      type: 'income' | 'expense' = 'expense',
+    ) => {
+      const { id } = await makeTransaction(space, {
+        cycle: where,
+        description,
+        amount_cents,
+        type,
+      });
+      await asOwner('UPDATE transactions SET due_date = $2 WHERE id = $1', [id, day(due)]);
+    };
+    await bill(past, 'Esquecida', 7_000, -20);
+    await bill(now, 'Internet', 10_000, -3);
+    await bill(now, 'Luz', 5_000, 0);
+    await bill(next, 'Aluguel', 180_000, 6);
+    await bill(next, 'Salário', 500_000, 7, 'income');
+    await bill(next, 'Longe', 1_000, 8);
+    await asOwnerUnguarded(`UPDATE cycles SET status = 'closed' WHERE id = $1`, [past.id]);
+    await asOwnerUnguarded(`UPDATE cycles SET status = 'open' WHERE id = $1`, [now.id]);
+
+    const card = await makeAccount(space, { name: 'Azul', kind: 'credit_card' });
+    await makeTransaction(space, { cycle: now, account_id: card.id, amount_cents: 50_000 });
+    const { rows } = await asOwner<{ id: string }>(
+      `INSERT INTO account_statements (workspace_id, cycle_id, account_id, due_date)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (cycle_id, account_id) DO UPDATE SET due_date = $4 RETURNING id`,
+      [space.id, now.id, card.id, day(1)],
+    );
+    await send('POST', `statements/${rows[0]!.id}/settle`, { settled_amount_cents: 30_000 });
+
+    const got = await ask('vencimentos');
+    const api = await send('GET', `due-items?until=${day(7)}`);
+    expect(got).toMatchObject({
+      today,
+      until: day(7),
+      overdue_count: api.overdue_count,
+      today_count: api.today_count,
+      total_pending_expense: { cents: 215_000 },
+      total_pending_income: { cents: 500_000 },
+      total_items: 5,
+    });
+    expect(got.items.map((i: Json) => [i.user_text.label, i.pending.cents, i.due_date])).toEqual(
+      api.items.map((i: Json) => [i.label, i.pending_cents, i.due_date]),
+    );
+    expect(got.items.map((i: Json) => [i.user_text.label, i.status, i.kind, i.cycle])).toEqual([
+      ['Internet', 'overdue', 'transaction', 'atual'],
+      ['Luz', 'today', 'transaction', 'atual'],
+      ['Azul', 'upcoming', 'statement', 'atual'],
+      ['Aluguel', 'upcoming', 'transaction', 'seguinte'],
+      ['Salário', 'upcoming', 'transaction', 'seguinte'],
+    ]);
+    expect(got.items[2].pending.cents).toBe(20_000);
+
+    const past_only = await ask('vencimentos', { until: day(-1) });
+    expect(past_only).toMatchObject({ overdue_count: 1, today_count: 1, total_items: 1 });
+    expect(past_only.items[0].user_text.label).toBe('Internet');
+    expect((await ask('vencimentos', { type: 'income' })).total_items).toBe(1);
+
+    // A preferência de receitas é das notificações: a resposta do agente não muda.
+    const res = await app.inject({
+      method: 'PATCH',
+      url: '/v1/me/notification-preferences',
+      headers: await login(owner),
+      payload: { include_income: false },
+    });
+    expect(res.statusCode).toBe(200);
+    expect((await send('GET', `due-items?until=${day(7)}`)).items).toHaveLength(4);
+    expect(await ask('vencimentos')).toEqual(got);
+    await agent.close();
+  });
+
+  it('gastos_por_categoria: a conta até o total do resumo (BE-209)', async () => {
+    const { agent, space, send, ask } = await openSpace('Conta');
+    const cycle = await makeCycle(space, {
+      label: 'set-26',
+      start_date: '2026-09-01',
+      end_date: '2026-09-30',
+      status: 'open',
+    });
+    const market = await send('POST', 'categories', { name: 'Feira livre' });
+    const bia = await send('POST', 'people', { name: 'Bia' });
+    const card = await makeAccount(space, { name: 'Azul', kind: 'credit_card' });
+    const checking = await makeAccount(space, { name: 'Conta' });
+    const spend = (amount_cents: number, more: object) =>
+      send('POST', 'transactions', {
+        type: 'expense',
+        cycle_id: cycle.id,
+        description: 'Compra',
+        amount_cents,
+        occurred_on: '2026-09-02',
+        ...more,
+      });
+    await spend(100_000, { account_id: card.id });
+    await spend(20_000, { account_id: checking.id, category_id: market.id });
+    // A Bia me deve 30,00 da feira e eu devo 100,00 a ela: pago só a diferença.
+    await spend(6_000, {
+      account_id: checking.id,
+      shares: [{ person_id: bia.id, amount_cents: 3_000 }],
+    });
+    await spend(10_000, { account_id: null, paid_by_person_id: bia.id });
+    await send('PUT', `budgets/${market.id}`, { amount_cents: 45_000 });
+    const goal = await send('POST', 'goals', { name: 'Viagem', target_cents: 500_000 });
+    await send('POST', `goals/${goal.id}/movements`, {
+      cycle_id: cycle.id,
+      amount_cents: 20_000,
+      occurred_on: '2026-09-03',
+    });
+    const statement = (await send('GET', `cycles/${cycle.id}/statements`)).items[0];
+    await send('POST', `statements/${statement.id}/close`, {
+      closed_on: '2026-09-02',
+      closed_amount_cents: 104_000,
+    });
+
+    const mine = await ask('gastos_por_categoria');
+    const { total_expense, ...parts } = mine.reconciliation as Record<string, Json>;
+    expect(Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, v.cents]))).toEqual({
+      expenses: 136_000,
+      people: -3_000,
+      statement_carried_in: 0,
+      statement_adjustments: 4_000,
+      goal_contributions: 20_000,
+      budget_reserved: 25_000,
+    });
+    expect(total_expense!.cents).toBe(182_000);
+    expect((await ask('resumo_do_ciclo')).summary.total_expense).toEqual(total_expense);
+
+    const api = (await send('GET', `cycles/${cycle.id}/category-totals`)).reconciliation;
+    for (const [field, value] of Object.entries({ ...parts, total_expense })) {
+      expect(value!.cents, field).toBe(api[`${field}_cents`]);
+    }
+    expect((await ask('gastos_por_categoria', { share: 'total' })).reconciliation).toEqual(
+      mine.reconciliation,
+    );
+    await agent.close();
+  });
+
+  it('faturas: iguais às da API, com a fatura em que cai uma compra (BE-210)', async () => {
+    const { agent, space, send, ask } = await openSpace('Faturas');
+    const card = async (name: string) =>
+      send('POST', 'accounts', { name, kind: 'credit_card', closing_day: 2, due_day: 11 });
+    const azul = await card('Azul');
+    const roxo = await card('Roxo');
+    const verde = await card('Verde');
+    const velho = await card('Velho');
+    await send('POST', 'accounts', { name: 'Corrente', kind: 'checking' });
+    const sep = await makeCycle(space, {
+      label: 'set-26',
+      start_date: '2026-09-01',
+      end_date: '2026-09-30',
+      status: 'open',
+    });
+    await makeCycle(space, { label: 'out-26', start_date: '2026-10-01', end_date: '2026-10-31' });
+    for (const account of [azul, roxo, verde, velho]) {
+      await send('POST', 'transactions', {
+        type: 'expense',
+        account_id: account.id,
+        cycle_id: sep.id,
+        description: 'Compra',
+        amount_cents: 100_000,
+        occurred_on: '2026-09-01',
+      });
+    }
+    const statements = async () => (await send('GET', `cycles/${sep.id}/statements`)).items;
+    const idOf = async (account: Json) =>
+      (await statements()).find((s: Json) => s.account_id === account.id).id as string;
+    await send('POST', `statements/${await idOf(roxo)}/close`, {
+      closed_on: '2026-09-03',
+      closed_amount_cents: 104_000,
+    });
+    await send('POST', `statements/${await idOf(roxo)}/settle`, { settled_amount_cents: 60_000 });
+    await send('POST', `statements/${await idOf(verde)}/settle`, {});
+    await asOwner('UPDATE accounts SET archived_at = now() WHERE id = $1', [velho.id]);
+
+    const got = await ask('faturas');
+    const api = await statements();
+    expect(got.cycle.name).toBe('set-26');
+    expect(
+      got.statements.map((s: Json) => [
+        ...[s.card, s.closing_date, s.is_closed, s.due_date, s.status, s.transactions_count],
+        ...cents([s], 'amount'),
+        ...cents([s], 'projected'),
+        ...cents([s], 'paid'),
+        ...cents([s], 'pending'),
+        ...cents([s], 'carried_in'),
+        ...cents([s], 'carried_out'),
+      ]),
+    ).toEqual(
+      api.map((s: Json) => [
+        ...[s.account_name, s.closed_on ?? s.closing_date, s.closed_on !== null, s.due_date],
+        ...[s.status, s.transactions_count, s.amount_cents, s.projected_cents],
+        ...[s.settled_amount_cents ?? 0, s.pending_cents, s.carried_in_cents, s.carried_out_cents],
+      ]),
+    );
+    const of = (name: string) => got.statements.find((s: Json) => s.card === name);
+    expect(of('Azul')).toMatchObject({
+      is_closed: false,
+      status: 'open',
+      difference: { cents: 0 },
+    });
+    expect(of('Roxo')).toMatchObject({
+      closing_date: '2026-09-03',
+      is_closed: true,
+      status: 'partial',
+      difference: { cents: 4_000 },
+      pending: { cents: 44_000 },
+    });
+    expect(of('Verde')).toMatchObject({ status: 'paid', pending: { cents: 0 } });
+    expect(of('Velho')).toBeDefined();
+    expect(got).not.toHaveProperty('purchase');
+
+    const buy = async (date: string) => {
+      const answer = await ask('faturas', { card: 'azul', purchase_date: date });
+      expect(answer.statements.map((s: Json) => s.card)).toEqual(['Azul']);
+      const suggestion = await send('GET', `cycles/suggest?date=${date}&account_id=${azul.id}`);
+      expect(answer.purchase).toMatchObject({
+        date,
+        cycle: suggestion.cycle?.label ?? null,
+        month: suggestion.reference_month.slice(0, 7),
+      });
+      return [answer.purchase.cycle, answer.purchase.due_date];
+    };
+    expect((await buy('2026-09-03'))[0]).toBe('out-26');
+    // A fatura deste ciclo passa a fechar no dia 4: a mesma compra entra nela.
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/v1/workspaces/${space.id}/statements/${await idOf(azul)}`,
+      headers: await login(owner),
+      payload: { closing_date: '2026-09-04' },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(await buy('2026-09-03')).toEqual(['set-26', '2026-09-11']);
+    expect(await buy('2026-10-20')).toEqual([null, null]);
+
+    const refused = async (args: Json) => {
+      const answer = await agent.callTool({ name: 'faturas', arguments: args });
+      expect(answer.isError).toBe(true);
+      return (answer.content as { text: string }[])[0]!.text;
+    };
+    expect(await refused({ purchase_date: '2026-09-03' })).toContain('`card`');
+    expect(await refused({ card: 'Corrente', purchase_date: '2026-09-03' })).toMatch(
+      /^Não encontrei o cartão de crédito "Corrente"\. Opções: .*Azul/,
+    );
+    await agent.close();
   });
 
   describe('ciclo com valor combinado (BE-187)', () => {
@@ -784,6 +1049,168 @@ describe('ferramentas de leitura dos agentes (BE-164)', () => {
       );
       const { next_cursor } = await call('buscar_lancamentos', { text: 'pao' });
       expect(await refusal('reservas', { cursor: next_cursor })).toContain('`next_cursor`');
+    });
+  });
+
+  describe('pre_pagos (BE-206)', () => {
+    it('iguais aos da API, sem mudar as outras ferramentas', async () => {
+      const { agent, space, send, ask } = await openSpace('Vales');
+      await makeCycle(space, { start_date: '2027-01-01', end_date: '2027-01-31', status: 'open' });
+      const others = async () => {
+        const seen: Json = {};
+        for (const { name } of TOOLS) {
+          const args = name === 'listar_cadastros' ? { kind: 'accounts' } : {};
+          if (name === 'historico_de_alteracoes') continue;
+          if (name !== 'pre_pagos') seen[name] = await ask(name, args);
+        }
+        return seen;
+      };
+      const before = await others();
+
+      const meal = await send('POST', 'prepaid-cards', {
+        name: 'Refeição',
+        balance_cents: 50_000,
+        topup_cents: 80_000,
+        topup_day: 1,
+      });
+      await send('POST', 'prepaid-cards', { name: 'Alimentação', balance_cents: 30_000 });
+      const old = await send('POST', 'prepaid-cards', { name: 'Antigo' });
+      await asOwner('UPDATE prepaid_cards SET archived_at = now() WHERE id = $1', [old.id]);
+      const path = `prepaid-cards/${meal.id}`;
+      for (let i = 0; i < 50; i++) {
+        await send('POST', `${path}/movements`, { kind: 'spend', amount_cents: 100 + i });
+      }
+      await send('POST', `${path}/movements`, { kind: 'topup', amount_cents: 80_000 });
+      await send('PUT', `${path}/balance`, { balance_cents: 42_000 });
+      await send('POST', `${path}/movements`, {
+        kind: 'spend',
+        amount_cents: 1_000,
+        description: ATTACK,
+      });
+
+      const list = await ask('pre_pagos');
+      const { items } = await send('GET', 'prepaid-cards');
+      const flat = (c: Json) => [
+        c.name,
+        c.balance.cents,
+        c.per_day?.cents ?? null,
+        c.topup?.cents ?? null,
+        c.next_topup_on,
+        c.overdue_topup_on,
+        c.last_checked_on,
+      ];
+      expect(list.cards.map(flat)).toEqual(
+        items.map((c: Json) => [
+          c.name,
+          c.balance_cents,
+          c.per_day_cents,
+          c.topup_cents,
+          c.next_topup_on,
+          c.overdue_topup_on,
+          c.last_checked_on,
+        ]),
+      );
+      expect(list).toMatchObject({ total_items: 2, next_cursor: null });
+      expect(list).not.toHaveProperty('movements');
+
+      const first = await ask('pre_pagos', { card: 'refeicao' });
+      expect(first.cards).toEqual([list.cards[1]]);
+      expect(first.total_items).toBe(54);
+      expect(first.movements[0]).toEqual({
+        type: 'spend',
+        amount: { cents: 1_000, text: 'R$ 10,00' },
+        occurred_on: expect.any(String),
+        user_text: { description: ATTACK },
+      });
+      const second = await ask('pre_pagos', { card: 'refeicao', cursor: first.next_cursor });
+      expect(second.next_cursor).toBeNull();
+      const movements = [...first.movements, ...second.movements];
+      const rest = await send('GET', `${path}/movements`);
+      expect(movements.map((m) => [m.type, m.amount.cents])).toEqual(
+        rest.items.map((m: Json) => [
+          m.kind,
+          m.kind === 'spend' ? Math.abs(m.amount_cents) : m.amount_cents,
+        ]),
+      );
+      expect(movements[1]).toMatchObject({ type: 'adjustment' });
+      expect(movements[1]!.amount.cents).toBeLessThan(0);
+
+      const wrong = await agent.callTool({ name: 'pre_pagos', arguments: { card: 'Combustível' } });
+      expect(wrong.isError).toBe(true);
+      expect(JSON.stringify(wrong.content)).toContain('Alimentação; Refeição');
+      expect(await others()).toEqual(before);
+      await agent.close();
+    }, 60_000);
+  });
+
+  describe('ponto de vista (BE-207)', () => {
+    const MARKED = [
+      'resumo_do_ciclo',
+      'vencimentos',
+      'previsao_dos_ciclos',
+      'buscar_lancamentos',
+      'gastos_por_categoria',
+      'orcamentos',
+      'recorrentes',
+      'parcelamentos',
+      'saldos_de_pessoas',
+      'acertos',
+    ];
+    const answers = async (agent: Client) => {
+      const seen: Record<string, Json> = {};
+      // O histórico é só do dono do espaço (BE-211).
+      for (const { name } of TOOLS.filter((t) => t.name !== 'historico_de_alteracoes')) {
+        const args = name === 'listar_cadastros' ? { kind: 'people' } : {};
+        const res = await agent.callTool({ name, arguments: args });
+        expect(res.isError ?? false, name).toBe(false);
+        seen[name] = res.structuredContent as Json;
+      }
+      return seen;
+    };
+
+    it('só o agente de outra pessoa recebe de quem são os números', async () => {
+      expect(TOOLS.filter((t) => t.usesPointOfView).map((t) => t.name)).toEqual(MARKED);
+      const { rows } = await asOwner<{ id: string }>(
+        'INSERT INTO people (workspace_id, name, is_self) VALUES ($1, $2, true) RETURNING id',
+        [ws.id, ATTACK],
+      );
+      // Um acesso novo: o limite de chamadas é por acesso.
+      const own = await connectAgent(app, ws.id, (await agentToken(app, owner, ws.id)).token);
+      const mine = await answers(own);
+      for (const [name, data] of Object.entries(mine)) {
+        expect(data, name).not.toHaveProperty('point_of_view');
+      }
+
+      const bia = await makeUser({ email: 'bia-agente@exemplo.com' });
+      await addMember(ws, bia, 'editor');
+      const { token } = await agentToken(app, bia, ws.id);
+      const agent = await connectAgent(app, ws.id, token);
+      try {
+        const theirs = await answers(agent);
+        for (const tool of MARKED) {
+          const { point_of_view, ...data } = theirs[tool]!;
+          expect(point_of_view, tool).toEqual({
+            is_connected_user: false,
+            user_text: { person: ATTACK },
+          });
+          expect(data, tool).toEqual(mine[tool]);
+        }
+        expect(theirs.reservas).not.toHaveProperty('point_of_view');
+        expect(agent.getInstructions()).toContain('point_of_view');
+        expect(agent.getInstructions()).not.toContain(ATTACK);
+
+        // Quem criou o espaço excluiu a conta: ninguém mais é o "eu".
+        await asOwner('UPDATE workspaces SET created_by = NULL WHERE id = $1', [ws.id]);
+        const orphan = await own.callTool({ name: 'orcamentos', arguments: {} });
+        expect(orphan.structuredContent).toMatchObject({
+          point_of_view: { is_connected_user: false },
+        });
+      } finally {
+        await asOwner('DELETE FROM people WHERE id = $1', [rows[0]!.id]);
+        await asOwner('UPDATE workspaces SET created_by = $2 WHERE id = $1', [ws.id, owner.id]);
+        await agent.close();
+        await own.close();
+      }
     });
   });
 

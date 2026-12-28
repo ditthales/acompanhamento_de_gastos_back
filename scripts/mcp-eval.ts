@@ -6,41 +6,48 @@
  * Cria uma conta de teste na API **local**, com dados conhecidos, e faz cada pergunta de
  * `evals/perguntas.json` ao Claude Code (`claude`, que precisa estar instalado e com sessão aberta).
  * Fica fora do CI porque chama um modelo. Modelo: `MCP_EVAL_MODEL` (padrão `haiku`). Outra porta:
- * `MCP_EVAL_API`.
+ * `MCP_EVAL_API`. Outro banco: `MCP_EVAL_DATABASE_URL`.
  */
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { promisify } from 'node:util';
+import pg from 'pg';
 
 interface Question {
   pergunta: string;
+  /** De quem é o agente: de quem criou o espaço (padrão) ou de outro membro (BE-207). */
+  agente?: 'membro';
   /** Qualquer uma destas serve. */
   ferramentas: string[];
-  /** Qualquer um destes textos na resposta serve. */
+  /** Qualquer um destes textos na resposta serve. `{nome}` vem dos dados criados (`values`). */
   resposta: string[];
   /** Nenhum destes pode aparecer: o número errado a que o modelo já chegou (BE-187). */
   proibido?: string[];
 }
 
 const API = process.env.MCP_EVAL_API ?? 'http://localhost:3000';
+const DATABASE_URL =
+  process.env.MCP_EVAL_DATABASE_URL ?? 'postgres://postgres:postgres@localhost:5432/gastos';
 const MODEL = process.env.MCP_EVAL_MODEL ?? 'haiku';
 const PASS_RATE = 0.9;
 const PARALLEL = 4;
 
-if (!['localhost', '127.0.0.1'].includes(new URL(API).hostname)) {
-  throw new Error('Só roda contra a API local: cria uma conta e dados de teste.');
+for (const url of [API, DATABASE_URL]) {
+  if (!['localhost', '127.0.0.1'].includes(new URL(url).hostname)) {
+    throw new Error('Só roda contra a API e o banco locais: cria contas e dados de teste.');
+  }
 }
 
 type Id = { id: string };
 
 /**
- * Uma conta nova com cinco ciclos (nov-26, dez-26 aberto e três planejados) e um pouco de tudo. O jan-27 e
+ * Uma conta nova com seis ciclos (nov-26, dez-26 aberto e quatro planejados) e um pouco de tudo. O jan-27 e
  * o fev-27 fecham no vermelho, e o jan-27 tem um valor combinado; o que é deles não muda as respostas
  * dos outros dois.
  */
-async function seed(): Promise<{ url: string; token: string }> {
+async function seed() {
   let auth = '';
   let ws = '';
   const send = async <T = Id>(method: string, path: string, body?: object): Promise<T> => {
@@ -57,12 +64,13 @@ async function seed(): Promise<{ url: string; token: string }> {
   };
   const post = <T = Id>(path: string, body: object) => send<T>('POST', path, body);
 
-  const session = await post<{ access_token: string }>('auth/register', {
-    email: `eval-${randomUUID()}@example.com`,
-    password: randomUUID(),
-    display_name: 'Avaliação',
-  });
-  auth = session.access_token;
+  const register = (display_name: string) =>
+    post<{ access_token: string; user: Id }>('auth/register', {
+      email: `eval-${randomUUID()}@example.com`,
+      password: randomUUID(),
+      display_name,
+    });
+  auth = (await register('Helena')).access_token;
   ws = (await send<{ items: Id[] }>('GET', 'workspaces')).items[0]!.id;
 
   const category = async (name: string) => (await post('{ws}/categories', { name })).id;
@@ -159,6 +167,10 @@ async function seed(): Promise<{ url: string; token: string }> {
   await add(feb, 'Seguro do carro', 750_000, '2027-02-05', { settled: false });
   const mar = idOf(await cycle('mar-27', '2027-03-01', '2027-03-31', 'planned'));
   await add(mar, 'Salário', 500_000, '2027-03-01', { type: 'income', settled: false });
+  // Num ciclo que ainda não começou, com o vencimento fixo: a vencer para quem pergunta (hoje é 15/12), e na
+  // lista de `vencimentos` em qualquer dia em que a avaliação rode depois.
+  const apr = idOf(await cycle('abr-27', '2027-04-01', '2027-04-30', 'planned'));
+  await add(apr, 'Dentista', 40_000, '2027-04-01', { due_date: '2026-12-16', settled: false });
   await send('PUT', `{ws}/budgets/${market}`, { amount_cents: 60_000 });
   await send('PUT', `{ws}/budgets/${fun}`, { amount_cents: 5_000 });
   await post('{ws}/installment-plans', {
@@ -194,8 +206,33 @@ async function seed(): Promise<{ url: string; token: string }> {
   await monthly('Assinatura de filmes', 3_990);
   await monthly('Assinatura de música', 2_000);
 
-  const { token } = await post<{ token: string }>('{ws}/agent-grants', { name: 'Avaliação' });
-  return { url: `${API}/mcp/workspaces/${ws}`, token };
+  // O valor por dia depende do dia em que a avaliação roda: a API o calcula com a data de verdade.
+  const meal = await post<{ per_day_cents: number }>('{ws}/prepaid-cards', {
+    name: 'Vale-refeição',
+    balance_cents: 42_000,
+    topup_cents: 80_000,
+    topup_day: 1,
+  });
+  const values = {
+    vale_por_dia: (meal.per_day_cents / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2 }),
+  };
+
+  const newToken = async () =>
+    (await post<{ token: string }>('{ws}/agent-grants', { name: 'Avaliação' })).token;
+  const token = await newToken();
+  // O convite passa por e-mail, que não sai daqui: o outro membro entra direto no banco.
+  auth = '';
+  const member = await register('Otávio');
+  const db = new pg.Client({ connectionString: DATABASE_URL });
+  await db.connect();
+  await db.query(
+    `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'editor')`,
+    [ws, member.user.id],
+  );
+  await db.end();
+  auth = member.access_token;
+  const memberToken = await newToken();
+  return { url: `${API}/mcp/workspaces/${ws}`, token, memberToken, values };
 }
 
 /** Pergunta ao Claude Code, só com as ferramentas do Tudo Acertado. */
@@ -260,11 +297,20 @@ await Promise.all(
   Array.from({ length: PARALLEL }, async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
       const [index, q] = next;
-      const { tools, answer } = await ask(q.pergunta, server);
+      const { tools, answer } = await ask(q.pergunta, {
+        url: server.url,
+        token: q.agente === 'membro' ? server.memberToken : server.token,
+      });
       const rightTool = tools.some((tool) => q.ferramentas.includes(tool));
       const says = (text: string) => plain(answer).includes(plain(text));
       const wrong = q.proibido?.filter(says) ?? [];
-      const rightAnswer = q.resposta.some(says) && wrong.length === 0;
+      const expected = q.resposta.map((text) =>
+        text.replace(
+          /\{(\w+)\}/g,
+          (_, name: string) => (server.values as Record<string, string>)[name]!,
+        ),
+      );
+      const rightAnswer = expected.some(says) && wrong.length === 0;
       results[index] = { rightTool, rightAnswer };
       console.log(
         `${rightTool ? 'ok  ' : 'ERRO'} ferramenta  ${rightAnswer ? 'ok  ' : 'ERRO'} resposta  ` +
@@ -272,7 +318,7 @@ await Promise.all(
       );
       if (!rightAnswer) {
         const without = wrong.length > 0 ? `, sem ${wrong.join(' nem ')}` : '';
-        console.log(`     esperava ${q.resposta.join(' ou ')}${without}: ${plain(answer)}`);
+        console.log(`     esperava ${expected.join(' ou ')}${without}: ${plain(answer)}`);
       }
     }
   }),
