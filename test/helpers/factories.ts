@@ -63,14 +63,14 @@ export const TEST_PASSWORD = 'senha-super-secreta-123';
  * `passwordHash` permite gravar um hash pronto (por exemplo, com parâmetros antigos).
  */
 export async function makeRegisteredUser(
-  overrides: { email?: string; password?: string; passwordHash?: string } = {},
+  overrides: { email?: string; password?: string; passwordHash?: string; name?: string } = {},
 ): Promise<TestUser & { password: string; workspaceId: string }> {
   const email = overrides.email ?? `user-${randomUUID()}@example.com`;
   const password = overrides.password ?? TEST_PASSWORD;
   const passwordHash = overrides.passwordHash ?? (await hashPassword(password));
   const { rows } = await asOwner<{ user_id: string; workspace_id: string }>(
     'SELECT user_id, workspace_id FROM bootstrap_user($1, $2, $3)',
-    [email, 'Usuário de teste', passwordHash],
+    [email, overrides.name ?? 'Usuário de teste', passwordHash],
   );
   return { id: rows[0]!.user_id, email, password, workspaceId: rows[0]!.workspace_id };
 }

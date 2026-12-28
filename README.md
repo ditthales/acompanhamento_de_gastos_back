@@ -124,10 +124,15 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
 - **CORS**: só as origens de `CORS_ORIGINS`, com credenciais (cookie de refresh).
 - **Cabeçalhos de segurança**: `@fastify/helmet` com os padrões.
 - **Sessão (BE-011 a BE-013)**: access token de 15 min no `Authorization` e refresh token de 30
-  dias no cookie `refresh_token` (`HttpOnly; Secure; SameSite=Strict; Path=/v1/auth`, com
+  dias no cookie `refresh_token_<id do usuário>` (`HttpOnly; Secure; SameSite=Strict; Path=/v1/auth`, com
   `Domain` de `COOKIE_DOMAIN`). `POST /v1/auth/refresh` exige `X-Requested-With: fetch`, rotaciona
   o token e, se um token já usado voltar depois de 10 s, revoga a sessão inteira. A sessão termina
   30 dias depois do login, mesmo renovando.
+- **Várias contas no navegador** (BE-212, D-050): cada conta que entra tem o próprio cookie, até 5
+  (`409 TOO_MANY_ACCOUNTS`). `user_id` em `/refresh` e `/logout` diz de qual é a sessão; sem ele, vale o
+  login mais recente. `GET /v1/auth/accounts` lista as que ainda valem, e `all_accounts` no logout sai de
+  todas. O dono é sempre o do token, nunca o do nome do cookie. O cookie antigo, `refresh_token`, continua
+  aceito e é trocado na primeira renovação.
 - **Cadastro** (BE-145): `REGISTRATION_MODE` diz quem cria conta: `open` (padrão em desenvolvimento),
   `invite` (padrão em produção) ou `closed`. O convite vale 7 dias e um uso, pode ser preso a um
   e-mail, e o banco só guarda o hash dele. `npm run invite -- --email pessoa@exemplo.com` cria um e
@@ -591,6 +596,14 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   nenhum saldo de lá. Desligar a pessoa apaga o compartilhamento, por um gatilho em `people`, para o acesso
   não voltar num convite novo nem passar a outra pessoa no mesmo cadastro. Arquivar o cartão só esconde.
   Migração `053`.
+- **D-050 · Uma sessão por conta no navegador, e a aba diz qual usar (BE-212).** Entrar com outra conta
+  escrevia por cima do cookie da primeira. Agora há um cookie por conta, com o id no nome, e os refresh tokens
+  continuam fora do alcance do JavaScript. O servidor não guarda uma "conta ativa": duas abas podem estar em
+  contas diferentes, e uma renovação em segundo plano de uma nunca troca a da outra. Sem `user_id` vale o
+  login mais recente, que é o que a versão anterior do app espera; por isso a API pode ser publicada antes
+  dele, e ninguém precisa entrar de novo. Rotação e detecção de reuso são por conta. O limite de 5 existe
+  para o cabeçalho `Cookie` ficar pequeno. Trocar de conta não pede senha: quem desbloqueou o aparelho já
+  tinha acesso às duas sessões. Muda BE-011 a BE-014, BE-150 e BE-203.
 
 ## Produção
 

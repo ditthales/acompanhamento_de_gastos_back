@@ -8,10 +8,12 @@ import { ApiError } from '../../lib/errors.js';
 import { dummyPasswordHash } from '../../lib/password.js';
 import {
   AuthSession,
+  BrowserAccounts,
   FetchHeaders,
   ForgotPasswordBody,
   LoginBody,
   LogoutBody,
+  RefreshBody,
   RefreshSession,
   RegisterBody,
   Registration,
@@ -21,7 +23,7 @@ import {
 import { verifyEmail } from './email-verification.js';
 import { requestPasswordReset, resetPassword } from './password-reset.js';
 import * as service from './service.js';
-import { clearRefreshCookie, REFRESH_COOKIE, setRefreshCookie } from './session.js';
+import { clearRefreshCookie, readRefreshTokens, setRefreshCookie } from './session.js';
 
 /**
  * Rotas de `/v1/auth` (BE-011 a BE-014). Públicas, sem `withUserTx`: só tocam `users`,
@@ -65,7 +67,7 @@ export const authRoutes: FastifyPluginAsync = async (instance) => {
         description:
           'Cria o usuário com workspace pessoal, a pessoa "eu" e as 14 categorias padrão, e já ' +
           'abre a sessão: devolve o access token e grava o refresh token no cookie ' +
-          '`refresh_token`. Limite de 10 cadastros por minuto por IP. No modo `invite`, exige ' +
+          'da conta (`refresh_token_<id>`). Limite de 10 cadastros por minuto por IP. No modo `invite`, exige ' +
           '`invite_code`: ausente, usado, vencido ou de outro e-mail dá `403 ' +
           'REGISTRATION_NOT_ALLOWED`, sem dizer o motivo. No modo `closed`, sempre `403`. Manda ' +
           'um link para confirmar o e-mail, a não ser que o convite seja preso a ele: aí já sai ' +
@@ -79,8 +81,13 @@ export const authRoutes: FastifyPluginAsync = async (instance) => {
       },
     },
     async (req, reply) => {
-      const { body, session } = await service.register(deps, req.body, req.headers['user-agent']);
-      setRefreshCookie(reply, app.config, session.refreshToken, session.expiresAt);
+      const { body, session } = await service.register(
+        deps,
+        req.body,
+        req.headers['user-agent'],
+        readRefreshTokens(req.cookies),
+      );
+      setRefreshCookie(reply, app.config, session);
       return reply.code(201).send(body);
     },
   );
@@ -93,15 +100,16 @@ export const authRoutes: FastifyPluginAsync = async (instance) => {
         summary: 'Entrar',
         description:
           'Entra com e-mail e senha. Devolve o access token e grava o refresh token no cookie ' +
-          '`refresh_token`; cada login abre uma sessão nova, sem derrubar as de outros ' +
+          'da conta (`refresh_token_<id>`), sem mexer no das outras deste navegador; cada login abre uma sessão nova, sem derrubar as de outros ' +
           'navegadores. E-mail inexistente e senha errada têm a mesma resposta ' +
           '(`401 INVALID_CREDENTIALS`). Limites: 10 tentativas por minuto por IP e, depois de 5 ' +
-          'falhas seguidas do mesmo e-mail, 15 minutos de bloqueio (`429`).',
+          'falhas seguidas do mesmo e-mail, 15 minutos de bloqueio (`429`). Com ' +
+          '5 outras contas neste navegador, `409 TOO_MANY_ACCOUNTS`, também no cadastro.',
         tags: ['auth'],
         body: LoginBody,
         response: {
           200: AuthSession,
-          ...errorResponses(400, 401, 429),
+          ...errorResponses(400, 401, 409, 429),
         },
       },
     },
@@ -110,8 +118,9 @@ export const authRoutes: FastifyPluginAsync = async (instance) => {
         { ...deps, lockout: app.loginLockout },
         req.body,
         req.headers['user-agent'],
+        readRefreshTokens(req.cookies),
       );
-      setRefreshCookie(reply, app.config, session.refreshToken, session.expiresAt);
+      setRefreshCookie(reply, app.config, session);
       return reply.send(body);
     },
   );
@@ -123,14 +132,18 @@ export const authRoutes: FastifyPluginAsync = async (instance) => {
       schema: {
         summary: 'Renovar a sessão',
         description:
-          'Troca o refresh token do cookie `refresh_token` por um access token novo, sem pedir ' +
-          'senha, e grava no cookie o próximo refresh token (rotação). Corpo vazio; exige o ' +
+          'Troca o refresh token do cookie da conta por um access token novo, sem pedir ' +
+          'senha, e grava no cookie o próximo refresh token (rotação). Cada conta que entrou neste ' +
+          'navegador tem o próprio cookie, e `user_id` diz de qual é a sessão; sem ele, vale o login ' +
+          'mais recente. Uma recusa só apaga o cookie da conta pedida. O cookie antigo, ' +
+          '`refresh_token`, ainda serve, e é trocado pelo da conta. Exige o ' +
           'cabeçalho `X-Requested-With: fetch`. A sessão continua terminando 30 dias depois do ' +
           'login, por mais que renove. Um refresh já usado que volta depois de 10 segundos é ' +
           'tratado como roubo: a sessão inteira é revogada. Cookie ausente, desconhecido, ' +
-          'vencido ou revogado → `401 INVALID_REFRESH_TOKEN`, e o cookie é apagado.',
+          'vencido ou revogado → `401 INVALID_REFRESH_TOKEN`.',
         tags: ['auth'],
         headers: FetchHeaders,
+        body: RefreshBody,
         response: {
           200: RefreshSession,
           ...errorResponses(400, 401, 429),
@@ -140,15 +153,35 @@ export const authRoutes: FastifyPluginAsync = async (instance) => {
     async (req, reply) => {
       const result = await service.refresh(
         deps,
-        req.cookies[REFRESH_COOKIE],
+        readRefreshTokens(req.cookies),
         req.headers['user-agent'],
+        req.body?.user_id,
       );
-      if (result.kind === 'invalid') {
-        clearRefreshCookie(reply, app.config);
-        throw new ApiError(401, 'INVALID_REFRESH_TOKEN');
-      }
-      setRefreshCookie(reply, app.config, result.session.refreshToken, result.session.expiresAt);
+      if (result.kind === 'ok') setRefreshCookie(reply, app.config, result.session);
+      for (const cookie of result.clear) clearRefreshCookie(reply, app.config, cookie);
+      if (result.kind === 'invalid') throw new ApiError(401, 'INVALID_REFRESH_TOKEN');
       return reply.send(result.body);
+    },
+  );
+
+  app.get(
+    '/v1/auth/accounts',
+    {
+      config: { public: true },
+      schema: {
+        summary: 'Contas logadas neste navegador',
+        description:
+          'As contas com sessão válida neste navegador, por nome, para trocar de uma para a outra com ' +
+          '`user_id` em `POST /v1/auth/refresh`. Não renova nem altera nenhuma. Exige o cabeçalho ' +
+          '`X-Requested-With: fetch`.',
+        tags: ['auth'],
+        headers: FetchHeaders,
+        response: { 200: BrowserAccounts, ...errorResponses(400, 429) },
+      },
+    },
+    async (req, reply) => {
+      reply.header('cache-control', 'no-store');
+      return service.listAccounts(readRefreshTokens(req.cookies));
     },
   );
 
@@ -159,9 +192,10 @@ export const authRoutes: FastifyPluginAsync = async (instance) => {
       schema: {
         summary: 'Sair',
         description:
-          'Encerra a sessão deste navegador: revoga o refresh token do cookie `refresh_token` ' +
-          '(e os outros da mesma sessão) e apaga o cookie. Com `{ "all_sessions": true }`, ' +
-          'encerra todas as sessões do usuário, em todos os dispositivos (na conta de demonstração, só ' +
+          'Encerra a sessão da conta `user_id` neste navegador (sem ele, a do login mais recente): ' +
+          'revoga o refresh token (e os outros da mesma sessão) e apaga o cookie dela. As outras contas ' +
+          'continuam, a não ser com `{ "all_accounts": true }`. Com `{ "all_sessions": true }`, ' +
+          'encerra todas as sessões da conta, em todos os dispositivos (na conta de demonstração, só ' +
           'esta, porque ela é compartilhada). Exige o cabeçalho ' +
           '`X-Requested-With: fetch`. Sempre `204`, mesmo sem cookie ou com cookie inválido. ' +
           'Access tokens já emitidos continuam válidos até vencer (até 15 minutos).',
@@ -169,14 +203,14 @@ export const authRoutes: FastifyPluginAsync = async (instance) => {
         headers: FetchHeaders,
         body: LogoutBody,
         response: {
-          204: z.null().describe('Sessão encerrada. `Set-Cookie` apaga o `refresh_token`.'),
+          204: z.null().describe('Sessão encerrada. `Set-Cookie` apaga o cookie dela.'),
           ...errorResponses(400, 429),
         },
       },
     },
     async (req, reply) => {
-      await service.logout(req.cookies[REFRESH_COOKIE], req.body?.all_sessions ?? false);
-      clearRefreshCookie(reply, app.config);
+      const ended = await service.logout(readRefreshTokens(req.cookies), req.body ?? undefined);
+      for (const cookie of ended) clearRefreshCookie(reply, app.config, cookie);
       return reply.code(204).send(null);
     },
   );

@@ -188,7 +188,7 @@ export const AuthSession = z
   .meta({
     id: 'AuthSession',
     description:
-      'Sessão criada. O refresh token vem no cookie `refresh_token` (`HttpOnly; Secure; ' +
+      'Sessão criada. O refresh token vem no cookie `refresh_token_<id do usuário>` (`HttpOnly; Secure; ' +
       'SameSite=Strict; Path=/v1/auth`), nunca no corpo.',
     examples: [
       {
@@ -216,6 +216,40 @@ export const FetchHeaders = z.looseObject({
     .describe('Sempre `fetch`: defesa contra CSRF.'),
 });
 
+const AccountId = z
+  .uuid('must be a valid UUID')
+  .optional()
+  .describe('A conta, entre as que têm sessão neste navegador. Sem ela, a do login mais recente.');
+
+/** Corpo opcional do refresh (BE-212). `nullish`: sem corpo, o Fastify entrega `null`. */
+export const RefreshBody = z
+  .strictObject({ user_id: AccountId })
+  .nullish()
+  .meta({ examples: [{ user_id: USER_EXAMPLE.id }] });
+
+/** As contas com sessão neste navegador (BE-212). */
+export const BrowserAccounts = z
+  .object({
+    data: z.array(User.pick({ id: true, display_name: true, email: true, is_demo: true })),
+  })
+  .meta({
+    id: 'BrowserAccounts',
+    examples: [
+      {
+        data: [
+          {
+            id: USER_EXAMPLE.id,
+            display_name: USER_EXAMPLE.display_name,
+            email: USER_EXAMPLE.email,
+            is_demo: false,
+          },
+        ],
+      },
+    ],
+  });
+
+export type BrowserAccountsBody = z.output<typeof BrowserAccounts>;
+
 /** Resposta do refresh (BE-013). O refresh token novo vai só no cookie. */
 export const RefreshSession = z
   .object({
@@ -226,7 +260,7 @@ export const RefreshSession = z
   .meta({
     id: 'RefreshSession',
     description:
-      'Access token novo. O refresh token novo vem no cookie `refresh_token` (`HttpOnly; ' +
+      'Access token novo. O refresh token novo vem no cookie `refresh_token_<id do usuário>` (`HttpOnly; ' +
       'Secure; SameSite=Strict; Path=/v1/auth`), nunca no corpo.',
     examples: [{ access_token: 'eyJhbGciOi…', token_type: 'Bearer', expires_in: 900 }],
   });
@@ -234,7 +268,8 @@ export const RefreshSession = z
 export type RefreshSessionBody = z.output<typeof RefreshSession>;
 
 /**
- * Corpo opcional do logout (BE-014). `all_sessions: true` sai de todos os dispositivos.
+ * Corpo opcional do logout (BE-014). `all_sessions: true` sai de todos os dispositivos, e
+ * `all_accounts: true`, de todas as contas deste navegador (BE-212).
  * `nullish`: sem corpo, o Fastify entrega `null`.
  */
 export const LogoutBody = z
@@ -242,7 +277,18 @@ export const LogoutBody = z
     all_sessions: z
       .boolean({ error: 'must be a boolean' })
       .optional()
-      .describe('`true` encerra todas as sessões do usuário, não só a deste navegador.'),
+      .describe('`true` encerra todas as sessões da conta, não só a deste navegador.'),
+    all_accounts: z
+      .boolean({ error: 'must be a boolean' })
+      .optional()
+      .describe('`true` sai de todas as contas deste navegador. Não combina com os outros campos.'),
+    user_id: AccountId,
+  })
+  .refine((b) => !b.all_accounts || (!b.all_sessions && b.user_id === undefined), {
+    path: ['all_accounts'],
+    message: 'must not be combined with all_sessions or user_id',
   })
   .nullish()
-  .meta({ examples: [{ all_sessions: true }] });
+  .meta({ examples: [{ user_id: USER_EXAMPLE.id }, { all_accounts: true }] });
+
+export type LogoutInput = z.output<typeof LogoutBody>;
