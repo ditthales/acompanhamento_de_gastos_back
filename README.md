@@ -232,6 +232,9 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   junto. O endereço só é aceito se for de um serviço de envio conhecido (`src/modules/push/endpoint.ts`),
   porque a API manda pedidos para ele. `push_subscriptions` e `notification_preferences` não têm RLS: só
   `src/modules/push/` as consulta (regra de lint). Para testar local: `deploy/setup-push.sh --print`.
+- **Notificações, várias contas** (BE-213, D-051): o mesmo endereço pode ser de todas as contas logadas no
+  aparelho. O toque leva `conta=<id>`. Com mais de uma, o texto termina em "Conta de Ana" e o número do ícone
+  não vai; isso é decidido no envio. Registrar o aparelho tira dele as contas cuja sessão acabou.
 - **Notificações, envio** (BE-201): quem precisa avisar chama `enqueuePush(tx, userId, …)`, que põe uma linha por
   aparelho em `push_outbox`, na transação da ação. A API envia a cada 10 s, cifrado para o aparelho e assinado
   com o par VAPID, no formato do [Declarative Web Push](https://webkit.org/blog/16535/meet-declarative-web-push/),
@@ -604,6 +607,11 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   dele, e ninguém precisa entrar de novo. Rotação e detecção de reuso são por conta. O limite de 5 existe
   para o cabeçalho `Cookie` ficar pequeno. Trocar de conta não pede senha: quem desbloqueou o aparelho já
   tinha acesso às duas sessões. Muda BE-011 a BE-014, BE-150 e BE-203.
+- **D-051 · Notificações de todas as contas logadas no aparelho (BE-213).** O navegador tem um endereço de envio
+  só, e ele era de uma pessoa: trocar de conta calaria os lembretes da outra. Agora é um par de endereço e
+  pessoa. Quem sai deixa de receber, como antes; quem só deixou a sessão vencer deixa de receber quando outra
+  conta registra o aparelho. O aviso diz de quem é, mesmo com a opção de esconder nomes e valores, porque sem
+  isso não dá para saber que conta abrir. Muda BE-200, BE-201 e BE-202. Migração `054`.
 
 ## Produção
 

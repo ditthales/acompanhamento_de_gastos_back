@@ -90,18 +90,37 @@ describe('aparelhos e preferências de notificação (BE-200)', () => {
     expect((await remove()).statusCode).toBe(204);
   });
 
-  it('entrar com outra conta no mesmo aparelho o tira da primeira', async () => {
+  it('duas contas logadas no mesmo aparelho recebem, e cada uma sai só da própria (BE-213)', async () => {
     const [ana, bia] = [await makeRegisteredUser(), await makeRegisteredUser()];
     const device = makeDevice();
-    const first = await enter(ana.email);
+    const [first, second] = [await enter(ana.email), await enter(bia.email)];
     await put(first, device);
-    await put(await enter(bia.email), device);
-    expect((await devices()).map((d) => d.user_id)).toEqual([bia.id]);
+    await put(second, device);
+    await put(first, device);
+    expect((await devices()).map((d) => d.user_id)).toEqual([bia.id, ana.id]);
 
-    // A primeira já não consegue desligá-lo, nem ao sair.
-    await send('DELETE', first.headers, { endpoint: device.endpoint });
+    await send('DELETE', second.headers, { endpoint: device.endpoint });
+    expect((await devices()).map((d) => d.user_id)).toEqual([ana.id]);
+    await put(second, device);
     await logout(first.cookie);
-    expect(await endpoints()).toEqual([device.endpoint]);
+    expect((await devices()).map((d) => d.user_id)).toEqual([bia.id]);
+  });
+
+  it.each([
+    ['venceu', `expires_at = now() - interval '1 day'`],
+    ['foi revogada', 'revoked_at = now()'],
+  ])('a conta cuja sessão %s sai quando outra registra o aparelho', async (_name, change) => {
+    const [ana, bia] = [await makeRegisteredUser(), await makeRegisteredUser()];
+    const [device, elsewhere] = [makeDevice(), makeDevice()];
+    const session = await enter(ana.email);
+    await put(session, device);
+    await put(session, elsewhere);
+    await asOwner(`UPDATE refresh_tokens SET ${change} WHERE user_id = $1`, [ana.id]);
+    await put(await enter(bia.email), device);
+    expect((await devices()).map((d) => [d.user_id, d.endpoint])).toEqual([
+      [ana.id, elsewhere.endpoint],
+      [bia.id, device.endpoint],
+    ]);
   });
 
   it('sair apaga só o aparelho desta sessão; sair de todos, todos', async () => {

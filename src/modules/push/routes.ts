@@ -38,8 +38,8 @@ export const pushRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       schema: {
         summary: 'Ligar as notificações neste aparelho',
         description:
-          'Guarda ou atualiza o aparelho; repetir não duplica. Se ele era de outra pessoa, passa para ' +
-          'esta. Sair da conta o desliga. Até 10 por pessoa: o seguinte tira o usado há mais tempo. ' +
+          'Guarda ou atualiza o aparelho; repetir não duplica. As outras contas ' +
+          'logadas no mesmo aparelho continuam recebendo. Sair da conta o desliga. Até 10 por pessoa: o seguinte tira o usado há mais tempo. ' +
           'Servidor sem notificações: `409 PUSH_DISABLED`. Na conta de demonstração, `403 DEMO_ACCOUNT`.',
         tags: ['push'],
         body: PushSubscriptionBody,

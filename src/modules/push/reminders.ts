@@ -42,9 +42,12 @@ export function localTime(now: Date, timeZone: string): LocalTime {
 const endOfDay = (now: Date, { hour, minute }: LocalTime) =>
   new Date(now.getTime() + (23 * 60 + 59 - (hour * 60 + minute)) * 60_000);
 
-/** O assunto da notificação: a de amanhã substitui a de hoje no aparelho. */
-const topicOf = (workspaceId: string) =>
-  `v-${createHash('sha256').update(workspaceId).digest('base64url').slice(0, 16)}`;
+/**
+ * O assunto da notificação: a de amanhã substitui a de hoje no aparelho. Leva a pessoa porque duas contas do
+ * mesmo aparelho podem dividir um espaço, e o aviso de uma não pode apagar o da outra (BE-213).
+ */
+const topicOf = (userId: string, workspaceId: string) =>
+  `v-${createHash('sha256').update(`${userId}:${workspaceId}`).digest('base64url').slice(0, 16)}`;
 
 /**
  * Os lembretes de vencimento (BE-202): a cada 5 minutos, procura quem já passou da hora escolhida e ainda
@@ -122,7 +125,7 @@ export class DueReminders extends PollingQueue {
           ...text,
           path: `/ciclos/${own[0]!.cycle_id}?espaco=${workspaceId}`,
           badge: overdue_count + today_count,
-          topic: topicOf(workspaceId),
+          topic: topicOf(userId, workspaceId),
           expires_at: endOfDay(now, local),
         });
         sent += 1;

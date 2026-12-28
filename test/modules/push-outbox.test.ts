@@ -100,7 +100,7 @@ describe('fila de notificações (BE-201)', () => {
         title: 'Aluguel vence hoje',
         body: 'R$ 1.200,00',
         lang: 'pt-BR',
-        navigate: 'http://localhost:5173/ciclos/1',
+        navigate: `http://localhost:5173/ciclos/1?conta=${user.id}`,
         tag: 'vencimentos',
       },
       app_badge: '3',
@@ -118,6 +118,77 @@ describe('fila de notificações (BE-201)', () => {
 
     await outbox.flush();
     expect(service.deliveries).toHaveLength(2);
+  });
+
+  describe('com duas contas no aparelho (BE-213)', () => {
+    let bia: { id: string };
+    beforeEach(async () => {
+      bia = await makeUser();
+      await asOwner(`UPDATE users SET display_name = CASE WHEN id = $1 THEN 'Ana' ELSE 'Bia' END`, [
+        user.id,
+      ]);
+      await service.addDevice(user, '/a');
+      await service.addDevice(bia, '/a');
+    });
+    const both = async () => {
+      for (const [who, title] of [
+        [user, 'da Ana'],
+        [bia, 'da Bia'],
+      ] as const) {
+        await withAnonTx((tx) =>
+          enqueuePush(tx, who.id, message({ title, path: '/ciclos/1?espaco=x', badge: 3 })),
+        );
+      }
+    };
+
+    it('cada aviso diz de quem é, abre a conta certa e não mexe no número do ícone', async () => {
+      await both();
+      await outbox.flush();
+      const received = service.deliveries
+        .map((d) => d.message as { notification: { title: string } })
+        .sort((a, b) => a.notification.title.localeCompare(b.notification.title));
+      expect(received).toEqual(
+        (
+          [
+            ['da Ana', 'Ana', user.id],
+            ['da Bia', 'Bia', bia.id],
+          ] as const
+        ).map(([title, name, id]) => ({
+          web_push: 8030,
+          notification: {
+            title,
+            body: `R$ 1.200,00\nConta de ${name}`,
+            lang: 'pt-BR',
+            navigate: `http://localhost:5173/ciclos/1?espaco=x&conta=${id}`,
+          },
+        })),
+      );
+    });
+
+    it('sem texto, a linha da conta é o texto', async () => {
+      const { title, path, expires_at } = message();
+      await withAnonTx((tx) => enqueuePush(tx, user.id, { title, path, expires_at }));
+      await outbox.flush();
+      expect(service.deliveries[0]!.message).toMatchObject({
+        notification: { body: 'Conta de Ana' },
+      });
+    });
+
+    it('quem saiu entre a fila e o envio já não conta', async () => {
+      await both();
+      await asOwner('DELETE FROM push_subscriptions WHERE user_id = $1', [bia.id]);
+      await outbox.flush();
+      expect(service.deliveries.map((d) => d.message)).toMatchObject([
+        { notification: { title: 'da Ana', body: 'R$ 1.200,00' }, app_badge: '3' },
+      ]);
+    });
+
+    it('410 apaga o aparelho das duas', async () => {
+      service.respond.set('/a', 410);
+      await enqueue();
+      await outbox.flush();
+      expect((await asOwner('SELECT 1 FROM push_subscriptions')).rows).toEqual([]);
+    });
   });
 
   it('assina com a chave do servidor, para aquele serviço, e reaproveita a assinatura', async () => {
@@ -316,7 +387,9 @@ describe('fila de notificações (BE-201)', () => {
     await expect(enqueue({ topic: 'com espaço' })).rejects.toThrow('assunto');
     expect(await rows()).toEqual([]);
 
-    // A maior permitida passa pelo limite de 4 KB dos serviços.
+    // A maior permitida, com o maior nome de conta, passa pelo limite de 4 KB dos serviços.
+    await asOwner(`UPDATE users SET display_name = repeat('😀', 40)`);
+    await service.addDevice(await makeUser(), '/a');
     const room = MAX_MESSAGE_BYTES - JSON.stringify({ title: '', body: '', path: '/' }).length;
     await enqueue({ title: '', body: 'x'.repeat(room), path: '/' });
     await outbox.flush();
