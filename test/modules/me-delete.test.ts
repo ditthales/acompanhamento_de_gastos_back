@@ -79,7 +79,7 @@ describe('DELETE /v1/me (BE-150)', () => {
     const res = await remove();
     expect([res.statusCode, res.body]).toEqual([204, '']);
     expect(parseSetCookie(res.headers['set-cookie'])).toMatchObject({
-      name: 'refresh_token',
+      name: `refresh_token_${ana.id}`,
       value: '',
       attrs: { path: '/v1/auth' },
     });

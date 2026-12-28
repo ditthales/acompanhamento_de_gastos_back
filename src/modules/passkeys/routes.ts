@@ -6,7 +6,7 @@ import { withUserTx } from '../../db/tx.js';
 import { errorResponses } from '../../lib/schemas.js';
 import { AUTH_RATE_LIMIT } from '../../plugins/rate-limit.js';
 import { AuthSession } from '../auth/schemas.js';
-import { setRefreshCookie } from '../auth/session.js';
+import { readRefreshTokens, setRefreshCookie } from '../auth/session.js';
 import {
   CreatePasskeyBody,
   Passkey,
@@ -145,11 +145,12 @@ export const passkeyRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         summary: 'Entrar com uma chave de acesso',
         description:
           'Confere a resposta do aparelho e abre a sessão, com a mesma resposta e o mesmo cookie de ' +
-          '`POST /v1/auth/login`. Toda recusa dá `401 INVALID_PASSKEY`, sem dizer o motivo. Limite de ' +
+          '`POST /v1/auth/login`. Toda recusa dá `401 INVALID_PASSKEY`, sem dizer o motivo, menos com ' +
+          '5 outras contas neste navegador (`409 TOO_MANY_ACCOUNTS`). Limite de ' +
           '10 por minuto por IP.',
         tags: ['auth'],
         body: PasskeyLoginBody,
-        response: { 200: AuthSession, ...errorResponses(400, 401, 429) },
+        response: { 200: AuthSession, ...errorResponses(400, 401, 409, 429) },
       },
     },
     async (req, reply) => {
@@ -157,8 +158,9 @@ export const passkeyRoutes: FastifyPluginCallback = (instance, _opts, done) => {
         { config: app.config, accessTokens: app.accessTokens },
         req.body,
         req.headers['user-agent'],
+        readRefreshTokens(req.cookies),
       );
-      setRefreshCookie(reply, app.config, session.refreshToken, session.expiresAt);
+      setRefreshCookie(reply, app.config, session);
       return reply.send(body);
     },
   );

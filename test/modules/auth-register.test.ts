@@ -92,7 +92,7 @@ describe('POST /v1/auth/register (BE-011)', () => {
     const setCookie = res.headers['set-cookie'];
     expect(typeof setCookie).toBe('string');
     const cookie = parseSetCookie(setCookie);
-    expect(cookie.name).toBe('refresh_token');
+    expect(cookie.name).toMatch(/^refresh_token_[0-9a-f-]{36}$/);
     expect(cookie.value).toMatch(/^[A-Za-z0-9_-]{43}$/); // 32 bytes em base64url
     expect(cookie.attrs).toMatchObject({
       httponly: true,
@@ -275,7 +275,7 @@ describe('POST /v1/auth/register (BE-011)', () => {
         sign: () => Promise.reject(new Error('falha simulada ao assinar o token')),
       },
     };
-    await expect(service.register(deps, BODY, 'vitest')).rejects.toThrow('falha simulada');
+    await expect(service.register(deps, BODY, 'vitest', [])).rejects.toThrow('falha simulada');
     expect(await counts()).toEqual(EMPTY);
 
     // E o e-mail continua livre.

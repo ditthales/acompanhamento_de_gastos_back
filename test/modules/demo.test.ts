@@ -214,7 +214,7 @@ describe('conta de demonstração (BE-192)', () => {
       method: 'POST',
       url: '/v1/auth/refresh',
       headers: { 'x-requested-with': 'fetch' },
-      cookies: { refresh_token: session.cookies.find((c) => c.name === 'refresh_token')!.value },
+      cookies: { refresh_token: session.cookies[0]!.value },
     });
     expect(refresh.statusCode).toBe(200);
   });

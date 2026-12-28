@@ -12,10 +12,10 @@ import { consumeInvite } from './invites.js';
 import type { LoginLockout } from './lockout.js';
 import {
   bootstrapUser,
+  findBrowserSessions,
   findLoginByEmail,
   findUserById,
   findRefreshTokenForUpdate,
-  findRefreshTokenOwner,
   getDefaultWorkspaceId,
   lockVerifiedCredential,
   markRefreshTokenUsed,
@@ -24,18 +24,30 @@ import {
   setEmailVerified,
   setSignupInviteUser,
   updatePasswordHash,
+  type BrowserSessionRow,
   type UserRow,
 } from './repository.js';
 import type {
   AuthSessionBody,
+  BrowserAccountsBody,
   LoginInput,
+  LogoutInput,
   RefreshSessionBody,
   RegisterInput,
   UserBody,
 } from './schemas.js';
 import type { Config } from '../../config.js';
 import { invitationAllowsSignup } from './workspace-invitations.js';
-import { createSession, hashRefreshToken, type Session, type SessionDeps } from './session.js';
+import {
+  createSession,
+  hashRefreshToken,
+  LEGACY_REFRESH_COOKIE,
+  MAX_BROWSER_ACCOUNTS,
+  refreshCookieName,
+  type BrowserToken,
+  type Session,
+  type SessionDeps,
+} from './session.js';
 
 export interface AuthServiceDeps extends SessionDeps {
   config: SessionDeps['config'] & { accessTokenTtlSeconds: number };
@@ -52,6 +64,41 @@ export const toUserBody = (row: UserRow): UserBody => ({
   is_demo: row.is_demo,
 });
 
+/** As sessões dos tokens que o navegador mandou, cada uma com o cookie dela. */
+async function browserSessions(
+  tx: Tx,
+  tokens: readonly BrowserToken[],
+): Promise<(BrowserSessionRow & BrowserToken)[]> {
+  const sent = tokens.map((t) => ({ ...t, hash: hashRefreshToken(t.token) }));
+  const rows = await findBrowserSessions(
+    tx,
+    sent.map((t) => t.hash),
+    REFRESH_REUSE_GRACE_SECONDS,
+  );
+  return rows.flatMap((row) =>
+    sent
+      .filter((t) => t.hash.equals(row.token_hash))
+      .map(({ cookie, token }) => ({ ...row, cookie, token })),
+  );
+}
+
+/**
+ * `409 TOO_MANY_ACCOUNTS` se este navegador já tem `MAX_BROWSER_ACCOUNTS` contas logadas (BE-212). Entrar
+ * de novo com uma delas (`userId`) pode. Chame antes de gravar: quem lança desfaz a transação.
+ */
+async function assertRoomForAccount(
+  tx: Tx,
+  tokens: readonly BrowserToken[],
+  userId?: string,
+): Promise<void> {
+  const others = (await browserSessions(tx, tokens)).filter(
+    (s) => s.usable && s.user_id !== userId,
+  );
+  if (new Set(others.map((s) => s.user_id)).size >= MAX_BROWSER_ACCOUNTS) {
+    throw new ApiError(409, 'TOO_MANY_ACCOUNTS');
+  }
+}
+
 /**
  * Cadastro (BE-011). O hash da senha é feito antes da transação (é lento e não precisa de
  * conexão). Depois, numa transação só: `bootstrap_user()`, refresh token e leitura do perfil.
@@ -67,6 +114,7 @@ export async function register(
   deps: AuthServiceDeps & { config: Pick<Config, 'registrationMode' | 'appUrl'> },
   input: RegisterInput,
   userAgent: string | undefined,
+  browser: readonly BrowserToken[],
 ): Promise<{ body: AuthSessionBody; session: Session }> {
   const { registrationMode, appUrl } = deps.config;
   const notAllowed = () => new ApiError(403, 'REGISTRATION_NOT_ALLOWED');
@@ -77,6 +125,7 @@ export async function register(
   const passwordHash = await hashPassword(input.password);
 
   return withAnonTx(async (tx) => {
+    await assertRoomForAccount(tx, browser);
     const invite = inviteCode ? await consumeInvite(tx, inviteCode, input.email) : undefined;
     // Um convite para um espaço (BE-182) é sempre preso ao e-mail, e continua valendo para ser aceito.
     const invited =
@@ -115,7 +164,9 @@ export async function openSession(
   deps: AuthServiceDeps,
   user: UserRow,
   userAgent: string | undefined,
+  browser: readonly BrowserToken[],
 ): Promise<{ body: AuthSessionBody; session: Session }> {
+  await assertRoomForAccount(tx, browser, user.id);
   const session = await createSession(tx, deps, user.id, { userAgent });
   return {
     session,
@@ -152,6 +203,7 @@ export async function login(
   deps: LoginDeps,
   input: LoginInput,
   userAgent: string | undefined,
+  browser: readonly BrowserToken[],
 ): Promise<{ body: AuthSessionBody; session: Session }> {
   deps.lockout.assertNotLocked(input.email);
 
@@ -175,7 +227,7 @@ export async function login(
     }
     if (newHash) await updatePasswordHash(tx, row.id, row.password_hash, newHash);
 
-    return openSession(tx, deps, row, userAgent);
+    return openSession(tx, deps, row, userAgent, browser);
   });
 }
 
@@ -186,12 +238,15 @@ export async function login(
 export const REFRESH_REUSE_GRACE_SECONDS = 10;
 
 export type RefreshResult =
-  | { kind: 'ok'; body: RefreshSessionBody; session: Session }
+  | { kind: 'ok'; body: RefreshSessionBody; session: Session; clear: string[] }
   /** Cookie ausente, desconhecido, vencido, revogado, de usuário excluído ou reusado. */
-  | { kind: 'invalid' };
+  | { kind: 'invalid'; clear: string[] };
 
 /**
  * Refresh (BE-013): troca o refresh token do cookie por um access token e um refresh novos.
+ *
+ * Com `userId`, a sessão dessa conta neste navegador; sem ele, a do login mais recente (BE-212). `clear`
+ * são os cookies que deixaram de servir: os das outras contas nunca entram.
  *
  * - Não existe, vencido, revogado ou de usuário excluído → `invalid`.
  * - Já usado há mais de 10 s (reuso: sinal de roubo) → revoga **toda a família** e `invalid`.
@@ -203,22 +258,25 @@ export type RefreshResult =
  */
 export async function refresh(
   deps: AuthServiceDeps,
-  token: string | undefined,
+  browser: readonly BrowserToken[],
   userAgent: string | undefined,
+  userId?: string,
 ): Promise<RefreshResult> {
-  if (!token) return { kind: 'invalid' };
-
   return withAnonTx(async (tx): Promise<RefreshResult> => {
-    const t = await findRefreshTokenForUpdate(
-      tx,
-      hashRefreshToken(token),
-      REFRESH_REUSE_GRACE_SECONDS,
-    );
-    if (!t || t.expired || t.revoked || !t.user_active) return { kind: 'invalid' };
+    const sessions = await browserSessions(tx, browser);
+    const invalid = (): RefreshResult => ({
+      kind: 'invalid',
+      clear: cookiesToClear(browser, sessions, userId),
+    });
+    const chosen = sessions.find((s) => userId === undefined || s.user_id === userId);
+    if (!chosen) return invalid();
+
+    const t = await findRefreshTokenForUpdate(tx, chosen.token_hash, REFRESH_REUSE_GRACE_SECONDS);
+    if (!t || t.expired || t.revoked || !t.user_active) return invalid();
 
     if (t.used && !t.used_within_grace) {
       await revokeRefreshFamily(tx, t.family_id);
-      return { kind: 'invalid' };
+      return invalid();
     }
     if (!t.used) await markRefreshTokenUsed(tx, t.id);
 
@@ -230,6 +288,10 @@ export async function refresh(
     return {
       kind: 'ok',
       session,
+      // O cookie antigo desta conta dá lugar ao que tem o nome dela.
+      clear: sessions
+        .filter((s) => s.cookie === LEGACY_REFRESH_COOKIE && s.user_id === t.user_id)
+        .map((s) => s.cookie),
       body: {
         access_token: session.accessToken,
         token_type: 'Bearer' as const,
@@ -240,21 +302,72 @@ export async function refresh(
 }
 
 /**
- * Logout (BE-014): revoga a família do refresh token do cookie ou, com `allSessions`, todos os
- * refresh tokens do usuário dono dele. Nunca falha: sem cookie, ou com cookie desconhecido,
- * vencido ou já revogado, não faz nada (revogar um token já inválido é inofensivo). Sem cookie
- * que identifique o usuário, `allSessions` também não revoga nada.
- *
- * Na conta de demonstração, `allSessions` vale como a saída comum: as outras sessões são de outros
- * visitantes (BE-193).
+ * Os cookies que não servem mais depois de uma recusa ou de uma saída: os da conta pedida ou, sem ela,
+ * todos os que não são de outra sessão que ainda vale. O antigo sai também quando não é de ninguém.
  */
-export async function logout(token: string | undefined, allSessions: boolean): Promise<void> {
-  if (!token) return;
+function cookiesToClear(
+  browser: readonly BrowserToken[],
+  sessions: readonly (BrowserSessionRow & BrowserToken)[],
+  userId: string | undefined,
+  ended: ReadonlySet<string> = new Set(),
+): string[] {
+  const ownerOf = new Map(sessions.map((s) => [s.cookie, s]));
+  const names = new Set([...browser.map((t) => t.cookie), LEGACY_REFRESH_COOKIE]);
+  const dead = [...names].filter((name) => {
+    const session = ownerOf.get(name);
+    if (!session) return userId === undefined || name === LEGACY_REFRESH_COOKIE;
+    if (userId !== undefined) return session.user_id === userId;
+    return ended.has(session.family_id) || !session.usable;
+  });
+  return userId === undefined ? dead : [...new Set([refreshCookieName(userId), ...dead])];
+}
 
-  await withAnonTx(async (tx) => {
-    const t = await findRefreshTokenOwner(tx, hashRefreshToken(token));
-    if (!t) return;
-    if (allSessions && !t.is_demo) await revokeUserRefreshTokens(tx, t.user_id);
-    else await revokeRefreshFamily(tx, t.family_id);
+/** As contas com sessão neste navegador (BE-212), por nome. Não renova nem muda nada. */
+export const listAccounts = (browser: readonly BrowserToken[]): Promise<BrowserAccountsBody> =>
+  withAnonTx(async (tx) => {
+    const accounts = new Map(
+      (await browserSessions(tx, browser))
+        .filter((s) => s.usable)
+        .map(({ user_id: id, display_name, email, is_demo }) => [
+          id,
+          { id, display_name, email, is_demo },
+        ]),
+    );
+    return {
+      data: [...accounts.values()].sort(
+        (a, b) =>
+          a.display_name.localeCompare(b.display_name, 'pt-BR') || a.email.localeCompare(b.email),
+      ),
+    };
+  });
+
+/**
+ * Logout (BE-014): revoga a família do refresh token da conta `user_id` ou, sem ela, do login mais recente
+ * neste navegador. `all_accounts` revoga a de todas as contas daqui (BE-212), e `all_sessions`, todos os
+ * refresh tokens da conta, em todos os aparelhos. Nunca falha: sem cookie, ou com cookie desconhecido,
+ * vencido ou já revogado, não faz nada (revogar um token já inválido é inofensivo). Sem cookie
+ * que identifique o usuário, `all_sessions` também não revoga nada.
+ *
+ * Na conta de demonstração, `all_sessions` vale como a saída comum: as outras sessões são de outros
+ * visitantes (BE-193).
+ *
+ * Devolve os cookies a apagar.
+ */
+export async function logout(
+  browser: readonly BrowserToken[],
+  { all_sessions, all_accounts, user_id }: NonNullable<LogoutInput> = {},
+): Promise<string[]> {
+  return withAnonTx(async (tx) => {
+    const sessions = await browserSessions(tx, browser);
+    const leaving = all_accounts
+      ? sessions
+      : user_id === undefined
+        ? sessions.slice(0, 1)
+        : sessions.filter((s) => s.user_id === user_id);
+    for (const s of leaving) {
+      if (all_sessions && !s.is_demo) await revokeUserRefreshTokens(tx, s.user_id);
+      else await revokeRefreshFamily(tx, s.family_id);
+    }
+    return cookiesToClear(browser, sessions, user_id, new Set(leaving.map((s) => s.family_id)));
   });
 }
