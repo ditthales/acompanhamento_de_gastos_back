@@ -231,6 +231,8 @@ export const PersonBalancesQuery = z.strictObject({
 
 export type PersonBalancesInput = z.output<typeof PersonBalancesQuery>;
 
+const isRecurring = z.boolean().describe('Se o lançamento veio de um recorrente.');
+
 const PersonEntry = z.object({
   transaction_id: uuid,
   description: z.string(),
@@ -244,6 +246,7 @@ const PersonEntry = z.object({
   installments_count: int
     .nullable()
     .describe('Total de parcelas do plano, para mostrar `4 de 10`.'),
+  is_recurring: isRecurring,
 });
 
 /** Resposta de `GET {ws}/people/{id}/balances` (BE-103). */
@@ -282,6 +285,7 @@ export const PersonBalances = z
               installments_count: int
                 .nullable()
                 .describe('Total de parcelas do plano, para mostrar `3 de 12`.'),
+              is_recurring: isRecurring,
             }),
           )
           .describe(
@@ -386,6 +390,7 @@ export const PersonBalances = z
               share_cents: 9600,
               installment_number: null,
               installments_count: null,
+              is_recurring: false,
             },
           ],
           settlements: [],

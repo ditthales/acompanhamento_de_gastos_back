@@ -2,12 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { App } from '../../src/app.js';
 import { buildTestApp, login } from '../helpers/app.js';
-import { asOwnerUnguarded, resetDb } from '../helpers/db.js';
+import { asOwner, asOwnerUnguarded, resetDb } from '../helpers/db.js';
 import {
   addMember,
   makeAccount,
   makeCycle,
   makePerson,
+  makeRecurringTemplate,
   makeRegisteredUser,
   makeTransaction,
   makeUser,
@@ -256,6 +257,48 @@ describe('GET {ws}/people/{id}/balances (BE-103)', () => {
     expect(await shares()).toMatchObject([{ installment_number: 3, installments_count: 10 }]);
   });
 
+  it('diz quais itens vêm de um recorrente, em cada lista (BE-214)', async () => {
+    const { ana, ws, dec, parceira } = await setup();
+    const names = ['parte', 'receita', 'despesa'] as const;
+    for (const recurring of [true, false]) {
+      for (const name of names) {
+        const income = name === 'receita';
+        const description = `${name} ${recurring}`;
+        const tx =
+          name === 'parte'
+            ? await owe(ws, dec, parceira.id, 1000, { description })
+            : await makeTransaction(ws, {
+                cycle: dec,
+                description,
+                type: income ? 'income' : 'expense',
+                amount_cents: 1000,
+              });
+        const template = recurring
+          ? await makeRecurringTemplate(ws, {
+              starts_on_month: '2026-12-01',
+              type: income ? 'income' : 'expense',
+              archived: name === 'parte',
+            })
+          : null;
+        await asOwner(
+          `UPDATE transactions SET recurring_template_id = $2,
+                  counterparty_person_id = CASE WHEN $3 THEN $4::uuid END
+            WHERE id = $1`,
+          [tx.id, template?.id ?? null, name !== 'parte', parceira.id],
+        );
+      }
+    }
+    const { detail } = (await get(ana, ws.id, parceira.id, `?cycle_id=${dec.id}`)).json<{
+      detail: Record<string, { description: string; is_recurring: boolean }[]>;
+    }>();
+    const lists = ['shares', 'incomes', 'expenses'];
+    lists.forEach((list, i) => {
+      expect(
+        Object.fromEntries(detail[list]!.map((item) => [item.description, item.is_recurring])),
+      ).toEqual({ [`${names[i]} true`]: true, [`${names[i]} false`]: false });
+    });
+  });
+
   it('detail do ciclo: partes e acertos; Σ share_cents = owed_cents', async () => {
     const { ana, ws, nov, dec, parceira, mae } = await setup();
     const jantar = await owe(ws, dec, parceira.id, 9600, {
@@ -282,6 +325,7 @@ describe('GET {ws}/people/{id}/balances (BE-103)', () => {
       share_cents: 9600,
       installment_number: null,
       installments_count: null,
+      is_recurring: false,
     });
     const owed = body.cycles.find((c) => c.cycle_id === dec.id)!.owed_cents;
     expect(detail.shares.reduce((sum, s) => sum + s.share_cents, 0)).toBe(owed);
