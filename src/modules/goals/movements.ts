@@ -26,7 +26,7 @@ import type {
 } from './schemas.js';
 import { getGoal } from './service.js';
 
-function toMovement(row: MovementRow): MovementBody {
+export function toMovement(row: MovementRow): MovementBody {
   return {
     id: row.id,
     goal_id: row.goal_id,

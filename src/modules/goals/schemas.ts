@@ -352,3 +352,76 @@ export const GoalPlan = z
   });
 
 export type GoalPlanBody = z.output<typeof GoalPlan>;
+
+/** Resposta de `GET {ws}/cycles/{id}/goals` (BE-216). */
+export const CycleGoals = z
+  .object({
+    items: z
+      .array(
+        z.object({
+          goal_id: uuid,
+          name: z.string(),
+          color: z.string().nullable(),
+          archived_at: z.iso.datetime({ offset: true }).nullable(),
+          target_cents: int
+            .nullable()
+            .describe('O alvo de hoje, e não o que havia no ciclo. `null`: sem alvo.'),
+          target_date: date.nullable().describe('A data desejada de hoje, se houver.'),
+          opening_cents: int.describe(
+            'Saldo no começo do ciclo: inicial + aportes e retiradas dos ciclos anteriores + ' +
+              'ajustes antes de `start_date`.',
+          ),
+          planned_cents: int.describe('Aporte planejado para o ciclo.'),
+          pending_cents: int.describe('O que falta aportar do planejado. Ciclo fechado: 0.'),
+          deposited_cents: int.describe('Quanto foi aportado no ciclo.'),
+          withdrawn_cents: int.describe('Quanto foi retirado no ciclo, sem sinal.'),
+          adjusted_cents: int.describe(
+            'Soma dos ajustes do saldo com data no período do ciclo. Negativo: diminuiu.',
+          ),
+          closing_cents: int.describe(
+            '`opening + deposited − withdrawn + adjusted`: só o que aconteceu.',
+          ),
+          expected_closing_cents: int.describe(
+            '`closing_cents` + o que falta aportar neste ciclo e nos não fechados anteriores.',
+          ),
+          movements: z
+            .array(GoalMovement)
+            .describe(
+              'Aportes e retiradas do ciclo e ajustes do período, do mais antigo para o mais novo.',
+            ),
+        }),
+      )
+      .describe(
+        'Por nome. As que têm planejado ou movimento no ciclo, arquivadas ou não, e as não ' +
+          'arquivadas criadas até o fim dele.',
+      ),
+  })
+  .meta({
+    id: 'CycleGoals',
+    description: 'As reservas vistas por um ciclo: como começaram, o que mudou e como terminaram.',
+    examples: [
+      {
+        items: [
+          {
+            goal_id: goalExample.id,
+            name: 'Viagem',
+            color: '#3D85C6',
+            archived_at: null,
+            target_cents: 1000000,
+            target_date: '2027-07-01',
+            opening_cents: 300000,
+            planned_cents: 50000,
+            pending_cents: 50000,
+            deposited_cents: 0,
+            withdrawn_cents: 70000,
+            adjusted_cents: 0,
+            closing_cents: 230000,
+            expected_closing_cents: 280000,
+            movements: [movementExample],
+          },
+        ],
+      },
+    ],
+  });
+
+export type CycleGoalsBody = z.output<typeof CycleGoals>;
