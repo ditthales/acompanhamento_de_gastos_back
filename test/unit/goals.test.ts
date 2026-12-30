@@ -24,6 +24,7 @@ describe('suggestedContribution (BE-124)', () => {
     ['neste mês: tudo o que falta', '2026-12-31', 900000, 900000],
     ['já passada', '2026-11-30', 900000, null],
     ['sem data', null, 900000, null],
+    ['sem alvo', '2028-06-01', null, null],
     ['alvo atingido', '2028-06-01', 0, 0],
     ['alvo atingido e data passada', '2026-01-01', 0, 0],
   ])('%s', (_name, target, remaining, expected) => {
@@ -40,6 +41,7 @@ describe('planContributions (BE-124)', () => {
     ['nunca menor que o já aportado', 50000, 900000, [80000, 0], [80000, 50000]],
     ['alvo atingido', 50000, 0, [30000, 0], [30000, 0]],
     ['sem aporte mensal', 0, 900000, [0, 1000], [0, 1000]],
+    ['sem alvo, o aporte inteiro', 50000, null, [0, 80000, 0], [50000, 80000, 50000]],
     ['sem ciclos', 50000, 900000, [], []],
   ])('%s', (_name, monthly, remaining, deposited, expected) => {
     expect(planContributions(monthly, remaining, deposited)).toEqual(expected);

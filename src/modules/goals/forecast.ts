@@ -3,7 +3,7 @@ import { addMonths, monthsBetween, type IsoDate } from '../../lib/dates.js';
 
 /**
  * Mês (dia 1) em que a reserva chega ao alvo com o aporte atual, contado do mês base. `null` se já
- * chegou, se não há aporte mensal ou se a conta passa do ano 9999.
+ * chegou, se não há alvo ou aporte mensal ou se a conta passa do ano 9999.
  */
 export function expectedDate(baseMonth: IsoDate, monthsLeft: number | null): IsoDate | null {
   if (!monthsLeft) return null;
@@ -13,14 +13,15 @@ export function expectedDate(baseMonth: IsoDate, monthsLeft: number | null): Iso
 
 /**
  * Quanto aportar por mês para chegar ao alvo até o mês de `targetDate`, arredondado para cima. No
- * próprio mês base, tudo o que falta. `null` sem data ou se ela já passou; 0 com o alvo atingido.
+ * próprio mês base, tudo o que falta. `null` sem alvo, sem data ou se ela já passou; 0 com o alvo
+ * atingido.
  */
 export function suggestedContribution(
   baseMonth: IsoDate,
   targetDate: IsoDate | null,
-  remainingCents: number,
+  remainingCents: number | null,
 ): number | null {
-  if (!targetDate) return null;
+  if (!targetDate || remainingCents === null) return null;
   if (remainingCents === 0) return 0;
   const months = monthsBetween(targetDate, baseMonth);
   if (months < 0) return null;

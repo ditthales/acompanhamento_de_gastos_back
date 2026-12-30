@@ -6,6 +6,7 @@ import { asOwner, resetDb } from '../helpers/db.js';
 import {
   makeAccount,
   makeCycle,
+  makeGoal,
   makePerson,
   makeRegisteredUser,
   makeTransaction,
@@ -240,6 +241,7 @@ const expectedColumns: Record<string, string[]> = {
     'id',
     'workspace_id',
     'goal_id',
+    'kind',
     'cycle_id',
     'amount_cents',
     'occurred_on',
@@ -604,6 +606,35 @@ describe('esquema do MVP (BE-002, BE-003)', () => {
         [t.id],
       );
       expect(tx.rows).toEqual([{ installment_plan_id: null, counterparty_person_id: mae.id }]);
+    } finally {
+      await migrate('up');
+    }
+    await resetDb();
+  });
+
+  it('voltar a 056 põe o ajuste no saldo inicial e dá um alvo a quem não tem (BE-215)', async () => {
+    await resetDb();
+    const { workspaceId } = await makeRegisteredUser();
+    const goal = await makeGoal(
+      { id: workspaceId },
+      { target_cents: null, initial_balance_cents: 1000 },
+    );
+    await asOwner(
+      `INSERT INTO goal_movements (workspace_id, goal_id, kind, amount_cents, occurred_on)
+       VALUES ($1, $2, 'adjustment', 250, '2026-12-30')`,
+      [workspaceId, goal.id],
+    );
+    const later = await asOwner(`SELECT 1 FROM pgmigrations WHERE name >= '056'`);
+    try {
+      await migrate('down', later.rowCount!);
+      const { rows } = await asOwner(
+        `SELECT target_cents::int, initial_balance_cents::int, balance_cents::int FROM goal_status
+          WHERE id = $1`,
+        [goal.id],
+      );
+      expect(rows).toEqual([
+        { target_cents: 1250, initial_balance_cents: 1250, balance_cents: 1250 },
+      ]);
     } finally {
       await migrate('up');
     }

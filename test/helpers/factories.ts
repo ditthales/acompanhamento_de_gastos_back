@@ -405,7 +405,7 @@ export async function makeGoal(
   ws: { id: string },
   goal: {
     name?: string;
-    target_cents?: number;
+    target_cents?: number | null;
     initial_balance_cents?: number;
     monthly_contribution_cents?: number;
     archived?: boolean;
@@ -419,7 +419,7 @@ export async function makeGoal(
     [
       ws.id,
       goal.name ?? `Reserva ${randomUUID().slice(0, 8)}`,
-      goal.target_cents ?? 1000000,
+      goal.target_cents === undefined ? 1000000 : goal.target_cents,
       goal.initial_balance_cents ?? 0,
       goal.monthly_contribution_cents ?? 50000,
       goal.archived ?? false,

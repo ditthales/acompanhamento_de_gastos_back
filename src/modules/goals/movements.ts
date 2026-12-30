@@ -1,4 +1,4 @@
-// Aportes e retiradas de uma reserva (BE-125).
+// Aportes e retiradas de uma reserva (BE-125) e ajustes do saldo (BE-215).
 import type { Tx } from '../../db/tx.js';
 import { decodeCursor, encodeCursor } from '../../lib/cursor.js';
 import { businessRule, notFound } from '../../lib/errors.js';
@@ -19,6 +19,7 @@ import {
 import type {
   CreateMovementInput,
   CreateMovementResultBody,
+  GoalBody,
   ListMovementsInput,
   MovementBody,
   MovementListBody,
@@ -29,6 +30,7 @@ function toMovement(row: MovementRow): MovementBody {
   return {
     id: row.id,
     goal_id: row.goal_id,
+    kind: row.kind,
     cycle_id: row.cycle_id,
     amount_cents: row.amount_cents,
     occurred_on: row.occurred_on,
@@ -78,6 +80,7 @@ export async function createMovement(
   const id = await insertMovement(tx, workspaceId, {
     id: input.id,
     goal_id: goalId,
+    kind: 'transfer',
     cycle_id: cycleId,
     amount_cents: amount,
     occurred_on: occurredOn,
@@ -87,6 +90,33 @@ export async function createMovement(
     movement: toMovement((await findMovement(tx, workspaceId, id))!),
     goal: await getGoal(tx, workspaceId, goalId),
   };
+}
+
+/**
+ * `PUT {ws}/goals/{id}/balance` (BE-215): informa quanto há na reserva agora. A diferença para o saldo
+ * calculado vira um ajuste com a data de hoje, fora de qualquer ciclo; sem diferença, nada é gravado.
+ */
+export async function setBalance(
+  tx: Tx,
+  workspaceId: string,
+  goalId: string,
+  balanceCents: number,
+): Promise<GoalBody> {
+  const goal = await findGoalForUpdate(tx, workspaceId, goalId);
+  if (!goal) throw notFound();
+  if (goal.archived_at) throw businessRule('archived_reference', { field: 'goal_id' });
+  if (balanceCents !== goal.balance_cents) {
+    await insertMovement(tx, workspaceId, {
+      id: undefined,
+      goal_id: goalId,
+      kind: 'adjustment',
+      cycle_id: null,
+      amount_cents: balanceCents - goal.balance_cents,
+      occurred_on: await todayForUser(tx),
+      notes: null,
+    });
+  }
+  return getGoal(tx, workspaceId, goalId);
 }
 
 /** `GET {ws}/goals/{id}/movements`: uma página, do mais recente para o mais antigo. */
@@ -110,13 +140,13 @@ export async function listMovements(
   };
 }
 
-/** Quantos aportes e retiradas a reserva tem, em todas as páginas. */
+/** Quantos movimentos a reserva tem, em todas as páginas. */
 export const countMovements = (tx: Tx, workspaceId: string, goalId: string): Promise<number> =>
   countMovementRows(tx, workspaceId, goalId);
 
 /**
  * `DELETE {ws}/goal-movements/{id}`: apaga de vez um movimento lançado errado, também de reserva
- * arquivada. Apagar um aporte que deixaria o saldo negativo: `422 insufficient_goal_balance`.
+ * arquivada. O ajuste não tem ciclo, então nenhum o trava. Apagar o que deixaria o saldo negativo: `422 insufficient_goal_balance`.
  */
 export async function deleteMovement(tx: Tx, workspaceId: string, id: string): Promise<void> {
   const found = await findMovement(tx, workspaceId, id);
@@ -125,7 +155,7 @@ export async function deleteMovement(tx: Tx, workspaceId: string, id: string): P
   // Outra exclusão do mesmo movimento pode ter terminado enquanto esta esperava a trava.
   const row = await findMovement(tx, workspaceId, id);
   if (!row) throw notFound();
-  await assertCycleWritable(tx, workspaceId, row.cycle_id);
+  if (row.cycle_id) await assertCycleWritable(tx, workspaceId, row.cycle_id);
   assertBalance(goal.balance_cents, -row.amount_cents);
   await deleteMovementRow(tx, workspaceId, id);
 }

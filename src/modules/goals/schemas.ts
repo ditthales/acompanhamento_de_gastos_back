@@ -34,22 +34,26 @@ export const Goal = z
   .object({
     id: uuid,
     name: z.string(),
-    target_cents: int.describe('Alvo da reserva.'),
+    target_cents: int.nullable().describe('Alvo da reserva. `null`: sem alvo.'),
     initial_balance_cents: int.describe('Quanto já havia antes de usar o app.'),
     monthly_contribution_cents: int.describe('Aporte de cada ciclo; 0 = sem aporte fixo.'),
     target_date: date.nullable().describe('Até quando chegar ao alvo, se houver prazo.'),
     color: z.string().nullable(),
     notes: z.string().nullable(),
-    balance_cents: int.describe('Saldo: inicial + aportes − retiradas.'),
-    remaining_cents: int.describe('Quanto falta para o alvo; nunca menor que 0.'),
+    balance_cents: int.describe('Saldo: inicial + aportes − retiradas ± ajustes.'),
+    remaining_cents: int
+      .nullable()
+      .describe('Quanto falta para o alvo; nunca menor que 0. `null`: sem alvo.'),
     months_left: int
       .nullable()
-      .describe('Meses até o alvo com o aporte atual. 0: já chegou. `null`: sem aporte mensal.'),
+      .describe(
+        'Meses até o alvo com o aporte atual. 0: já chegou. `null`: sem alvo ou sem aporte mensal.',
+      ),
     expected_date: date
       .nullable()
       .describe(
         'Mês (dia 1) em que chega ao alvo com o aporte atual, contado do ciclo aberto (ou do mês ' +
-          'corrente). `null` se já chegou ou se não há aporte mensal.',
+          'corrente). `null` se já chegou ou se não há alvo ou aporte mensal.',
       ),
     suggested_contribution_cents: int
       .nullable()
@@ -90,10 +94,15 @@ const fields = {
     .min(1, 'must be at least 1 character')
     .max(80, 'must be at most 80 characters')
     .describe('Nome, 1 a 80 caracteres, único entre as ativas (`409 DUPLICATE_NAME`).'),
-  target_cents: positiveCents.describe('Alvo, maior que 0.'),
+  target_cents: positiveCents
+    .nullable()
+    .describe('Alvo, maior que 0. `null`: sem alvo, e então `target_date` fica `null`.'),
   initial_balance_cents: nonNegativeCents.describe('Quanto já há guardado. Padrão 0.'),
   monthly_contribution_cents: nonNegativeCents.describe('Aporte de cada ciclo. Padrão 0.'),
-  target_date: date.nullable().optional().describe('Até quando chegar ao alvo.'),
+  target_date: date
+    .nullable()
+    .optional()
+    .describe('Até quando chegar ao alvo. Sem alvo, é ignorada.'),
   color: color.nullable().optional(),
   notes: z
     .string({ error: () => 'must be a string' })
@@ -110,6 +119,7 @@ export const CreateGoalBody = z
   .strictObject({
     id: uuid.optional().describe('Gerado pelo cliente (opcional). Repetido dá `409 DUPLICATE_ID`.'),
     ...fields,
+    target_cents: fields.target_cents.default(null),
     initial_balance_cents: fields.initial_balance_cents.default(0),
     monthly_contribution_cents: fields.monthly_contribution_cents.default(0),
     apply_to_open_cycles: applyToOpenCycles.describe(
@@ -126,6 +136,7 @@ export const CreateGoalBody = z
         initial_balance_cents: 100000,
         monthly_contribution_cents: 50000,
       },
+      { name: 'Investimentos', monthly_contribution_cents: 30000 },
     ],
   });
 
@@ -165,6 +176,7 @@ export type UpdateGoalInput = z.output<typeof UpdateGoalBody>;
 const movementExample = {
   id: '92000000-0000-4000-8000-000000000001',
   goal_id: goalExample.id,
+  kind: 'transfer' as const,
   cycle_id: 'e4000000-0000-4000-8000-000000000001',
   amount_cents: -70000,
   occurred_on: '2026-12-06',
@@ -172,13 +184,19 @@ const movementExample = {
   created_at: '2026-12-06T15:00:00Z',
 };
 
-/** Aporte ou retirada de uma reserva (BE-125). */
+/** Aporte ou retirada de uma reserva (BE-125), ou ajuste do saldo (BE-215). */
 export const GoalMovement = z
   .object({
     id: uuid,
     goal_id: uuid,
-    cycle_id: uuid,
-    amount_cents: int.describe('Positivo: aporte. Negativo: retirada.'),
+    kind: z
+      .enum(['transfer', 'adjustment'])
+      .describe(
+        '`transfer`: aporte ou retirada, que conta no ciclo. `adjustment`: o que mudou dentro da ' +
+          'reserva, como um rendimento.',
+      ),
+    cycle_id: uuid.nullable().describe('Ciclo em que conta. `null` no ajuste.'),
+    amount_cents: int.describe('Positivo: entrou na reserva. Negativo: saiu.'),
     occurred_on: date,
     notes: z.string().nullable(),
     created_at: z.iso.datetime({ offset: true }),
@@ -236,6 +254,15 @@ export const CreateGoalMovementBody = z
 
 export type CreateMovementInput = z.output<typeof CreateGoalMovementBody>;
 
+/** Corpo de `PUT {ws}/goals/{id}/balance` (BE-215). */
+export const PutGoalBalanceBody = z
+  .strictObject({ balance_cents: nonNegativeCents.describe('Quanto há na reserva agora.') })
+  .meta({
+    id: 'PutGoalBalance',
+    description: 'Ajusta o saldo da reserva.',
+    examples: [{ balance_cents: 104250 }],
+  });
+
 /** Resposta de `POST {ws}/goals/{id}/movements` (BE-125). */
 export const CreateGoalMovementResult = z.object({ movement: GoalMovement, goal: Goal }).meta({
   id: 'CreateGoalMovementResult',
@@ -278,7 +305,7 @@ export const GoalMovementList = z
   })
   .meta({
     id: 'GoalMovementList',
-    description: 'Uma página dos aportes e retiradas da reserva.',
+    description: 'Uma página dos aportes, retiradas e ajustes da reserva.',
     examples: [{ items: [movementExample], next_cursor: null }],
   });
 

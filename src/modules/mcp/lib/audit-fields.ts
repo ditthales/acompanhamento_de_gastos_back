@@ -43,6 +43,7 @@ export const WORDS: Record<string, string> = {
   spend: 'gasto',
   topup: 'recarga',
   adjustment: 'ajuste',
+  transfer: 'aporte ou retirada',
 };
 
 type Column = readonly [name: string, format: Format] | null;
@@ -245,8 +246,9 @@ export const SHOWN: Record<
     columns: {
       ...HIDDEN,
       goal_id: null,
+      kind: ['tipo', 'word'],
       cycle_id: CYCLE,
-      amount_cents: ['valor (positivo: guardou; negativo: retirou)', 'money'],
+      amount_cents: ['valor (positivo: entrou; negativo: saiu)', 'money'],
       occurred_on: ['data', 'date'],
       notes: NOTES,
     },
