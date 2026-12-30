@@ -123,6 +123,9 @@ const DebtItem = z.strictObject({
     ),
   installment_number: int.nullable().describe('Número da parcela; `null` quando não é prestação.'),
   installments_count: int.nullable(),
+  is_recurring: z
+    .boolean()
+    .describe('Se veio de um recorrente. `false` em pagamento e em saldo que veio ou passou.'),
 });
 export type DebtItemBody = z.output<typeof DebtItem>;
 
@@ -171,6 +174,7 @@ export const DebtDetail = z
             is_paid: false,
             installment_number: 3,
             installments_count: 12,
+            is_recurring: false,
           },
         ],
       },

@@ -10,6 +10,7 @@ import {
   makeCycle,
   makeInstallmentPlan,
   makePerson,
+  makeRecurringTemplate,
   makeRegisteredUser,
   makeTransaction,
 } from '../helpers/factories.js';
@@ -21,6 +22,7 @@ type Item = {
   amount_cents: number;
   is_paid: boolean;
   installment_number: number | null;
+  is_recurring: boolean;
 };
 interface Detail {
   total_balance_cents: number;
@@ -216,6 +218,21 @@ describe('/v1/debts (BE-183)', () => {
     ]);
   });
 
+  it('diz quais itens vêm de um recorrente (BE-214)', async () => {
+    await fill();
+    const template = await makeRecurringTemplate(ws, {
+      starts_on_month: '2026-12-01',
+      type: 'income',
+    });
+    await asOwner('UPDATE transactions SET recurring_template_id = $1 WHERE description = $2', [
+      template.id,
+      'Aluguel',
+    ]);
+    const { items } = (await detail(`?cycle_id=${dec.id}`)).json<Detail>();
+    expect(items!.filter((i) => i.is_recurring).map((i) => i.description)).toEqual(['Aluguel']);
+    expect(items!.every((i) => typeof i.is_recurring === 'boolean')).toBe(true);
+  });
+
   it('contrato: exatamente estes campos, e nada do que ela não pode ver', async () => {
     await fill();
     const responses = [
@@ -271,6 +288,7 @@ describe('/v1/debts (BE-183)', () => {
         'installment_number',
         'installments_count',
         'is_paid',
+        'is_recurring',
         'kind',
         'occurred_on',
       ]);

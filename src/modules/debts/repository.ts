@@ -1,6 +1,6 @@
 // Só SQL. Funções pequenas, nomeadas pelo que fazem.
 //
-// Só as funções `my_debt*` e `my_prepaid_*` do banco (migrações 045, 051 e 053), que escolhem as colunas permitidas (BE-183). Nenhuma
+// Só as funções `my_debt*` e `my_prepaid_*` do banco (migrações 045, 051, 053 e 055), que escolhem as colunas permitidas (BE-183). Nenhuma
 // consulta direta às tabelas do espaço: a pessoa não é membro dele.
 import type { Tx } from '../../db/tx.js';
 import type { PageCursor } from '../../lib/cursor.js';
@@ -37,7 +37,7 @@ export async function listMyDebtItems(
   personId: string,
   cycleId: string,
 ): Promise<DebtItemBody[]> {
-  const { rows } = await tx.query<DebtItemBody>('SELECT * FROM my_debt_items($1, $2)', [
+  const { rows } = await tx.query<DebtItemBody>('SELECT * FROM my_debt_cycle_items($1, $2)', [
     personId,
     cycleId,
   ]);

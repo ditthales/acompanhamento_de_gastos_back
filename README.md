@@ -114,6 +114,9 @@ ou sem `summary`/`tags`, ou se uma rota de `/v1` não declarar respostas de erro
   com ela (BE-205, D-049), pelas funções `my_prepaid_*`: nunca o valor cadastrado da recarga, nem quem mais
   vê o cartão, e os movimentos só com `show_movements`. Um teste fixa o conjunto exato de campos: campo novo
   só depois de conferir esta lista.
+- **Item de recorrente** (BE-214): os itens do extrato da pessoa e de "O que devo" trazem `is_recurring`, para o app
+  pôr prestações e recorrentes no topo. A API continua em ordem de data. Migração `055`: `my_debt_cycle_items`, com
+  nome novo pelo mesmo motivo da D-047.
 - **Queda do banco** (BE-144): conexão que cai vira uma linha `warn` e o pool abre outra. Enquanto o
   banco está fora, as rotas respondem `500` e o `/health`, `503`.
 - **Conta de demonstração** (BE-193): recusa com `403 DEMO_ACCOUNT` o que muda a conta, e não os dados:

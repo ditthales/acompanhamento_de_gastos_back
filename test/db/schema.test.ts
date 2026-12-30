@@ -428,6 +428,7 @@ const expectedFunctions = [
   'installment_status',
   'is_member',
   'my_debt_cycle_balances',
+  'my_debt_cycle_items',
   'my_debt_cycles',
   'my_debt_items',
   'my_debts',

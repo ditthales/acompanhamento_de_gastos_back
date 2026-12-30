@@ -41,6 +41,7 @@ const toPersonEntry = (e: PersonEntryRow) => ({
   is_settled: e.is_settled,
   installment_number: e.installment_number,
   installments_count: e.installments_count,
+  is_recurring: e.is_recurring,
 });
 
 /** Linha do banco → `Person` da API (`archived_at` em ISO 8601). Usado por todas as rotas. */
