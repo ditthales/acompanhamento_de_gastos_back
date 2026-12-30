@@ -615,6 +615,15 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   pessoa. Quem sai deixa de receber, como antes; quem só deixou a sessão vencer deixa de receber quando outra
   conta registra o aparelho. O aviso diz de quem é, mesmo com a opção de esconder nomes e valores, porque sem
   isso não dá para saber que conta abrir. Muda BE-200, BE-201 e BE-202. Migração `054`.
+- **D-054 · A reserva pode não ter alvo (BE-215).** Pedido do Thales. `target_cents` aceita `null`. Sem alvo não
+  há quanto falta, previsão nem data desejada: esses campos vêm `null`, e tirar o alvo apaga a data. O aporte
+  mensal entra inteiro em cada ciclo, sem o limite da D-009. Muda BE-123, BE-124 e BE-126. Migração `056`.
+- **D-055 · O ajuste do saldo da reserva não pertence a um ciclo (BE-215).** Pedido do Thales: a reserva rende.
+  `PUT {ws}/goals/{id}/balance` recebe quanto há agora e grava a diferença como movimento `adjustment`, com a
+  data de hoje e `cycle_id` nulo. O rendimento não saiu da conta nem voltou para ela: se contasse como aporte,
+  marcaria o do mês como feito e baixaria o saldo no banco. Por isso fica fora do checklist, do resumo e da
+  trava de ciclo fechado. O planejado dos ciclos já criados não muda. A exportação passa a `schema_version` 2.
+  Muda BE-123, BE-125 e BE-149. Código: `src/modules/goals/movements.ts`.
 
 ## Produção
 

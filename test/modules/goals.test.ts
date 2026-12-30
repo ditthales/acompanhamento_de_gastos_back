@@ -14,6 +14,8 @@ import {
 } from '../helpers/factories.js';
 
 interface GoalBody {
+  target_cents: number | null;
+  target_date: string | null;
   id: string;
   name: string;
   balance_cents: number;
@@ -372,5 +374,63 @@ describe('{ws}/goals (BE-124)', () => {
     expectError(await call(s, 'POST', '/goals', emergency, viewer), 403, 'FORBIDDEN');
     expectError(await call(s, 'PATCH', path, { name: 'X' }, viewer), 403, 'FORBIDDEN');
     expectError(await call(s, 'DELETE', path, undefined, viewer), 403, 'FORBIDDEN');
+  });
+
+  describe('sem alvo (BE-215, D-054)', () => {
+    const loose = { name: 'Investimentos', monthly_contribution_cents: 30000 };
+
+    it('cria sem alvo: só o saldo, sem previsão, e o aporte inteiro em cada ciclo', async () => {
+      const s = await setup();
+      const goal = await create(s, {
+        ...loose,
+        initial_balance_cents: 500000,
+        target_date: '2027-12-01',
+      });
+      expect(goal).toMatchObject({
+        target_cents: null,
+        target_date: null,
+        balance_cents: 500000,
+        remaining_cents: null,
+        months_left: null,
+        expected_date: null,
+        suggested_contribution_cents: null,
+      });
+      expect(await plans(s, goal)).toEqual([undefined, 30000, 30000]);
+      expect((await create(s, { name: 'Outra', target_cents: null })).target_cents).toBeNull();
+    });
+
+    it('tirar o alvo apaga a data e solta o planejado; pôr de volta limita', async () => {
+      const s = await setup();
+      const goal = await create(s, {
+        ...emergency,
+        target_cents: 160000,
+        target_date: '2027-12-01',
+      });
+      expect(await plans(s, goal)).toEqual([undefined, 50000, 10000]);
+
+      expect(await patch(s, goal, { target_cents: null })).toMatchObject({
+        target_cents: null,
+        target_date: null,
+        remaining_cents: null,
+      });
+      expect(await plans(s, goal)).toEqual([undefined, 50000, 50000]);
+      // Sem alvo, a data é ignorada.
+      expect((await patch(s, goal, { target_date: '2027-12-01' })).target_date).toBeNull();
+
+      expect(await patch(s, goal, { target_cents: 120000 })).toMatchObject({
+        target_cents: 120000,
+        remaining_cents: 20000,
+        months_left: 1,
+      });
+      expect(await plans(s, goal)).toEqual([undefined, 20000, undefined]);
+    });
+
+    it('alvo zero ou negativo continua inválido', async () => {
+      const s = await setup();
+      for (const target_cents of [0, -1]) {
+        const res = await call(s, 'POST', '/goals', { ...loose, target_cents });
+        expectError(res, 400, 'VALIDATION_ERROR');
+      }
+    });
   });
 });

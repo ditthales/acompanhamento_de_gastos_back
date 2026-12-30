@@ -15,7 +15,8 @@ import {
 
 interface Movement {
   id: string;
-  cycle_id: string;
+  kind: string;
+  cycle_id: string | null;
   amount_cents: number;
   occurred_on: string;
 }
@@ -65,7 +66,7 @@ describe('aportes e retiradas de uma reserva (BE-125)', () => {
 
   const call = async (
     s: Setup,
-    method: 'GET' | 'POST' | 'DELETE',
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
     path: string,
     payload?: object,
     user: { id: string } = s.ana,
@@ -339,5 +340,110 @@ describe('aportes e retiradas de uma reserva (BE-125)', () => {
       403,
       'FORBIDDEN',
     );
+  });
+
+  describe('ajuste do saldo (BE-215, D-055)', () => {
+    const adjust = async (s: Setup, balance_cents: number, goal: { id: string } = s.goal) => {
+      const res = await call(s, 'PUT', `/goals/${goal.id}/balance`, { balance_cents });
+      expect(res.statusCode, res.body).toBe(200);
+      return res.json<Result['goal']>();
+    };
+    const history = async (s: Setup, goal: { id: string } = s.goal) =>
+      (await call(s, 'GET', `/goals/${goal.id}/movements`)).json<{ items: Movement[] }>().items;
+
+    it('rendimento e perda mudam o saldo e ficam no histórico, fora de qualquer ciclo', async () => {
+      const s = await setup();
+      expect(await adjust(s, 104250)).toMatchObject({
+        id: s.goal.id,
+        balance_cents: 104250,
+        remaining_cents: 895750,
+      });
+      expect(await adjust(s, 104000)).toMatchObject({ balance_cents: 104000 });
+      const { rows } = await asOwner<{ today: string }>(
+        `SELECT (now() AT TIME ZONE timezone)::date::text AS today FROM users WHERE id = $1`,
+        [s.ana.id],
+      );
+      const adjustment = { kind: 'adjustment', cycle_id: null, occurred_on: rows[0]!.today };
+      expect(await history(s)).toMatchObject([
+        { ...adjustment, amount_cents: -250 },
+        { ...adjustment, amount_cents: 4250 },
+      ]);
+    });
+
+    it('sem diferença, nada é gravado', async () => {
+      const s = await setup();
+      expect((await adjust(s, 100000)).balance_cents).toBe(100000);
+      expect(await history(s)).toEqual([]);
+    });
+
+    it('não muda o checklist, o resumo, o saldo no banco nem o aporte que falta no ciclo', async () => {
+      const s = await setup();
+      await makeGoalPlan(s.ws, s.goal, s.dec, 50000);
+      await move(s, { amount_cents: 20000 });
+      const bank = await call(s, 'PUT', `/cycles/${s.dec.id}/bank-balance`, {
+        balance_cents: 300000,
+      });
+      expect(bank.statusCode, bank.body).toBe(200);
+      const cycle = async () => [
+        (await call(s, 'GET', `/cycles/${s.dec.id}/checklist`)).json<object>(),
+        (await call(s, 'GET', `/cycles/${s.dec.id}/summary`)).json<object>(),
+      ];
+      const before = await cycle();
+
+      await adjust(s, 500000);
+      await adjust(s, 90000);
+
+      expect(await cycle()).toEqual(before);
+      const { movement } = await move(s, { fulfill_plan: true });
+      expect(movement).toMatchObject({ kind: 'transfer', amount_cents: 30000 });
+    });
+
+    it('funciona sem nenhum ciclo, com tudo fechado, e excluir o ciclo não o apaga', async () => {
+      const s = await setup();
+      const ws = await makeWorkspace(s.ana, 'Sem ciclos');
+      const loose = await makeGoal(ws);
+      expect(await adjust({ ...s, ws }, 1500, loose)).toMatchObject({ balance_cents: 1500 });
+
+      await adjust(s, 110000);
+      expect((await call(s, 'DELETE', `/cycles/${s.dec.id}`)).statusCode).toBeLessThan(500);
+      await asOwner(`UPDATE cycles SET status = 'closed' WHERE workspace_id = $1`, [s.ws.id]);
+      await adjust(s, 120000);
+      const [last] = await history(s);
+      expect((await call(s, 'DELETE', `/goal-movements/${last!.id}`)).statusCode).toBe(204);
+      expect(await balance(s.goal)).toBe(110000);
+    });
+
+    it('apagar um ajuste que deixaria o saldo negativo é recusado', async () => {
+      const s = await setup();
+      await adjust(s, 150000);
+      await move(s, { amount_cents: -120000 });
+      const adjustment = (await history(s)).find((m) => m.amount_cents === 50000)!;
+      const res = await call(s, 'DELETE', `/goal-movements/${adjustment.id}`);
+      expectError(res, 422, 'BUSINESS_RULE', 'insufficient_goal_balance');
+    });
+
+    it('dois ajustes ao mesmo tempo terminam no saldo pedido', async () => {
+      const s = await setup();
+      await Promise.all([adjust(s, 104250), adjust(s, 104250), adjust(s, 104250)]);
+      expect(await balance(s.goal)).toBe(104250);
+      expect(await history(s)).toHaveLength(1);
+    });
+
+    it('inválido, arquivada, de outro espaço e viewer', async () => {
+      const s = await setup();
+      const put = (goal: { id: string }, body: object, user?: { id: string }) =>
+        call(s, 'PUT', `/goals/${goal.id}/balance`, body, user);
+      for (const body of [{}, { balance_cents: -1 }, { balance_cents: 1.5 }]) {
+        expectError(await put(s.goal, body), 400, 'VALIDATION_ERROR');
+      }
+      const archived = await makeGoal(s.ws, { archived: true });
+      const res = await put(archived, { balance_cents: 1 });
+      expectError(res, 422, 'BUSINESS_RULE', 'archived_reference');
+      const foreign = await makeGoal(await makeWorkspace(await makeUser()));
+      expectError(await put(foreign, { balance_cents: 1 }), 404, 'NOT_FOUND');
+      const viewer = await makeUser();
+      await addMember(s.ws, viewer, 'viewer');
+      expectError(await put(s.goal, { balance_cents: 1 }, viewer), 403, 'FORBIDDEN');
+    });
   });
 });

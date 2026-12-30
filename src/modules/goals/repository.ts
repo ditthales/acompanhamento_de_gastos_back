@@ -8,14 +8,15 @@ import type { IsoDate } from '../../lib/dates.js';
 export interface GoalRow {
   id: string;
   name: string;
-  target_cents: number;
+  /** `null`: sem alvo (D-054), e então `target_date`, `remaining_cents` e `months_left` também. */
+  target_cents: number | null;
   initial_balance_cents: number;
   monthly_contribution_cents: number;
   target_date: IsoDate | null;
   color: string | null;
   notes: string | null;
   balance_cents: number;
-  remaining_cents: number;
+  remaining_cents: number | null;
   months_left: number | null;
   archived_at: Date | null;
 }
@@ -70,7 +71,7 @@ export async function findGoalForUpdate(
 export interface InsertGoalFields {
   id: string | undefined;
   name: string;
-  target_cents: number;
+  target_cents: number | null;
   initial_balance_cents: number;
   monthly_contribution_cents: number;
   target_date: IsoDate | null;
@@ -179,11 +180,14 @@ export async function deleteOpenPlans(tx: Tx, workspaceId: string, goalId: strin
   );
 }
 
-/** Aporte ou retirada de uma reserva (BE-125). */
+/** `transfer`: aporte ou retirada (BE-125). `adjustment`: ajuste do saldo, sem ciclo (BE-215). */
+export type MovementKind = 'transfer' | 'adjustment';
+
 export interface MovementRow {
   id: string;
   goal_id: string;
-  cycle_id: string;
+  kind: MovementKind;
+  cycle_id: string | null;
   amount_cents: number;
   occurred_on: IsoDate;
   notes: string | null;
@@ -192,7 +196,7 @@ export interface MovementRow {
   created_at_text: string;
 }
 
-const MOVEMENT_COLUMNS = `id, goal_id, cycle_id, amount_cents, occurred_on, notes, created_at,
+const MOVEMENT_COLUMNS = `id, goal_id, kind, cycle_id, amount_cents, occurred_on, notes, created_at,
        to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_text`;
 
 /** Um movimento do workspace, ou `undefined`. */
@@ -227,7 +231,8 @@ export async function missingContribution(
 export interface InsertMovementFields {
   id: string | undefined;
   goal_id: string;
-  cycle_id: string;
+  kind: MovementKind;
+  cycle_id: string | null;
   amount_cents: number;
   occurred_on: IsoDate;
   notes: string | null;
@@ -240,11 +245,20 @@ export async function insertMovement(
   m: InsertMovementFields,
 ): Promise<string> {
   const { rows } = await tx.query<{ id: string }>(
-    `INSERT INTO goal_movements (id, workspace_id, goal_id, cycle_id, amount_cents, occurred_on,
-                                 notes)
-     VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7)
+    `INSERT INTO goal_movements (id, workspace_id, goal_id, kind, cycle_id, amount_cents,
+                                 occurred_on, notes)
+     VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8)
      RETURNING id`,
-    [m.id ?? null, workspaceId, m.goal_id, m.cycle_id, m.amount_cents, m.occurred_on, m.notes],
+    [
+      m.id ?? null,
+      workspaceId,
+      m.goal_id,
+      m.kind,
+      m.cycle_id,
+      m.amount_cents,
+      m.occurred_on,
+      m.notes,
+    ],
   );
   return rows[0]!.id;
 }
@@ -293,7 +307,8 @@ export async function deleteMovement(tx: Tx, workspaceId: string, id: string): P
 /**
  * Grava o planejado de todas as reservas no ciclo recém-criado e devolve quantas entraram. Só as
  * não arquivadas, com aporte e com o alvo não atingido. O planejado é o aporte mensal, sem passar
- * do que falta para o alvo menos o que os outros ciclos não fechados ainda vão aportar.
+ * do que falta para o alvo menos o que os outros ciclos não fechados ainda vão aportar. Sem alvo, é o
+ * aporte inteiro: `LEAST` ignora o `null`.
  */
 export async function insertCyclePlans(
   tx: Tx,
@@ -311,7 +326,7 @@ export async function insertCyclePlans(
                    GROUP BY t.goal_id) x ON x.goal_id = g.id
        CROSS JOIN LATERAL (SELECT COALESCE(x.cents, 0) AS cents) o
       WHERE g.workspace_id = $1 AND g.archived_at IS NULL
-        AND g.monthly_contribution_cents > 0 AND g.remaining_cents > o.cents
+        AND g.monthly_contribution_cents > 0 AND (g.target_cents IS NULL OR g.remaining_cents > o.cents)
      ON CONFLICT (goal_id, cycle_id) DO NOTHING`,
     [workspaceId, cycleId],
   );

@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { created } from '../../lib/http.js';
 import { errorResponses, WsIdParams, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
-import { createMovement, deleteMovement, listMovements } from './movements.js';
+import { createMovement, deleteMovement, listMovements, setBalance } from './movements.js';
 import { putGoalPlan } from './plan.js';
 import {
   CreateGoalBody,
@@ -18,12 +18,13 @@ import {
   GoalPlanParams,
   ListGoalMovementsQuery,
   ListGoalsQuery,
+  PutGoalBalanceBody,
   PutGoalPlanBody,
   UpdateGoalBody,
 } from './schemas.js';
 import * as service from './service.js';
 
-/** Rotas de `{ws}/goals` (BE-124) dos aportes e retiradas (BE-125) e do planejado (BE-126). */
+/** Rotas de `{ws}/goals` (BE-124) dos aportes e retiradas (BE-125), do planejado (BE-126) e do saldo (BE-215). */
 export const goalRoutes: FastifyPluginCallback = (instance, _opts, done) => {
   const app = instance.withTypeProvider<ZodTypeProvider>();
 
@@ -52,7 +53,7 @@ export const goalRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       schema: {
         summary: 'Criar reserva',
         description:
-          'Cria uma reserva com alvo, saldo inicial e aporte mensal. Por padrão ' +
+          'Cria uma reserva com saldo inicial, aporte mensal e, se houver, um alvo. Por padrão ' +
           '(`apply_to_open_cycles`), o aporte já entra no checklist dos ciclos não fechados, sem ' +
           'passar do que falta para o alvo. Nome repetido entre as ativas dá ' +
           '`409 DUPLICATE_NAME`. Devolve `201` com o cabeçalho `Location`.',
@@ -138,7 +139,7 @@ export const goalRoutes: FastifyPluginCallback = (instance, _opts, done) => {
     {
       config: { minRole: 'viewer' },
       schema: {
-        summary: 'Listar aportes e retiradas',
+        summary: 'Listar aportes, retiradas e ajustes',
         description:
           'O histórico da reserva, do mais recente para o mais antigo (`occurred_on`, depois ' +
           '`created_at`). Paginado por `cursor` (o `next_cursor` da página anterior; `null` na ' +
@@ -188,17 +189,40 @@ export const goalRoutes: FastifyPluginCallback = (instance, _opts, done) => {
     },
   );
 
+  app.put(
+    '/v1/workspaces/:workspaceId/goals/:id/balance',
+    {
+      config: { minRole: 'editor' },
+      schema: {
+        summary: 'Ajustar o saldo',
+        description:
+          'Informa quanto há na reserva agora, por exemplo depois de um rendimento. A diferença para ' +
+          'o saldo calculado vira um movimento `adjustment` com a data de hoje. Ele não pertence a ' +
+          'nenhum ciclo: não muda o checklist, o resumo nem o aporte do mês. Sem diferença, nada é ' +
+          'gravado. Reserva arquivada dá `422 archived_reference`.',
+        tags: ['goals'],
+        params: WsIdParams,
+        body: PutGoalBalanceBody,
+        response: { 200: Goal, ...errorResponses(400, 401, 403, 404, 409, 422, 429) },
+      },
+    },
+    (req) =>
+      withWorkspace(req, ({ tx, ws }) =>
+        setBalance(tx, ws.id, req.params.id, req.body.balance_cents),
+      ),
+  );
+
   app.delete(
     '/v1/workspaces/:workspaceId/goal-movements/:id',
     {
       config: { minRole: 'editor' },
       schema: {
-        summary: 'Apagar aporte ou retirada',
+        summary: 'Apagar aporte, retirada ou ajuste',
         description:
           'Apaga de vez um movimento lançado errado, também de reserva arquivada; o saldo volta ' +
-          'ao que era. Apagar um aporte que deixaria o saldo negativo dá ' +
+          'ao que era. Apagar o que deixaria o saldo negativo dá ' +
           '`422 insufficient_goal_balance`, com o saldo em `balance_cents`. Ciclo fechado dá ' +
-          '`409 CYCLE_CLOSED`.',
+          '`409 CYCLE_CLOSED`; o ajuste não tem ciclo e pode sempre ser apagado.',
         tags: ['goals'],
         params: WsIdParams,
         response: {

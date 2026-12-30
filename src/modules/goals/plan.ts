@@ -16,14 +16,15 @@ import type { GoalPlanBody, PutGoalPlanInput } from './schemas.js';
 /**
  * Planejado de cada ciclo não fechado, em ordem de mês: o aporte mensal, sem passar do que falta
  * para o alvo, já descontado o que os ciclos anteriores ainda vão aportar. Nunca menor que o já
- * aportado no ciclo. `remainingCents` é o que falta hoje, com esses aportes já contados no saldo.
+ * aportado no ciclo. `remainingCents` é o que falta hoje, com esses aportes já contados no saldo;
+ * `null`, sem alvo, não limita.
  */
 export function planContributions(
   monthlyCents: number,
-  remainingCents: number,
+  remainingCents: number | null,
   depositedCents: readonly number[],
 ): number[] {
-  let left = remainingCents;
+  let left = remainingCents ?? Infinity;
   return depositedCents.map((deposited) => {
     const planned = Math.max(deposited, Math.min(monthlyCents, deposited + left));
     left -= planned - deposited;

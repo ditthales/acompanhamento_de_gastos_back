@@ -301,4 +301,14 @@ describe('aporte das reservas no ciclo (BE-126)', () => {
     const { rows } = await asOwner('SELECT 1 FROM cycles WHERE workspace_id = $1', [s.ws.id]);
     expect(rows).toEqual([]);
   });
+
+  it('reserva sem alvo entra em todo ciclo novo com o aporte inteiro (BE-215)', async () => {
+    const s = await setup();
+    await makeGoal(s.ws, { name: 'Livre', target_cents: null, initial_balance_cents: 9000000 });
+    await makeGoal(s.ws, { name: 'Parada', target_cents: null, monthly_contribution_cents: 0 });
+    for (const month of ['2026-12', '2027-01', '2027-02']) {
+      const { cycle } = await createCycle(s, month);
+      expect(await plans(cycle.id)).toEqual({ Livre: 50000 });
+    }
+  });
 });
