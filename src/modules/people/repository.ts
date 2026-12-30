@@ -231,6 +231,8 @@ export interface PersonShareRow {
   /** Parcela e total do plano (BE-174); nulos quando não é prestação. */
   installment_number: number | null;
   installments_count: number | null;
+  /** Veio de um recorrente (BE-214). */
+  is_recurring: boolean;
 }
 
 export async function listPersonCycleShares(
@@ -242,7 +244,8 @@ export async function listPersonCycleShares(
   const { rows } = await tx.query<PersonShareRow>(
     `SELECT t.id AS transaction_id, t.description, t.occurred_on,
             t.amount_cents::int8 AS amount_cents, sh.amount_cents::int8 AS share_cents,
-            t.installment_number, p.installments_count::int AS installments_count
+            t.installment_number, p.installments_count::int AS installments_count,
+            t.recurring_template_id IS NOT NULL AS is_recurring
        FROM transaction_shares sh
        JOIN transactions t ON t.id = sh.transaction_id AND t.deleted_at IS NULL
                           AND t.paid_by_person_id IS NULL
@@ -296,6 +299,8 @@ export interface PersonEntryRow {
   /** Parcela e total do plano (BE-175); nulos quando não é prestação. */
   installment_number: number | null;
   installments_count: number | null;
+  /** Veio de um recorrente (BE-214). */
+  is_recurring: boolean;
 }
 
 /** `person_entries` da pessoa no ciclo. `is_settled`: marcada, ou a conta do ciclo está zerada. */
@@ -313,7 +318,8 @@ export async function listPersonEntries(
                WHERE b.workspace_id = e.workspace_id AND b.person_id = e.person_id
                  AND b.cycle_id = e.cycle_id AND b.balance_cents = 0 AND b.carried_out_cents = 0
             ) AS is_settled,
-            t.installment_number, p.installments_count::int AS installments_count
+            t.installment_number, p.installments_count::int AS installments_count,
+            t.recurring_template_id IS NOT NULL AS is_recurring
        FROM person_entries e
        JOIN transactions t ON t.id = e.id
        LEFT JOIN installment_plans p ON p.id = t.installment_plan_id
