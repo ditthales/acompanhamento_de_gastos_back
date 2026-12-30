@@ -623,7 +623,8 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   data de hoje e `cycle_id` nulo. O rendimento não saiu da conta nem voltou para ela: se contasse como aporte,
   marcaria o do mês como feito e baixaria o saldo no banco. Por isso fica fora do checklist, do resumo e da
   trava de ciclo fechado. O planejado dos ciclos já criados não muda. A exportação passa a `schema_version` 2.
-  Muda BE-123, BE-125 e BE-149. Código: `src/modules/goals/movements.ts`.
+  Muda BE-123, BE-125 e BE-149. Código: `src/modules/goals/movements.ts`. Em `GET {ws}/cycles/{id}/goals`
+  (BE-216), o ajuste conta no ciclo do período em que foi feito, e o aporte, no ciclo a que pertence.
 
 ## Produção
 
