@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { countMovements, listMovements } from '../../goals/movements.js';
-import type { GoalBody } from '../../goals/schemas.js';
+import type { GoalBody, MovementBody } from '../../goals/schemas.js';
 import {
   amount,
   cursorInput,
@@ -21,9 +21,9 @@ export const reservas = defineTool({
   name: 'reservas',
   title: 'Reservas e metas',
   description:
-    'Dinheiro guardado para um objetivo: quanto já tem, quanto falta, o aporte por ciclo e quando chega ' +
+    'Dinheiro guardado, com ou sem um alvo: quanto já tem, quanto falta, o aporte por ciclo e quando chega ' +
     'ao alvo. Use para "quanto já juntei para a viagem?" e "quando completo a reserva de emergência?". ' +
-    'Com `goal`, traz também os aportes e as retiradas dela, para "quanto guardei em novembro?".' +
+    'Com `goal`, traz também os aportes, as retiradas e os ajustes dela, para "quanto guardei em novembro?".' +
     USER_TEXT_WARNING,
   scope: 'finance:read',
   usesPointOfView: false,
@@ -40,15 +40,15 @@ export const reservas = defineTool({
         name: z.string(),
         user_text: userText({ notes: z.string().nullable() }),
         balance: amount('Quanto já tem.'),
-        target: amount('O alvo.'),
-        remaining: amount('Quanto falta.'),
+        target: Money.nullable().describe('O alvo. `null`: reserva sem alvo.'),
+        remaining: Money.nullable().describe('Quanto falta. `null`: sem alvo.'),
         monthly_contribution: amount('Aporte de cada ciclo. Zero: sem aporte fixo.'),
         target_date: isoDate.nullable().describe('Prazo, se houver.'),
         expected_month: z
           .string()
           .nullable()
           .describe(
-            'Mês em que chega ao alvo com o aporte atual. `null`: já chegou ou sem aporte.',
+            'Mês em que chega ao alvo com o aporte atual. `null`: já chegou, sem alvo ou sem aporte.',
           ),
         suggested_contribution: Money.nullable().describe(
           'Quanto guardar por mês para chegar no prazo.',
@@ -60,8 +60,11 @@ export const reservas = defineTool({
       .array(
         z.object({
           type: z
-            .enum(['deposit', 'withdrawal'])
-            .describe('`deposit`: guardei. `withdrawal`: tirei.'),
+            .enum(['deposit', 'withdrawal', 'adjustment_up', 'adjustment_down'])
+            .describe(
+              '`deposit`: guardei. `withdrawal`: tirei. `adjustment_*`: o saldo foi corrigido para mais ' +
+                '(em geral, um rendimento) ou para menos, sem dinheiro meu entrar ou sair.',
+            ),
           amount: amount('Sempre positivo.'),
           occurred_on: isoDate,
           user_text: userText({ notes: z.string().nullable() }),
@@ -69,7 +72,7 @@ export const reservas = defineTool({
       )
       .optional()
       .describe(
-        'Aportes e retiradas, do mais recente para o mais antigo. Só com `goal`, e aí `total_items` e ' +
+        'Aportes, retiradas e ajustes, do mais recente para o mais antigo. Só com `goal`, e aí `total_items` e ' +
           '`next_cursor` são deles. O saldo inicial da reserva não é um aporte.',
       ),
     ...pageFields,
@@ -90,7 +93,7 @@ export const reservas = defineTool({
     return {
       goals: [toGoalOut(wanted)],
       movements: found.items.map((m) => ({
-        type: m.amount_cents > 0 ? ('deposit' as const) : ('withdrawal' as const),
+        type: movementType(m),
         amount: money(Math.abs(m.amount_cents)),
         occurred_on: m.occurred_on,
         user_text: { notes: m.notes },
@@ -101,13 +104,21 @@ export const reservas = defineTool({
   },
 });
 
+function movementType({
+  kind,
+  amount_cents,
+}: MovementBody): 'deposit' | 'withdrawal' | 'adjustment_up' | 'adjustment_down' {
+  if (kind === 'adjustment') return amount_cents > 0 ? 'adjustment_up' : 'adjustment_down';
+  return amount_cents > 0 ? 'deposit' : 'withdrawal';
+}
+
 function toGoalOut(g: GoalBody) {
   return {
     name: g.name,
     user_text: { notes: g.notes },
     balance: money(g.balance_cents),
-    target: money(g.target_cents),
-    remaining: money(g.remaining_cents),
+    target: g.target_cents === null ? null : money(g.target_cents),
+    remaining: g.remaining_cents === null ? null : money(g.remaining_cents),
     monthly_contribution: money(g.monthly_contribution_cents),
     target_date: g.target_date,
     expected_month: g.expected_date?.slice(0, 7) ?? null,

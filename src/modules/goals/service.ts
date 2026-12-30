@@ -72,7 +72,7 @@ export async function createGoal(
     target_cents: input.target_cents,
     initial_balance_cents: input.initial_balance_cents,
     monthly_contribution_cents: input.monthly_contribution_cents,
-    target_date: input.target_date ?? null,
+    target_date: input.target_cents === null ? null : (input.target_date ?? null),
     color: input.color ?? null,
     notes: input.notes ?? null,
   });
@@ -101,8 +101,11 @@ export async function updateGoal(
   const cur = await findGoalForUpdate(tx, workspaceId, goalId);
   if (!cur) throw notFound();
 
+  const target = fields.target_cents === undefined ? cur.target_cents : fields.target_cents;
   await updateGoalRow(tx, workspaceId, goalId, {
     ...fields,
+    // Sem alvo não há até quando chegar a ele.
+    ...(target === null ? { target_date: null } : {}),
     archived_at: archived === false ? null : undefined,
   });
   const next = (await findGoal(tx, workspaceId, goalId))!;

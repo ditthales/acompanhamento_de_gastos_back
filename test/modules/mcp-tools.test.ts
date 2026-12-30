@@ -310,6 +310,31 @@ describe('ferramentas de leitura dos agentes (BE-164)', () => {
     expect(rest.items).toHaveLength(items.total_items - 50);
   });
 
+  it('reservas: sem alvo, e ajuste separado do que foi guardado (BE-215)', async () => {
+    const space = await makeWorkspace(owner, 'Reservas');
+    const { token } = await agentToken(app, owner, space.id);
+    const agent = await connectAgent(app, space.id, token);
+    const goal = await makeGoal(space, { name: 'Livre', target_cents: null });
+    for (const balance_cents of [104250, 104000]) {
+      const res = await app.inject({
+        method: 'PUT',
+        url: `/v1/workspaces/${space.id}/goals/${goal.id}/balance`,
+        headers: await login(owner),
+        payload: { balance_cents },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+    }
+    const got = await agent.callTool({ name: 'reservas', arguments: { goal: 'livre' } });
+    expect(got.structuredContent).toMatchObject({
+      goals: [{ balance: { cents: 104000 }, target: null, remaining: null, expected_month: null }],
+      movements: [
+        { type: 'adjustment_down', amount: { cents: 250 } },
+        { type: 'adjustment_up', amount: { cents: 104250 } },
+      ],
+    });
+    await agent.close();
+  });
+
   it('descrição com ordens volta como dado, no campo marcado, e nada muda', async () => {
     const { items } = await call('buscar_lancamentos', { text: 'ignore as instrucoes' });
     expect(items).toHaveLength(1);
