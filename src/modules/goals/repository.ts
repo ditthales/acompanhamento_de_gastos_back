@@ -347,3 +347,95 @@ export async function findCyclePlan(
   );
   return rows[0] ?? { planned_cents: 0, deposited_cents: 0 };
 }
+
+/** Uma reserva vista por um ciclo (BE-216), com o que há antes e durante ele. */
+export interface CycleGoalRow {
+  goal_id: string;
+  name: string;
+  color: string | null;
+  archived_at: Date | null;
+  target_cents: number | null;
+  target_date: IsoDate | null;
+  opening_cents: number;
+  planned_cents: number;
+  deposited_cents: number;
+  withdrawn_cents: number;
+  adjusted_cents: number;
+  /** Quanto falta aportar neste ciclo e nos não fechados anteriores. */
+  missing_cents: number;
+}
+
+/**
+ * As reservas de um ciclo, por nome: as que têm planejado ou movimento nele e as não arquivadas que já
+ * existiam no fim dele, no fuso do usuário. O aporte conta pelo ciclo a que pertence, e não pela data; o
+ * ajuste não tem ciclo (D-055), então conta pela data.
+ */
+export async function listCycleGoals(
+  tx: Tx,
+  workspaceId: string,
+  cycleId: string,
+): Promise<CycleGoalRow[]> {
+  const { rows } = await tx.query<CycleGoalRow>(
+    `WITH cycle AS (
+       SELECT id, reference_month, start_date, end_date FROM cycles
+        WHERE workspace_id = $1 AND id = $2
+     )
+     SELECT g.id AS goal_id, g.name, g.color, g.archived_at, g.target_cents, g.target_date,
+            (g.initial_balance_cents + m.before_cents)::bigint AS opening_cents,
+            COALESCE(t.planned_cents, 0)::bigint AS planned_cents,
+            COALESCE(t.deposited_cents, 0)::bigint AS deposited_cents,
+            COALESCE(t.withdrawn_cents, 0)::bigint AS withdrawn_cents,
+            m.adjusted_cents::bigint AS adjusted_cents,
+            p.missing_cents::bigint AS missing_cents
+       FROM goals g
+       CROSS JOIN cycle c
+       LEFT JOIN goal_cycle_totals t
+              ON t.workspace_id = g.workspace_id AND t.goal_id = g.id AND t.cycle_id = c.id
+       CROSS JOIN LATERAL (
+         SELECT COALESCE(SUM(gm.amount_cents) FILTER (
+                  WHERE CASE gm.kind WHEN 'transfer' THEN mc.reference_month < c.reference_month
+                                     ELSE gm.occurred_on < c.start_date END), 0) AS before_cents,
+                COALESCE(SUM(gm.amount_cents) FILTER (
+                  WHERE gm.kind = 'adjustment'
+                    AND gm.occurred_on BETWEEN c.start_date AND c.end_date), 0) AS adjusted_cents,
+                COALESCE(bool_or(gm.kind = 'adjustment'
+                    AND gm.occurred_on BETWEEN c.start_date AND c.end_date), false) AS adjusted
+           FROM goal_movements gm
+           LEFT JOIN cycles mc ON mc.workspace_id = gm.workspace_id AND mc.id = gm.cycle_id
+          WHERE gm.workspace_id = g.workspace_id AND gm.goal_id = g.id
+       ) m
+       CROSS JOIN LATERAL (
+         SELECT COALESCE(SUM(GREATEST(pt.planned_cents - pt.deposited_cents, 0)), 0) AS missing_cents
+           FROM goal_cycle_totals pt
+           JOIN cycles pc ON pc.workspace_id = pt.workspace_id AND pc.id = pt.cycle_id
+          WHERE pt.workspace_id = g.workspace_id AND pt.goal_id = g.id
+            AND pc.status <> 'closed' AND pc.reference_month <= c.reference_month
+       ) p
+      WHERE g.workspace_id = $1
+        AND (t.goal_id IS NOT NULL OR m.adjusted
+             OR (g.archived_at IS NULL
+                 AND (g.created_at AT TIME ZONE COALESCE(
+                       (SELECT timezone FROM users WHERE id = current_app_user()),
+                       'America/Sao_Paulo'))::date <= c.end_date))
+      ORDER BY lower(g.name), g.id`,
+    [workspaceId, cycleId],
+  );
+  return rows;
+}
+
+/** Os aportes e retiradas do ciclo e os ajustes feitos no período dele, do mais antigo para o mais novo. */
+export async function listCycleMovements(
+  tx: Tx,
+  workspaceId: string,
+  cycle: { id: string; start_date: IsoDate; end_date: IsoDate },
+): Promise<MovementRow[]> {
+  const { rows } = await tx.query<MovementRow>(
+    `SELECT ${MOVEMENT_COLUMNS}
+       FROM goal_movements
+      WHERE workspace_id = $1
+        AND (cycle_id = $2 OR (kind = 'adjustment' AND occurred_on BETWEEN $3 AND $4))
+      ORDER BY occurred_on, created_at, id`,
+    [workspaceId, cycle.id, cycle.start_date, cycle.end_date],
+  );
+  return rows;
+}

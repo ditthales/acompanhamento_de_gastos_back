@@ -5,12 +5,14 @@ import { z } from 'zod';
 import { created } from '../../lib/http.js';
 import { errorResponses, WsIdParams, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
+import { getCycleGoals } from './cycle-goals.js';
 import { createMovement, deleteMovement, listMovements, setBalance } from './movements.js';
 import { putGoalPlan } from './plan.js';
 import {
   CreateGoalBody,
   CreateGoalMovementBody,
   CreateGoalMovementResult,
+  CycleGoals,
   Goal,
   GoalList,
   GoalMovementList,
@@ -235,6 +237,25 @@ export const goalRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       await withWorkspace(req, ({ tx, ws }) => deleteMovement(tx, ws.id, req.params.id));
       return reply.code(204).send(null);
     },
+  );
+
+  app.get(
+    '/v1/workspaces/:workspaceId/cycles/:id/goals',
+    {
+      config: { minRole: 'viewer' },
+      schema: {
+        summary: 'Reservas do ciclo',
+        description:
+          'As reservas do ponto de vista de um ciclo: saldo no começo, aportes, retiradas e ajustes ' +
+          'com cada movimento, e saldo no fim. O aporte conta pelo ciclo a que pertence; o ajuste, ' +
+          'que não tem ciclo, pela data. Num ciclo não fechado, `expected_closing_cents` soma o que ' +
+          'ainda falta aportar. Ciclo que não existe no workspace dá `404 NOT_FOUND`.',
+        tags: ['goals'],
+        params: WsIdParams,
+        response: { 200: CycleGoals, ...errorResponses(400, 401, 404, 429) },
+      },
+    },
+    (req) => withWorkspace(req, ({ tx, ws }) => getCycleGoals(tx, ws.id, req.params.id)),
   );
 
   app.put(
