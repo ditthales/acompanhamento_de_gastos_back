@@ -183,6 +183,20 @@ describe('historico_de_alteracoes (BE-211)', () => {
     expect(before!.changes).toMatchObject([{ action: 'deleted', fields: [] }]);
   });
 
+  it('o orçamento geral aparece pelo nome (BE-217)', async () => {
+    const res = await app.inject({
+      method: 'PUT',
+      url: `/v1/workspaces/${ws.id}/budgets/general`,
+      headers: await login(owner),
+      payload: { amount_cents: 100_000 },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    const [event] = (await ask({ kind: 'budget' })).events;
+    expect(event!.changes).toMatchObject([
+      { action: 'created', user_text: { item: 'Gastos gerais' } },
+    ]);
+  });
+
   it('os mesmos eventos da API, sem membros nem acessos, e sem ids', async () => {
     await fillWorkspace(ws);
     await addMember(ws, await makeUser(), 'editor');

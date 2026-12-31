@@ -286,7 +286,7 @@ const expectedColumns: Record<string, string[]> = {
     'at',
   ],
   budgets: ['id', 'workspace_id', 'category_id', 'cycle_id', 'amount_cents', 'updated_at'],
-  budget_closures: ['workspace_id', 'cycle_id', 'category_id', 'closed_at'],
+  budget_closures: ['workspace_id', 'cycle_id', 'category_id', 'closed_at', 'id'],
   push_subscriptions: [
     'id',
     'user_id',
@@ -399,10 +399,12 @@ const expectedColumns: Record<string, string[]> = {
 
 const expectedViews = [
   'cycle_budgets',
+  'cycle_category_budgets',
   'cycle_category_totals',
   'cycle_checklist',
   'cycle_settled',
   'cycle_summary',
+  'general_budget_entries',
   'goal_cycle_totals',
   'goal_status',
   'person_cycle_balances',

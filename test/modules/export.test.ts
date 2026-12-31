@@ -91,7 +91,7 @@ describe('GET {ws}/export (BE-149)', () => {
     );
 
     const body = res.json<Export>();
-    expect(body.schema_version).toBe(2);
+    expect(body.schema_version).toBe(3);
     expect(Math.abs(Date.parse(body.exported_at) - Date.now())).toBeLessThan(60_000);
     expect(body.workspace).toMatchObject({ id: ws.id, name: 'Minhas finanças' });
     expect(EXPORTED_TABLES.filter((t) => body[t].length === 0)).toEqual([]);

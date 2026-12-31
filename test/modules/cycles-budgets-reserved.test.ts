@@ -164,6 +164,7 @@ describe('reserva dos orçamentos no ciclo (BE-167)', () => {
       {
         item_kind: 'budget',
         item_id: s.gasolina.id,
+        category_id: s.gasolina.id,
         label: 'Gasolina',
         type: 'expense',
         due_date: null,

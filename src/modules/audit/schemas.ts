@@ -63,8 +63,8 @@ const AuditChange = z
     table: Table,
     row_id: uuid.describe(
       'O item alterado. Nas tabelas sem `id` próprio, o item a que a linha pertence: o lançamento, o ' +
-        'parcelamento ou o recorrente nas partes, a pessoa no combinado, a categoria no orçamento ' +
-        'encerrado, a reserva no aporte, o usuário nos membros e o cartão no compartilhamento.',
+        'parcelamento ou o recorrente nas partes, a pessoa no combinado, ' +
+        'a reserva no aporte, o usuário nos membros e o cartão no compartilhamento.',
     ),
     action: z.enum(['INSERT', 'UPDATE', 'DELETE']),
     item: Fields.describe(

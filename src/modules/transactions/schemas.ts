@@ -196,6 +196,13 @@ export const ListTransactionsQuery = z.strictObject({
     .enum(['only', 'exclude'], { error: () => "must be one of 'only', 'exclude'" })
     .optional()
     .describe('`only`: só parcelas. `exclude`: sem parcelas.'),
+  budget: z
+    .literal('general', { error: () => "must be 'general'" })
+    .optional()
+    .describe(
+      '`general`: só os gastos que contam no orçamento geral do ciclo de cada um, com ou sem limite ' +
+        'definido. Ficam de fora recorrentes, parcelas e o que tem outro orçamento.',
+    ),
   pending_only: boolQuery
     .default(false)
     .describe('`true`: só os não pagos (`is_settled = false`).'),

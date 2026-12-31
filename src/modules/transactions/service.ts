@@ -83,6 +83,7 @@ export async function listTransactions(
     type: query.type,
     personId: query.person_id,
     installments: query.installments,
+    generalBudget: query.budget === 'general',
     pendingOnly: query.pending_only,
     q: query.q,
     from: query.from,

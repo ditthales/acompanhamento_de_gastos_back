@@ -3,6 +3,9 @@ import type { Tx } from '../../db/tx.js';
 import type { CategoryScopeValue } from '../categories/schemas.js';
 import type { BudgetBody, BudgetListBody, CycleBudgetsBody } from './schemas.js';
 
+/** Nome do orçamento geral (D-057), o mesmo do item dele em `cycle_checklist` (migração 057). */
+export const GENERAL_NAME = 'Gastos gerais';
+
 /**
  * Categoria que vai receber o limite, travada com `FOR SHARE`: ninguém a arquiva entre a
  * conferência e a gravação. `undefined` se não existe ou é de outro workspace.
@@ -19,20 +22,21 @@ export async function findBudgetCategory(
   return rows[0];
 }
 
-/** Limites padrão (`cycleId` nulo) ou os próprios de um ciclo, na ordem das categorias. */
+/** Limites padrão (`cycleId` nulo) ou os próprios de um ciclo: o geral e as categorias, na ordem delas. */
 export async function listBudgets(
   tx: Tx,
   workspaceId: string,
   cycleId: string | null,
 ): Promise<BudgetListBody['items']> {
   const { rows } = await tx.query<BudgetListBody['items'][number]>(
-    `SELECT b.category_id, b.cycle_id, b.amount_cents, c.name, c.code,
+    `SELECT b.category_id, b.cycle_id, b.amount_cents,
+            COALESCE(c.name, '${GENERAL_NAME}') AS name, c.code,
             COALESCE(c.color, p.color) AS color, c.parent_id
        FROM budgets b
-       JOIN categories c ON c.workspace_id = b.workspace_id AND c.id = b.category_id
+       LEFT JOIN categories c ON c.workspace_id = b.workspace_id AND c.id = b.category_id
        LEFT JOIN categories p ON p.workspace_id = c.workspace_id AND p.id = c.parent_id
       WHERE b.workspace_id = $1 AND b.cycle_id IS NOT DISTINCT FROM $2::uuid
-      ORDER BY c.sort_order, lower(c.name), c.id`,
+      ORDER BY c.sort_order NULLS FIRST, lower(c.name), c.id`,
     [workspaceId, cycleId],
   );
   return rows;
@@ -45,8 +49,8 @@ export type CycleBudgetRow = Omit<
 >;
 
 /**
- * Limites que valem no ciclo e quanto já foi gasto em cada um, na ordem das categorias. Em ciclo
- * fechado, só os guardados nele: a view não junta os limites padrão (D-008).
+ * Limites que valem no ciclo e quanto já foi gasto em cada um: o geral e as categorias, na ordem
+ * delas. Em ciclo fechado, só os guardados nele: a view não junta os limites padrão (D-008).
  */
 export async function listCycleBudgets(
   tx: Tx,
@@ -54,19 +58,20 @@ export async function listCycleBudgets(
   cycleId: string,
 ): Promise<CycleBudgetRow[]> {
   const { rows } = await tx.query<CycleBudgetRow>(
-    `SELECT b.category_id, c.name, c.code, COALESCE(c.color, p.color) AS color, c.parent_id,
+    `SELECT b.category_id, COALESCE(c.name, '${GENERAL_NAME}') AS name, c.code,
+            COALESCE(c.color, p.color) AS color, c.parent_id,
             b.limit_cents, b.is_override, b.spent_cents, b.reserved_cents, b.is_closed
        FROM cycle_budgets b
-       JOIN categories c ON c.workspace_id = b.workspace_id AND c.id = b.category_id
+       LEFT JOIN categories c ON c.workspace_id = b.workspace_id AND c.id = b.category_id
        LEFT JOIN categories p ON p.workspace_id = c.workspace_id AND p.id = c.parent_id
       WHERE b.workspace_id = $1 AND b.cycle_id = $2
-      ORDER BY c.sort_order, lower(c.name), c.id`,
+      ORDER BY c.sort_order NULLS FIRST, lower(c.name), c.id`,
     [workspaceId, cycleId],
   );
   return rows;
 }
 
-/** Cria ou troca o limite da categoria naquele escopo. */
+/** Cria ou troca o limite da categoria, ou o geral, naquele escopo. */
 export async function upsertBudget(
   tx: Tx,
   workspaceId: string,
@@ -87,7 +92,7 @@ export async function insertBudgetClosure(
   tx: Tx,
   workspaceId: string,
   cycleId: string,
-  categoryId: string,
+  categoryId: string | null,
 ): Promise<void> {
   await tx.query(
     `INSERT INTO budget_closures (workspace_id, cycle_id, category_id) VALUES ($1, $2, $3)
@@ -101,10 +106,11 @@ export async function deleteBudgetClosure(
   tx: Tx,
   workspaceId: string,
   cycleId: string,
-  categoryId: string,
+  categoryId: string | null,
 ): Promise<void> {
   await tx.query(
-    `DELETE FROM budget_closures WHERE workspace_id = $1 AND cycle_id = $2 AND category_id = $3`,
+    `DELETE FROM budget_closures
+      WHERE workspace_id = $1 AND cycle_id = $2 AND category_id IS NOT DISTINCT FROM $3::uuid`,
     [workspaceId, cycleId, categoryId],
   );
 }
@@ -119,7 +125,8 @@ async function deleteOrphanClosures(tx: Tx, workspaceId: string): Promise<void> 
       USING cycles c
       WHERE x.workspace_id = $1 AND c.id = x.cycle_id AND c.status <> 'closed'
         AND NOT EXISTS (SELECT 1 FROM budgets b
-                         WHERE b.workspace_id = x.workspace_id AND b.category_id = x.category_id
+                         WHERE b.workspace_id = x.workspace_id
+                           AND b.category_id IS NOT DISTINCT FROM x.category_id
                            AND (b.cycle_id = x.cycle_id OR b.cycle_id IS NULL))`,
     [workspaceId],
   );
@@ -129,12 +136,13 @@ async function deleteOrphanClosures(tx: Tx, workspaceId: string): Promise<void> 
 export async function deleteBudget(
   tx: Tx,
   workspaceId: string,
-  categoryId: string,
+  categoryId: string | null,
   cycleId: string | null,
 ): Promise<void> {
   await tx.query(
     `DELETE FROM budgets
-      WHERE workspace_id = $1 AND category_id = $2 AND cycle_id IS NOT DISTINCT FROM $3::uuid`,
+      WHERE workspace_id = $1 AND category_id IS NOT DISTINCT FROM $2::uuid
+        AND cycle_id IS NOT DISTINCT FROM $3::uuid`,
     [workspaceId, categoryId, cycleId],
   );
   await deleteOrphanClosures(tx, workspaceId);
