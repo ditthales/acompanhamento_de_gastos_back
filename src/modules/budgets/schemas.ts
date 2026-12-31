@@ -2,11 +2,22 @@
 import { z } from 'zod';
 import { cents as centsInput, uuid, WsIdParams, WsParams } from '../../lib/schemas.js';
 
+/** No lugar do id da categoria, é o orçamento geral (D-057). */
+const GENERAL = 'general';
+
+const budgetTarget = z
+  .union([uuid, z.literal(GENERAL)], { error: () => "must be a UUID or 'general'" })
+  .describe('Id da categoria, ou `general` para o orçamento geral.');
+
+/** O que a URL chama de `general` é o orçamento sem categoria. */
+export const budgetCategoryId = (target: string): string | null =>
+  target === GENERAL ? null : target;
+
 /** Parâmetros de `{ws}/budgets/{categoryId}`. */
-export const BudgetParams = WsParams.extend({ categoryId: uuid });
+export const BudgetParams = WsParams.extend({ categoryId: budgetTarget });
 
 /** Parâmetros de `{ws}/cycles/{id}/budgets/{categoryId}/close` e `/reopen` (BE-167). */
-export const CycleBudgetParams = WsIdParams.extend({ categoryId: uuid });
+export const CycleBudgetParams = WsIdParams.extend({ categoryId: budgetTarget });
 
 /** Query de `GET {ws}/budgets` e de `DELETE {ws}/budgets/{categoryId}`: qual dos limites. */
 export const BudgetScopeQuery = z.strictObject({
@@ -30,7 +41,7 @@ export const PutBudgetBody = z
   })
   .meta({
     id: 'PutBudget',
-    description: 'Limite de gasto de uma categoria, padrão ou de um ciclo.',
+    description: 'Limite de gasto de uma categoria ou geral, padrão ou de um ciclo.',
     examples: [
       { amount_cents: 60000 },
       { amount_cents: 80000, cycle_id: 'e4000000-0000-4000-8000-000000000001' },
@@ -39,15 +50,17 @@ export const PutBudgetBody = z
 
 export type PutBudgetInput = z.output<typeof PutBudgetBody>;
 
+const categoryId = uuid.nullable().describe('`null` é o orçamento geral.');
+
 const budgetFields = {
-  category_id: uuid,
+  category_id: categoryId,
   cycle_id: uuid.nullable().describe('Ciclo em que o limite vale; `null` é o padrão.'),
   amount_cents: z.number().int().describe('Limite de gasto por ciclo, em centavos.'),
 };
 
 /** Categoria do limite, como as listas de orçamentos a mostram. */
 const budgetCategoryFields = {
-  name: z.string().describe('Nome da categoria.'),
+  name: z.string().describe('Nome da categoria. O orçamento geral vem como "Gastos gerais".'),
   code: z.string().nullable().describe('Código curto da categoria.'),
   color: z
     .string()
@@ -65,7 +78,7 @@ const budgetExample = {
 /** Resposta de `PUT {ws}/budgets/{categoryId}` (BE-121). */
 export const Budget = z.object(budgetFields).meta({
   id: 'Budget',
-  description: 'Limite de gasto de uma categoria.',
+  description: 'Limite de gasto de uma categoria, ou o geral.',
   examples: [budgetExample],
 });
 
@@ -81,7 +94,7 @@ export const BudgetList = z
           ...budgetCategoryFields,
         }),
       )
-      .describe('Na ordem das categorias: `sort_order` e depois nome.'),
+      .describe('O geral e depois as categorias, na ordem delas: `sort_order` e nome.'),
   })
   .meta({
     id: 'BudgetList',
@@ -128,7 +141,7 @@ export const CycleBudgets = z
     items: z
       .array(
         z.object({
-          category_id: uuid,
+          category_id: categoryId,
           ...budgetCategoryFields,
           ...usageFields,
           is_override: z.boolean().describe('`true` se o limite é próprio deste ciclo.'),
@@ -154,7 +167,7 @@ export const CycleBudgets = z
   })
   .meta({
     id: 'CycleBudgets',
-    description: 'Gasto contra limite de cada categoria com orçamento no ciclo.',
+    description: 'Gasto contra limite de cada orçamento do ciclo.',
     examples: [
       {
         items: [

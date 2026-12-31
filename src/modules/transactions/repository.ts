@@ -45,6 +45,7 @@ export interface TransactionFilters {
   type?: 'expense' | 'income' | undefined;
   personId?: string | undefined;
   installments?: 'only' | 'exclude' | undefined;
+  generalBudget?: boolean | undefined;
   pendingOnly?: boolean | undefined;
   q?: string | undefined;
   from?: IsoDate | undefined;
@@ -124,6 +125,9 @@ function buildWhere(workspaceId: string, f: TransactionFilters) {
   }
   if (f.installments === 'only') conds.push('t.installment_plan_id IS NOT NULL');
   if (f.installments === 'exclude') conds.push('t.installment_plan_id IS NULL');
+  if (f.generalBudget) {
+    conds.push('t.id IN (SELECT id FROM general_budget_entries WHERE workspace_id = $1)');
+  }
   if (f.pendingOnly) conds.push(`NOT ${IS_SETTLED}`);
   if (f.q) {
     conds.push(`unaccent(t.description) ILIKE '%' || unaccent(${p(escapeLike(f.q))}) || '%'`);

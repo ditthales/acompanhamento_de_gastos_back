@@ -218,7 +218,7 @@ export const SHOWN: Record<
   budget_closures: {
     kind: 'budget',
     what: 'encerramento de um orçamento no ciclo',
-    columns: { category_id: CATEGORY, cycle_id: CYCLE, closed_at: null },
+    columns: { id: null, category_id: CATEGORY, cycle_id: CYCLE, closed_at: null },
   },
   goals: {
     kind: 'goal',

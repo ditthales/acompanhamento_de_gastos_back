@@ -11,7 +11,7 @@ import {
 import type { ExportFormat } from './schemas.js';
 
 /** Versão do formato do JSON. Sobe quando uma mudança quebraria quem lê o arquivo. */
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 async function* jsonChunks(tx: Tx, workspaceId: string, header: ExportHeader) {
   const exportedAt = header.exported_at.toISOString();

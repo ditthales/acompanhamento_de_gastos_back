@@ -6,6 +6,7 @@ import { errorResponses, WsIdParams, WsParams } from '../../lib/schemas.js';
 import { withWorkspace } from '../../plugins/workspace.js';
 import {
   Budget,
+  budgetCategoryId,
   BudgetList,
   BudgetParams,
   BudgetScopeQuery,
@@ -26,7 +27,7 @@ export const budgetRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       schema: {
         summary: 'Listar orçamentos',
         description:
-          'Limites de gasto por categoria. Sem parâmetro, os limites padrão, que valem em todos os ' +
+          'Limites de gasto por categoria e o do orçamento geral. Sem parâmetro, os limites padrão, que valem em todos os ' +
           'ciclos. Com `cycle_id`, só os limites próprios daquele ciclo, que vencem o padrão nele; ' +
           'lista vazia se não há nenhum.',
         tags: ['budgets'],
@@ -46,11 +47,13 @@ export const budgetRoutes: FastifyPluginCallback = (instance, _opts, done) => {
     {
       config: { minRole: 'editor' },
       schema: {
-        summary: 'Definir o orçamento de uma categoria',
+        summary: 'Definir o orçamento de uma categoria ou o geral',
         description:
           'Cria ou troca o limite de gasto da categoria: o padrão ou, com `cycle_id`, o de um ' +
           'ciclo só. O limite da categoria principal conta também as subcategorias; o da ' +
-          'subcategoria conta só ela. Não bloqueia lançamento. Nas despesas do ciclo conta ' +
+          'subcategoria conta só ela. Com `general` no lugar do id, é o orçamento geral: conta a ' +
+          'minha parte das despesas do ciclo que não são de recorrente nem parcela e cuja categoria, ' +
+          'ou a principal dela, não tem limite no ciclo. Não bloqueia lançamento. Nas despesas do ciclo conta ' +
           'o maior entre o limite e o gasto, até o orçamento ser fechado nele. Mudar o padrão não altera ciclos já fechados: ao fechar, o ciclo ' +
           'guarda os limites que valiam. Categoria só de receita dá `422 category_scope_mismatch`; ' +
           'arquivada, `422 archived_reference`; ciclo que não existe, `422 INVALID_REFERENCE`; ' +
@@ -66,7 +69,7 @@ export const budgetRoutes: FastifyPluginCallback = (instance, _opts, done) => {
     },
     (req) =>
       withWorkspace(req, ({ tx, ws }) =>
-        service.putBudget(tx, ws.id, req.params.categoryId, req.body),
+        service.putBudget(tx, ws.id, budgetCategoryId(req.params.categoryId), req.body),
       ),
   );
 
@@ -75,7 +78,7 @@ export const budgetRoutes: FastifyPluginCallback = (instance, _opts, done) => {
     {
       config: { minRole: 'editor' },
       schema: {
-        summary: 'Remover o orçamento de uma categoria',
+        summary: 'Remover o orçamento de uma categoria ou o geral',
         description:
           'Remove o limite padrão ou, com `cycle_id`, o daquele ciclo, que volta a usar o padrão. ' +
           '`204` mesmo se não havia limite. Ciclo que não existe dá `422 INVALID_REFERENCE`; ' +
@@ -91,7 +94,7 @@ export const budgetRoutes: FastifyPluginCallback = (instance, _opts, done) => {
     },
     async (req, reply) => {
       await withWorkspace(req, ({ tx, ws }) =>
-        service.deleteBudget(tx, ws.id, req.params.categoryId, req.query),
+        service.deleteBudget(tx, ws.id, budgetCategoryId(req.params.categoryId), req.query),
       );
       return reply.code(204).send(null);
     },
@@ -104,10 +107,11 @@ export const budgetRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       schema: {
         summary: 'Orçamentos do ciclo',
         description:
-          'Para cada categoria com limite, quanto foi gasto no ciclo e quanto resta. O gasto é a ' +
+          'Para cada categoria com limite e para o orçamento geral (`category_id: null`), quanto foi ' +
+          'gasto no ciclo e quanto resta. O gasto é a ' +
           '**minha parte**, a mesma de `category-totals?share=mine`; o limite da categoria ' +
           'principal soma as subcategorias. Pai e filha podem ter limite ao mesmo tempo, e aí só ' +
-          'o pai entra em `totals`. Sem limites, `items` vem vazio e os totais, 0. Ciclo fechado ' +
+          'o pai entra em `totals`. O geral não repete gasto de outro orçamento. Sem limites, `items` vem vazio e os totais, 0. Ciclo fechado ' +
           'só mostra os limites guardados nele ao fechar: limite padrão criado depois não entra. ' +
           'O que falta gastar de cada um (`reserved_cents`) entra nas despesas do ciclo, até o ' +
           'orçamento ser fechado. Ciclo que não existe no workspace dá `404 NOT_FOUND`.',
@@ -129,7 +133,7 @@ export const budgetRoutes: FastifyPluginCallback = (instance, _opts, done) => {
       schema: {
         summary: 'Fechar um orçamento no ciclo',
         description:
-          'A partir daqui só o gasto real da categoria entra nas despesas deste ciclo, e o que ' +
+          'A partir daqui só o gasto real do orçamento entra nas despesas deste ciclo, e o que ' +
           'sobrou do limite deixa de ser reservado. Os outros ciclos não mudam. Já fechado: nada ' +
           'muda. Devolve os orçamentos do ciclo. Ciclo que não existe ou categoria sem limite ' +
           'nele dá `404 NOT_FOUND`; ciclo fechado, `409 CYCLE_CLOSED`.',
@@ -143,7 +147,13 @@ export const budgetRoutes: FastifyPluginCallback = (instance, _opts, done) => {
     },
     (req) =>
       withWorkspace(req, ({ tx, ws }) =>
-        service.setBudgetClosed(tx, ws.id, req.params.id, req.params.categoryId, true),
+        service.setBudgetClosed(
+          tx,
+          ws.id,
+          req.params.id,
+          budgetCategoryId(req.params.categoryId),
+          true,
+        ),
       ),
   );
 
@@ -166,7 +176,13 @@ export const budgetRoutes: FastifyPluginCallback = (instance, _opts, done) => {
     },
     (req) =>
       withWorkspace(req, ({ tx, ws }) =>
-        service.setBudgetClosed(tx, ws.id, req.params.id, req.params.categoryId, false),
+        service.setBudgetClosed(
+          tx,
+          ws.id,
+          req.params.id,
+          budgetCategoryId(req.params.categoryId),
+          false,
+        ),
       ),
   );
 

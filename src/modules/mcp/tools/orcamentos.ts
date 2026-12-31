@@ -21,9 +21,10 @@ export const orcamentos = defineTool({
   name: 'orcamentos',
   title: 'Orçamentos',
   description:
-    'Os limites de gasto por categoria num ciclo: quanto já foi usado, quanto resta e quais estouraram. ' +
+    'Os limites de gasto num ciclo, por categoria e o geral: quanto já foi usado, quanto resta e quais estouraram. ' +
     'Use para "quanto ainda posso gastar com restaurante?" e "passei de algum orçamento?". Só traz ' +
-    'categorias que têm limite.',
+    'o que tem limite. O geral (`is_general`) conta os gastos avulsos do ciclo, sem recorrentes, sem ' +
+    'parcelas e sem o que já tem orçamento próprio.',
   scope: 'finance:read',
   usesPointOfView: true,
   input: z.strictObject({ cycle: cycleInput.default('atual'), cursor: cursorInput }),
@@ -32,7 +33,8 @@ export const orcamentos = defineTool({
     totals: z.object(usage),
     budgets: z.array(
       z.object({
-        category: z.string(),
+        category: z.string().describe('No orçamento geral, "Gastos gerais".'),
+        is_general: z.boolean(),
         ...usage,
         percent: z.number().describe('Gasto dividido pelo limite: 1 é o limite inteiro.'),
         status: z
@@ -52,7 +54,8 @@ export const orcamentos = defineTool({
       cycle: cycleOut(cycle),
       totals: toUsage(totals),
       budgets: page.map((b) => ({
-        category: categories.get(b.category_id)?.path ?? b.name,
+        category: (b.category_id && categories.get(b.category_id)?.path) ?? b.name,
+        is_general: b.category_id === null,
         ...toUsage(b),
         percent: b.percent,
         status: b.status,
