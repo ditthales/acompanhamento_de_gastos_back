@@ -32,20 +32,23 @@ export async function listBudgets(
 
 /**
  * `PUT {ws}/budgets/{categoryId}` (BE-121): cria ou troca o limite padrão ou o de um ciclo.
+ * `categoryId` nulo é o orçamento geral (D-057), aqui e nas funções abaixo.
  * Categoria arquivada: `422 archived_reference`; só de receita: `422 category_scope_mismatch`.
  * Ciclo inexistente: `422 INVALID_REFERENCE`; fechado: `409 CYCLE_CLOSED`.
  */
 export async function putBudget(
   tx: Tx,
   workspaceId: string,
-  categoryId: string,
+  categoryId: string | null,
   input: PutBudgetInput,
 ): Promise<BudgetBody> {
-  const category = await findBudgetCategory(tx, workspaceId, categoryId);
-  if (!category) throw notFound();
-  if (category.archived_at) throw businessRule('archived_reference', { field: 'category_id' });
-  if (category.scope === 'income') {
-    throw businessRule('category_scope_mismatch', { field: 'category_id' });
+  if (categoryId !== null) {
+    const category = await findBudgetCategory(tx, workspaceId, categoryId);
+    if (!category) throw notFound();
+    if (category.archived_at) throw businessRule('archived_reference', { field: 'category_id' });
+    if (category.scope === 'income') {
+      throw businessRule('category_scope_mismatch', { field: 'category_id' });
+    }
   }
   if (input.cycle_id) await assertCycleWritable(tx, workspaceId, input.cycle_id);
   return upsertBudget(tx, workspaceId, { category_id: categoryId, ...input });
@@ -58,10 +61,12 @@ export async function putBudget(
 export async function deleteBudget(
   tx: Tx,
   workspaceId: string,
-  categoryId: string,
+  categoryId: string | null,
   query: BudgetScopeInput,
 ): Promise<void> {
-  if (!(await findBudgetCategory(tx, workspaceId, categoryId))) throw notFound();
+  if (categoryId !== null && !(await findBudgetCategory(tx, workspaceId, categoryId))) {
+    throw notFound();
+  }
   if (query.cycle_id) await assertCycleWritable(tx, workspaceId, query.cycle_id);
   await deleteBudgetRow(tx, workspaceId, categoryId, query.cycle_id ?? null);
 }
@@ -70,8 +75,8 @@ const STATUS_ORDER = { over: 0, near: 1, ok: 2 };
 
 /**
  * `GET {ws}/cycles/{id}/budgets` (BE-122): gasto contra limite de cada categoria com orçamento no
- * ciclo. O limite do pai já conta as filhas, então `totals` pula a filha cujo pai tem limite. Ciclo
- * inexistente: `404`.
+ * ciclo. O limite do pai já conta as filhas, então `totals` pula a filha cujo pai tem limite. O geral
+ * não repete gasto de nenhum outro. Ciclo inexistente: `404`.
  */
 export async function getCycleBudgets(
   tx: Tx,
@@ -107,7 +112,7 @@ export async function setBudgetClosed(
   tx: Tx,
   workspaceId: string,
   cycleId: string,
-  categoryId: string,
+  categoryId: string | null,
   closed: boolean,
 ): Promise<CycleBudgetsBody> {
   if (!(await findCycleWithNeighbors(tx, workspaceId, cycleId))) throw notFound();

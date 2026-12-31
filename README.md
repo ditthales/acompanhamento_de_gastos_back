@@ -625,6 +625,15 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   trava de ciclo fechado. O planejado dos ciclos já criados não muda. A exportação passa a `schema_version` 2.
   Muda BE-123, BE-125 e BE-149. Código: `src/modules/goals/movements.ts`. Em `GET {ws}/cycles/{id}/goals`
   (BE-216), o ajuste conta no ciclo do período em que foi feito, e o aporte, no ciclo a que pertence.
+- **D-057 · O orçamento geral conta só o gasto avulso sem outro orçamento (BE-217).** Pedido do Thales: reservar
+  um valor por ciclo para gastos gerais, sem categoria. É a linha de `budgets` com `category_id` nulo, e nas rotas
+  vale `general` no lugar do id. Conta a minha parte das despesas do ciclo que não são de recorrente nem parcela e
+  cuja categoria, ou a principal dela, não tem limite que vale naquele ciclo; despesa sem categoria entra. Limite
+  fechado no ciclo continua dono dos gastos dele, para fechar um não encher o outro. Assim nenhum gasto está no
+  geral e num orçamento de categoria, e criar ou apagar um limite passa os gastos de um lado para o outro, menos
+  em ciclo fechado. O resto é da D-019 e da D-008. A regra está uma vez só, na view `general_budget_entries`, que
+  soma o gasto e filtra `GET {ws}/transactions?budget=general`. A exportação passa a `schema_version` 3. Muda
+  BE-059, BE-070, BE-120, BE-121, BE-122, BE-149 e BE-167. Migração `057`.
 
 ## Produção
 

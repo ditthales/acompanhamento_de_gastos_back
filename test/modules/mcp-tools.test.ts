@@ -565,6 +565,8 @@ describe('ferramentas de leitura dos agentes (BE-164)', () => {
     });
     await spend(10_000, { account_id: null, paid_by_person_id: bia.id });
     await send('PUT', `budgets/${market.id}`, { amount_cents: 45_000 });
+    // O geral já passou do limite: não reserva nada (BE-217).
+    await send('PUT', 'budgets/general', { amount_cents: 110_000 });
     const goal = await send('POST', 'goals', { name: 'Viagem', target_cents: 500_000 });
     await send('POST', `goals/${goal.id}/movements`, {
       cycle_id: cycle.id,
@@ -589,6 +591,10 @@ describe('ferramentas de leitura dos agentes (BE-164)', () => {
     });
     expect(total_expense!.cents).toBe(182_000);
     expect((await ask('resumo_do_ciclo')).summary.total_expense).toEqual(total_expense);
+    expect((await ask('orcamentos')).budgets).toMatchObject([
+      { category: 'Gastos gerais', is_general: true, spent: { cents: 113_000 }, status: 'over' },
+      { category: 'Feira livre', is_general: false, spent: { cents: 20_000 } },
+    ]);
 
     const api = (await send('GET', `cycles/${cycle.id}/category-totals`)).reconciliation;
     for (const [field, value] of Object.entries({ ...parts, total_expense })) {

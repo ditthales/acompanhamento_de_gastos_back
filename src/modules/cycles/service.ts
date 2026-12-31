@@ -189,6 +189,7 @@ function toChecklistItem(row: ChecklistItemRow): ChecklistItemBody {
       return {
         item_kind: 'budget',
         ...base,
+        category_id: row.category_id,
         limit_cents: row.limit_cents ?? 0,
         spent_cents: row.spent_cents ?? 0,
       };

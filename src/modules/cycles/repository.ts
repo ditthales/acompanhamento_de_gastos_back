@@ -402,7 +402,7 @@ export async function listChecklistItems(
             COALESCE(s.account_id, t.account_id) AS account_id,
             COALESCE(d.custom_dates, t.custom_dates, false) AS custom_dates,
             s.settled_amount_cents, s.status AS statement_status, s.closed_on, s.projected_cents,
-            t.category_id, COALESCE(t.custom_amount, false) AS custom_amount, t.recurring_template_id,
+            COALESCE(t.category_id, b.category_id) AS category_id, COALESCE(t.custom_amount, false) AS custom_amount, t.recurring_template_id,
             t.installment_plan_id,
             e.owed_cents::int8 AS owed_cents, e.settled_cents::int8 AS settled_cents,
             e.received_cents::int8 AS received_cents, e.deferred_cents::int8 AS deferred_cents,
@@ -422,7 +422,7 @@ export async function listChecklistItems(
              AND g.cycle_id = k.cycle_id AND g.goal_id = k.item_id
        LEFT JOIN cycle_budgets b
               ON k.item_kind = 'budget' AND b.workspace_id = k.workspace_id
-             AND b.cycle_id = k.cycle_id AND b.category_id = k.item_id
+             AND b.cycle_id = k.cycle_id AND COALESCE(b.category_id, b.cycle_id) = k.item_id
       WHERE k.workspace_id = $1 AND k.cycle_id = $2
         AND ($3::entry_type IS NULL OR k.type = $3::entry_type)
         AND (NOT $4 OR NOT k.is_settled)

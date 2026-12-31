@@ -5,6 +5,7 @@ import type { WsCtx } from '../../../plugins/workspace.js';
 import type { AuditEventBody } from '../../audit/schemas.js';
 import { listAuditLog } from '../../audit/service.js';
 import { findUserById } from '../../auth/repository.js';
+import { GENERAL_NAME } from '../../budgets/repository.js';
 import { localTime } from '../../push/reminders.js';
 import { todayForUser } from '../../settlements/repository.js';
 import { listSplitRules } from '../../split-rules/service.js';
@@ -270,7 +271,10 @@ function describer(names: Names, timeZone: string, amounts: Map<string, number>)
       kind,
       what,
       action,
-      user_text: { item: itemName(item, nameOf) },
+      user_text: {
+        item:
+          kind === 'budget' && item.category_id === null ? GENERAL_NAME : itemName(item, nameOf),
+      },
       ...(item.person_id ? { person: nameOf('person', item.person_id) } : {}),
       cycle:
         table === 'cycles'

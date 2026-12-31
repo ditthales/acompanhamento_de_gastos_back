@@ -867,7 +867,8 @@ export const ChecklistBudgetItem = z
   .object({
     item_kind: z.literal('budget'),
     ...checklistBase,
-    item_id: uuid.describe('Id da categoria (`categories.id`).'),
+    item_id: uuid.describe('Id da categoria (`categories.id`); no orçamento geral, o do ciclo.'),
+    category_id: uuid.nullable().describe('`null` é o orçamento geral.'),
     limit_cents: z.number().int().describe('Limite que vale no ciclo.'),
     spent_cents: z
       .number()
