@@ -34,6 +34,7 @@ jobs:
       proven: ${{ steps.proof.outputs.proven }}
       deploy_scripts: ${{ steps.affected.outputs.deploy_scripts }}
       deploy_stack: ${{ steps.affected.outputs.deploy_stack }}
+      tests: ${{ steps.affected.outputs.tests }}
     steps:
       # Num PR, é o resultado do merge com a base: o mesmo conteúdo que os testes veem. O commit anterior,
       # HEAD^1, é a base.
@@ -77,7 +78,6 @@ jobs:
           fi
           result=$(node scripts/ci/affected.ts <<<"$files")
           tee -a "$GITHUB_OUTPUT" <<<"$result"
-          printf '\n```\n%s\n```\n' "$result" >>"$GITHUB_STEP_SUMMARY"
 
   quality:
     needs: check
@@ -149,7 +149,10 @@ jobs:
       - run: npm ci
       - run: deploy/test/pull-images.sh test/postgres-image.ts
       # Os testes sobem o próprio PostgreSQL 16 via Testcontainers (Docker do runner).
-      - run: npm test -- --shard=${{ matrix.shard }}/2
+      # Sem filtro, roda tudo. Os filtros são pastas e arquivos de `test/`, sem espaço no nome.
+      - run: npm test -- --shard=${{ matrix.shard }}/2 $TESTS
+        env:
+          TESTS: ${{ needs.check.outputs.tests }}
 
   # BE-140: scripts de produção (deploy/), testados num AlmaLinux 9 com systemd.
   deploy-scripts:
@@ -188,9 +191,11 @@ jobs:
       # BE-144: idem.
       - run: deploy/test/monitoring.sh
 
-  # Sem `if`: se um dos jobs falhou, foi cancelado ou foi pulado, não há prova.
+  # Só quando tudo rodou. Se um dos jobs falhou, foi cancelado ou foi pulado, este também é pulado; e uma
+  # execução só com os testes do que mudou (BE-221) não prova o conteúdo inteiro.
   proof:
     needs: [check, quality, test, deploy-scripts, deploy-stack]
+    if: needs.check.outputs.tests == ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
