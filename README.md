@@ -653,7 +653,7 @@ Os arquivos rodam em paralelo, até 8 por vez, e cada processo do Vitest tem a p
 (`gastos_w1`, `gastos_w2`...), para o `resetDb()` de um não apagar os dados do outro (BE-219). Endereço do banco num
 teste: `workerDb()`, nunca `inject()`. O que vale para o servidor inteiro, como um papel, precisa de nome usado num
 arquivo só. Esse PostgreSQL não espera o disco (`fsync=off`), porque é descartável. Para investigar com um arquivo
-por vez: `npm test -- --maxWorkers=1`.
+por vez: `npm test -- --maxWorkers=1`. No CI, os arquivos se dividem ainda em duas máquinas (`--shard`).
 
 As imagens (PostgreSQL e Node) vêm de `public.ecr.aws/docker/library`, o espelho das imagens oficiais
 no Amazon ECR Public, que não tem o limite de downloads do Docker Hub (BE-133). No GitHub, se ele recusar por limite de dados (`429`), `deploy/test/pull-images.sh` baixa do espelho do Google (BE-185). Para usar outra nos
