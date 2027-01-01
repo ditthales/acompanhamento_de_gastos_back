@@ -634,6 +634,15 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   em ciclo fechado. O resto é da D-019 e da D-008. A regra está uma vez só, na view `general_budget_entries`, que
   soma o gasto e filtra `GET {ws}/transactions?budget=general`. A exportação passa a `schema_version` 3. Muda
   BE-059, BE-070, BE-120, BE-121, BE-122, BE-149 e BE-167. Migração `057`.
+- **D-059 · O mesmo conteúdo não é testado duas vezes (BE-218).** Pedido do Thales: o CI demorava até 15 minutos
+  e rodava igual no PR para a `dev`, no PR para a `main` e antes do deploy. Quando todos os jobs passam, o CI
+  guarda por 7 dias a prova `ci-full-<tree>`; o tree é o resumo que o Git faz de todos os arquivos. Com prova,
+  os testes são pulados e o CI termina verde, o que libera o deploy. Um arquivo diferente, uma falha na consulta
+  ou a prova de um fork fazem rodar tudo. Código: `.github/workflows/ci.yml`. Vale também no frontend (FE-182).
+  O PR para a `dev` testa menos: os testes do servidor (`deploy-scripts` e `deploy-stack`) só rodam quando ele muda
+  algo que eles usam, e dos outros testes rodam os módulos que mudaram e os que usam o que mudou (BE-221). A regra
+  está em `scripts/ci/affected.ts`; migração, código comum ou arquivo desconhecido rodam tudo. O PR da `dev` para a
+  `main` testa tudo, e é ele que pega o que a escolha não vê, como um módulo que lê a tabela de outro só pelo SQL.
 
 ## Produção
 
@@ -644,11 +653,24 @@ O passo a passo do servidor está em [`deploy/README.md`](deploy/README.md) (M10
 `npm test` sobe **um** container do PostgreSQL 16 por execução, cria os papéis, roda as migrações e
 executa os testes contra ele. Só precisa do Docker rodando.
 
+Os arquivos rodam em paralelo, até 8 por vez, e cada processo do Vitest tem a própria cópia do banco migrado
+(`gastos_w1`, `gastos_w2`...), para o `resetDb()` de um não apagar os dados do outro (BE-219). Endereço do banco num
+teste: `workerDb()`, nunca `inject()`. O que vale para o servidor inteiro, como um papel, precisa de nome usado num
+arquivo só. Esse PostgreSQL não espera o disco (`fsync=off`), porque é descartável. Para investigar com um arquivo
+por vez: `npm test -- --maxWorkers=1`. No CI, os arquivos se dividem ainda em duas máquinas (`--shard`).
+
 As imagens (PostgreSQL e Node) vêm de `public.ecr.aws/docker/library`, o espelho das imagens oficiais
 no Amazon ECR Public, que não tem o limite de downloads do Docker Hub (BE-133). No GitHub, se ele recusar por limite de dados (`429`), `deploy/test/pull-images.sh` baixa do espelho do Google (BE-185). Para usar outra nos
 testes: `POSTGRES_IMAGE=postgres:16 npm test`. A única exceção é o Ryuk, que o Testcontainers usa
 para limpar containers e só existe no Docker Hub: roda na sua máquina, e no CI fica desligado
 (`TESTCONTAINERS_RYUK_DISABLED`), porque o runner é descartado no fim.
+
+No GitHub, o CI pula os testes quando o mesmo conteúdo já passou inteiro nos últimos 7 dias (D-059). Para testar
+assim mesmo: Actions > CI > Run workflow, com `force` marcado.
+
+Os testes de cada módulo ficam em `test/modules/<módulo>/`, com o nome da pasta em `src/modules/`; um teste cobra.
+Para rodar só um: `npm test -- test/modules/cycles/`. Para rodar o mesmo que o PR para a `dev` rodaria, com o que você
+mudou em relação à `origin/dev`: `npm run test:affected`.
 
 Helpers em `test/helpers/`:
 
@@ -656,6 +678,7 @@ Helpers em `test/helpers/`:
   (consultas de preparação, ignoram RLS).
 - `app.ts`: `buildTestApp()` (app pronta para `app.inject()`) e `login(user)` (cabeçalho
   `Authorization` com access token válido).
+- `worker-db.ts`: `workerDb()`, o endereço do banco do processo atual.
 - `factories.ts`: fábricas de dados, preenchidas pelas próximas issues.
 
 ## Estrutura

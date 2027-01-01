@@ -1,6 +1,7 @@
 import pg from 'pg';
-import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { asAppUser, asOwner, resetDb } from '../helpers/db.js';
+import { workerDb } from '../helpers/worker-db.js';
 
 interface Bootstrapped {
   user_id: string;
@@ -11,7 +12,7 @@ interface Bootstrapped {
 let appUser: pg.Client;
 
 beforeAll(async () => {
-  appUser = new pg.Client({ connectionString: inject('databaseUrl') });
+  appUser = new pg.Client({ connectionString: workerDb('databaseUrl') });
   await appUser.connect();
 });
 
@@ -149,7 +150,7 @@ describe('bootstrap_user (BE-003)', () => {
     let admin: pg.Client;
 
     beforeAll(async () => {
-      admin = new pg.Client({ connectionString: inject('adminDatabaseUrl') });
+      admin = new pg.Client({ connectionString: workerDb('adminDatabaseUrl') });
       await admin.connect();
       // Papel comum (só PUBLIC): pode usar o schema, mas não recebeu EXECUTE na função.
       await admin.query(`DROP ROLE IF EXISTS ${outsider}`);
@@ -164,7 +165,7 @@ describe('bootstrap_user (BE-003)', () => {
     });
 
     it('um papel que não é app_user nem app_owner não executa a função', async () => {
-      const url = new URL(inject('databaseUrl'));
+      const url = new URL(workerDb('databaseUrl'));
       url.username = outsider;
       url.password = 'outsider';
       const client = new pg.Client({ connectionString: url.toString() });

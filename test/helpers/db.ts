@@ -1,8 +1,9 @@
 import pg from 'pg';
-import { afterAll, inject } from 'vitest';
+import { afterAll } from 'vitest';
+import { workerDb } from './worker-db.js';
 
 /** Pool como app_owner: ignora RLS. Só para preparar e limpar dados nos testes. */
-const ownerPool = new pg.Pool({ connectionString: inject('migrationDatabaseUrl'), max: 2 });
+const ownerPool = new pg.Pool({ connectionString: workerDb('migrationDatabaseUrl'), max: 2 });
 
 afterAll(async () => {
   await ownerPool.end();
@@ -83,7 +84,7 @@ export async function asAppUser<T>(
   userId: string | null,
   fn: (client: pg.Client) => Promise<T>,
 ): Promise<T> {
-  const client = new pg.Client({ connectionString: inject('databaseUrl') });
+  const client = new pg.Client({ connectionString: workerDb('databaseUrl') });
   await client.connect();
   try {
     await client.query('BEGIN');

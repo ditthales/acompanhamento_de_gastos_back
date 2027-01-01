@@ -99,6 +99,25 @@ export default tseslint.config(
       ],
     },
   },
+  {
+    // BE-219: cada processo do Vitest tem o próprio banco. O `inject` daria o endereço do modelo.
+    files: ['test/**/*.ts'],
+    ignores: ['test/helpers/worker-db.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'vitest',
+              importNames: ['inject'],
+              message: 'Use workerDb() de test/helpers/worker-db.ts (BE-219).',
+            },
+          ],
+        },
+      ],
+    },
+  },
   // Tabelas sem RLS: só o módulo de cada uma as consulta (BE-162, BE-165, BE-200, BE-203), e a limpeza diária, que roda
   // como dona do banco.
   onlyOwnersQuery(

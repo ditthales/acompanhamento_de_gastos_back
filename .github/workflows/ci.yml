@@ -1,25 +1,91 @@
 name: CI
 
 # Cada mudança roda uma vez, no PR, para não gastar a cota de minutos repetindo o mesmo código (BE-152).
-# Na main roda também, porque o deploy espera por ele.
+# Na main roda também, porque o deploy espera por ele. Conteúdo que já passou inteiro não é testado de
+# novo (BE-218): o job `proof` guarda a prova, e o `check` a procura.
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Testar tudo, mesmo que este conteúdo já tenha passado
+        type: boolean
+        default: true
 
+# O evento entra no nome para uma execução à mão não cancelar a da main, que libera o deploy.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
-  test:
+  check:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tree: ${{ steps.proof.outputs.tree }}
+      proven: ${{ steps.proof.outputs.proven }}
+      deploy_scripts: ${{ steps.affected.outputs.deploy_scripts }}
+      deploy_stack: ${{ steps.affected.outputs.deploy_stack }}
+      tests: ${{ steps.affected.outputs.tests }}
+    steps:
+      # Num PR, é o resultado do merge com a base: o mesmo conteúdo que os testes veem. O commit anterior,
+      # HEAD^1, é a base.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Procurar a prova deste conteúdo
+        id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force || false }}
+        run: |
+          tree=$(git rev-parse 'HEAD^{tree}')
+          run=
+          if [[ $FORCE != true ]]; then
+            # Só vale a prova deste repositório, não a de um fork. Se a consulta falhar, testa tudo.
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=ci-full-$tree&per_page=100" --jq '
+              [.artifacts[] | select(.expired | not) | .workflow_run
+                | select(.head_repository_id == .repository_id) | .id][0] // empty') || run=
+          fi
+          proven=false
+          note="Sem prova para o conteúdo $tree: todos os testes rodam."
+          if [[ $run =~ ^[0-9]+$ ]]; then
+            proven=true
+            note="Este conteúdo já passou em todos os testes [nesta execução]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run). Nada a repetir."
+          fi
+          echo "$note" | tee -a "$GITHUB_STEP_SUMMARY"
+          printf 'tree=%s\nproven=%s\n' "$tree" "$proven" >>"$GITHUB_OUTPUT"
+
+      # Só o PR para a dev testa menos. O da dev para a main testa tudo, e sem ele nada chega à produção.
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Escolher o que testar
+        id: affected
+        run: |
+          files=
+          if [[ $GITHUB_EVENT_NAME == pull_request && $GITHUB_BASE_REF == dev ]]; then
+            files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          fi
+          result=$(node scripts/ci/affected.ts <<<"$files")
+          tee -a "$GITHUB_OUTPUT" <<<"$result"
+
+  quality:
+    needs: check
+    if: needs.check.outputs.proven != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     env:
-      # O Ryuk (limpeza de containers do Testcontainers) só existe no Docker Hub. O runner é
-      # descartado no fim do job, então aqui ele não faz falta.
-      TESTCONTAINERS_RYUK_DISABLED: 'true'
       PGHOST: localhost
       PGUSER: postgres
       PGPASSWORD: postgres
@@ -51,9 +117,6 @@ jobs:
 
       - run: npm run migrate:up
 
-      # Os testes sobem o próprio PostgreSQL 16 via Testcontainers (Docker do runner).
-      - run: npm test
-
       # BE-009: contrato OpenAPI gerado do código, validado como 3.1 e publicado para o frontend.
       - run: npm run openapi
       - run: npm run openapi:lint
@@ -63,8 +126,38 @@ jobs:
           path: openapi.json
           if-no-files-found: error
 
+  # Metade dos arquivos em cada máquina (BE-219). Uma que falha não cancela a outra: todas as falhas aparecem.
+  test:
+    needs: check
+    if: needs.check.outputs.proven != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    env:
+      # O Ryuk (limpeza de containers do Testcontainers) só existe no Docker Hub. O runner é
+      # descartado no fim do job, então aqui ele não faz falta.
+      TESTCONTAINERS_RYUK_DISABLED: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: deploy/test/pull-images.sh test/postgres-image.ts
+      # Os testes sobem o próprio PostgreSQL 16 via Testcontainers (Docker do runner).
+      # Sem filtro, roda tudo. Os filtros são pastas e arquivos de `test/`, sem espaço no nome.
+      - run: npm test -- --shard=${{ matrix.shard }}/2 $TESTS
+        env:
+          TESTS: ${{ needs.check.outputs.tests }}
+
   # BE-140: scripts de produção (deploy/), testados num AlmaLinux 9 com systemd.
   deploy-scripts:
+    needs: check
+    if: needs.check.outputs.proven != 'true' && needs.check.outputs.deploy_scripts != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -75,14 +168,43 @@ jobs:
 
   # BE-141: a produção inteira (proxy com HTTPS, API e banco), com certificado interno.
   deploy-stack:
+    needs: check
+    if: needs.check.outputs.proven != 'true' && needs.check.outputs.deploy_stack != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq age rclone
+      # Um espelho lento já levou mais de 2 minutos aqui (BE-220).
+      - name: Instalar o age e o rclone
+        run: |
+          download='apt-get update -qq && apt-get install -y -qq --download-only age rclone'
+          for attempt in 1 2 3; do
+            if sudo timeout -k 5 60 sh -c "$download"; then break; fi
+            echo "Tentativa $attempt: o download falhou ou passou de 1 minuto."
+            [[ $attempt != 3 ]]
+          done
+          sudo apt-get install -y -qq age rclone
       - run: deploy/test/pull-images.sh Dockerfile deploy/compose.yml
       - run: deploy/test/stack.sh
       # BE-143: usa a pilha que o passo anterior deixou no ar.
       - run: deploy/test/backup.sh
       # BE-144: idem.
       - run: deploy/test/monitoring.sh
+
+  # Só quando tudo rodou. Se um dos jobs falhou, foi cancelado ou foi pulado, este também é pulado; e uma
+  # execução só com os testes do que mudou (BE-221) não prova o conteúdo inteiro.
+  proof:
+    needs: [check, quality, test, deploy-scripts, deploy-stack]
+    if: needs.check.outputs.tests == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >proof.txt
+      # Artefato, e não cache: o cache de um PR não aparece em outro PR nem na main.
+      # Vale 7 dias, porque a máquina do GitHub e as imagens mudam.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ci-full-${{ needs.check.outputs.tree }}
+          path: proof.txt
+          retention-days: 7
+          overwrite: true

@@ -15,7 +15,7 @@ async function protectedTables(): Promise<{ name: string; column: string }[]> {
   return rows;
 }
 
-/** O histórico (test/db/audit.test.ts) e os convites (test/modules/invitations.test.ts) só o owner lê. */
+/** O histórico (test/db/audit.test.ts) e os convites (test/modules/invitations/invitations.test.ts) só o owner lê. */
 const openToViewer = async () =>
   (await protectedTables()).filter(
     ({ name }) => !['audit_log', 'workspace_invitations'].includes(name),
