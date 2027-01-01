@@ -245,7 +245,9 @@ describe('/v1/debts (BE-183)', () => {
       expect(res.statusCode).toBe(200);
       expect(res.body).not.toMatch(/SECRET/);
       // Valor total, a parte dos outros e do que ela pagou, o combinado e o acerto do Leo.
-      expect(res.body).not.toMatch(/777777|66666|888888|880000|22222|444\b/);
+      // Fora dos ids, que são aleatórios e podem conter qualquer um destes números (BE-219).
+      const values = res.body.replaceAll(/[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}/g, 'id');
+      expect(values).not.toMatch(/777777|66666|888888|880000|22222|444\b/);
       expect(res.body).not.toContain(ws.id);
     }
     const keys = (value: object) => Object.keys(value).sort();

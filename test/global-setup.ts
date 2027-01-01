@@ -2,7 +2,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { runner } from 'node-pg-migrate';
+import pg from 'pg';
 import type { TestProject } from 'vitest/node';
+import { workerDatabase } from './helpers/worker-db.js';
 import { POSTGRES_IMAGE } from './postgres-image.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -28,6 +30,16 @@ export async function setup(project: TestProject) {
         target: '/docker-entrypoint-initdb.d/init.sql',
       },
     ])
+    // Banco descartável: não espera o disco a cada gravação (BE-219). Nunca em produção.
+    .withCommand([
+      'postgres',
+      ...[
+        'fsync=off',
+        'synchronous_commit=off',
+        'full_page_writes=off',
+        'max_connections=200',
+      ].flatMap((setting) => ['-c', setting]),
+    ])
     .start();
 
   const host = container.getHost();
@@ -44,6 +56,21 @@ export async function setup(project: TestProject) {
     count: Infinity,
     log: () => {},
   });
+
+  // Uma cópia do banco migrado para cada processo do Vitest (BE-219).
+  const admin = new pg.Client({
+    connectionString: adminDatabaseUrl.replace(/gastos$/, 'postgres'),
+  });
+  await admin.connect();
+  try {
+    for (let worker = 1; worker <= Number(project.vitest.config.maxWorkers); worker++) {
+      await admin.query(
+        `CREATE DATABASE ${workerDatabase(worker)} TEMPLATE gastos OWNER app_owner`,
+      );
+    }
+  } finally {
+    await admin.end();
+  }
 
   project.provide('databaseUrl', databaseUrl);
   project.provide('migrationDatabaseUrl', migrationDatabaseUrl);

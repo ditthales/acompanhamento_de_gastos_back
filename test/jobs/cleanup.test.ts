@@ -1,5 +1,5 @@
 import pg from 'pg';
-import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup, CLEANUP_BATCH } from '../../src/jobs/cleanup.js';
 import { applyRecurring } from '../../src/modules/recurring/apply.js';
 import { asAppUser, asOwner, resetDb } from '../helpers/db.js';
@@ -17,12 +17,13 @@ import {
   type TestUser,
 } from '../helpers/factories.js';
 import { fillWorkspace } from '../helpers/fill-workspace.js';
+import { workerDb } from '../helpers/worker-db.js';
 
 /** Conexão de `app_owner`, como a do job. */
 let owner: pg.Client;
 
 beforeAll(async () => {
-  owner = new pg.Client({ connectionString: inject('migrationDatabaseUrl') });
+  owner = new pg.Client({ connectionString: workerDb('migrationDatabaseUrl') });
   await owner.connect();
 });
 afterAll(async () => {
