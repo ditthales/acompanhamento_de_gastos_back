@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runner } from 'node-pg-migrate';
-import { describe, expect, inject, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { asOwner, resetDb } from '../helpers/db.js';
 import {
   makeAccount,
@@ -11,6 +11,7 @@ import {
   makeRegisteredUser,
   makeTransaction,
 } from '../helpers/factories.js';
+import { workerDb } from '../helpers/worker-db.js';
 
 const migrationsDir = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -462,7 +463,7 @@ async function listColumns(): Promise<string[]> {
 
 async function migrate(direction: 'up' | 'down', count = Infinity) {
   await runner({
-    databaseUrl: inject('migrationDatabaseUrl'),
+    databaseUrl: workerDb('migrationDatabaseUrl'),
     dir: migrationsDir,
     migrationsTable: 'pgmigrations',
     direction,

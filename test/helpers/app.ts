@@ -1,7 +1,7 @@
 import { SignJWT } from 'jose';
-import { inject } from 'vitest';
 import { buildApp } from '../../src/app.js';
 import { parseConfig, type Config } from '../../src/config.js';
+import { workerDb } from './worker-db.js';
 
 export const TEST_JWT_SECRET = 'test-secret-com-pelo-menos-32-caracteres!';
 export const JWT_ISSUER = 'gastos-api';
@@ -10,8 +10,8 @@ export const JWT_ISSUER = 'gastos-api';
 export function testEnv(overrides: Record<string, string | undefined> = {}) {
   return {
     NODE_ENV: 'test',
-    DATABASE_URL: inject('databaseUrl'),
-    MIGRATION_DATABASE_URL: inject('migrationDatabaseUrl'),
+    DATABASE_URL: workerDb('databaseUrl'),
+    MIGRATION_DATABASE_URL: workerDb('migrationDatabaseUrl'),
     JWT_SECRET: TEST_JWT_SECRET,
     ACCESS_TOKEN_TTL: '15m',
     REFRESH_TOKEN_TTL: '30d',

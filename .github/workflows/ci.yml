@@ -58,16 +58,13 @@ jobs:
           echo "$note" | tee -a "$GITHUB_STEP_SUMMARY"
           printf 'tree=%s\nproven=%s\n' "$tree" "$proven" >>"$GITHUB_OUTPUT"
 
-  test:
+  quality:
     needs: check
     if: needs.check.outputs.proven != 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
 
     env:
-      # O Ryuk (limpeza de containers do Testcontainers) só existe no Docker Hub. O runner é
-      # descartado no fim do job, então aqui ele não faz falta.
-      TESTCONTAINERS_RYUK_DISABLED: 'true'
       PGHOST: localhost
       PGUSER: postgres
       PGPASSWORD: postgres
@@ -99,9 +96,6 @@ jobs:
 
       - run: npm run migrate:up
 
-      # Os testes sobem o próprio PostgreSQL 16 via Testcontainers (Docker do runner).
-      - run: npm test
-
       # BE-009: contrato OpenAPI gerado do código, validado como 3.1 e publicado para o frontend.
       - run: npm run openapi
       - run: npm run openapi:lint
@@ -110,6 +104,31 @@ jobs:
           name: openapi
           path: openapi.json
           if-no-files-found: error
+
+  # Metade dos arquivos em cada máquina (BE-219). Uma que falha não cancela a outra: todas as falhas aparecem.
+  test:
+    needs: check
+    if: needs.check.outputs.proven != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    env:
+      # O Ryuk (limpeza de containers do Testcontainers) só existe no Docker Hub. O runner é
+      # descartado no fim do job, então aqui ele não faz falta.
+      TESTCONTAINERS_RYUK_DISABLED: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: deploy/test/pull-images.sh test/postgres-image.ts
+      # Os testes sobem o próprio PostgreSQL 16 via Testcontainers (Docker do runner).
+      - run: npm test -- --shard=${{ matrix.shard }}/2
 
   # BE-140: scripts de produção (deploy/), testados num AlmaLinux 9 com systemd.
   deploy-scripts:
@@ -141,7 +160,7 @@ jobs:
 
   # Sem `if`: se um dos jobs falhou, foi cancelado ou foi pulado, não há prova.
   proof:
-    needs: [check, test, deploy-scripts, deploy-stack]
+    needs: [check, quality, test, deploy-scripts, deploy-stack]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

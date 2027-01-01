@@ -1,5 +1,5 @@
 import pg from 'pg';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { App } from '../../src/app.js';
 import {
   changeDemoPassword,
@@ -12,6 +12,7 @@ import { buildTestApp, login } from '../helpers/app.js';
 import { asOwner, resetDb } from '../helpers/db.js';
 import { addMember, makeRegisteredUser, makeUser } from '../helpers/factories.js';
 import { fillWorkspace } from '../helpers/fill-workspace.js';
+import { workerDb } from '../helpers/worker-db.js';
 
 interface Cycle {
   id: string;
@@ -30,7 +31,7 @@ type Items<T = object> = { items: T[] };
 /** Conexão de `app_owner`, como a do comando. */
 let db: pg.Client;
 beforeAll(async () => {
-  db = new pg.Client({ connectionString: inject('migrationDatabaseUrl') });
+  db = new pg.Client({ connectionString: workerDb('migrationDatabaseUrl') });
   await db.connect();
 });
 afterAll(async () => {

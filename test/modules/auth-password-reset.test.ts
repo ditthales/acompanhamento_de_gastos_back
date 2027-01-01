@@ -1,5 +1,5 @@
 import { Client } from 'pg';
-import { afterEach, beforeEach, describe, expect, inject, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { App } from '../../src/app.js';
 import type { MemoryMailer } from '../../src/lib/mailer/memory.js';
 import { hashRefreshToken } from '../../src/modules/auth/session.js';
@@ -7,6 +7,7 @@ import { buildTestApp } from '../helpers/app.js';
 import { parseSetCookie } from '../helpers/cookies.js';
 import { asOwner, resetDb } from '../helpers/db.js';
 import { makeRegisteredUser, TEST_PASSWORD } from '../helpers/factories.js';
+import { workerDb } from '../helpers/worker-db.js';
 
 const EMAIL = 'ana@exemplo.com';
 const OTHER_EMAIL = 'bia@exemplo.com';
@@ -165,7 +166,7 @@ describe('recuperar a senha (BE-147)', () => {
   });
 
   it('responde sem esperar o banco, para o tempo não revelar se a conta existe', async () => {
-    const blocker = new Client({ connectionString: inject('migrationDatabaseUrl') });
+    const blocker = new Client({ connectionString: workerDb('migrationDatabaseUrl') });
     await blocker.connect();
     try {
       await blocker.query('BEGIN');
@@ -193,7 +194,7 @@ describe('recuperar a senha (BE-147)', () => {
     const phone = parseSetCookie((await login(TEST_PASSWORD)).headers['set-cookie']).value;
     const token = await requestToken();
     // Faz o papel de um refresh que já travou o token e ainda não gravou o próximo.
-    const refresh = new Client({ connectionString: inject('migrationDatabaseUrl') });
+    const refresh = new Client({ connectionString: workerDb('migrationDatabaseUrl') });
     await refresh.connect();
     try {
       await refresh.query('BEGIN');

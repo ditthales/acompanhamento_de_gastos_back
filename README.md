@@ -649,6 +649,12 @@ O passo a passo do servidor está em [`deploy/README.md`](deploy/README.md) (M10
 `npm test` sobe **um** container do PostgreSQL 16 por execução, cria os papéis, roda as migrações e
 executa os testes contra ele. Só precisa do Docker rodando.
 
+Os arquivos rodam em paralelo, até 8 por vez, e cada processo do Vitest tem a própria cópia do banco migrado
+(`gastos_w1`, `gastos_w2`...), para o `resetDb()` de um não apagar os dados do outro (BE-219). Endereço do banco num
+teste: `workerDb()`, nunca `inject()`. O que vale para o servidor inteiro, como um papel, precisa de nome usado num
+arquivo só. Esse PostgreSQL não espera o disco (`fsync=off`), porque é descartável. Para investigar com um arquivo
+por vez: `npm test -- --maxWorkers=1`. No CI, os arquivos se dividem ainda em duas máquinas (`--shard`).
+
 As imagens (PostgreSQL e Node) vêm de `public.ecr.aws/docker/library`, o espelho das imagens oficiais
 no Amazon ECR Public, que não tem o limite de downloads do Docker Hub (BE-133). No GitHub, se ele recusar por limite de dados (`429`), `deploy/test/pull-images.sh` baixa do espelho do Google (BE-185). Para usar outra nos
 testes: `POSTGRES_IMAGE=postgres:16 npm test`. A única exceção é o Ryuk, que o Testcontainers usa
@@ -664,6 +670,7 @@ Helpers em `test/helpers/`:
   (consultas de preparação, ignoram RLS).
 - `app.ts`: `buildTestApp()` (app pronta para `app.inject()`) e `login(user)` (cabeçalho
   `Authorization` com access token válido).
+- `worker-db.ts`: `workerDb()`, o endereço do banco do processo atual.
 - `factories.ts`: fábricas de dados, preenchidas pelas próximas issues.
 
 ## Estrutura

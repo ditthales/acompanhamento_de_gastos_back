@@ -11,6 +11,9 @@ tmp=$(mktemp -d)
 node deploy/test/s3-mock.mjs "$PORT" "$tmp/s3" >"$tmp/requests" &
 mock=$!
 trap 'kill "$mock"; rm -rf "$tmp"' EXIT
+# Sem esperar, a primeira conferência pode rodar antes de o simulador abrir a porta.
+timeout 30 bash -c "until (: </dev/tcp/127.0.0.1/$PORT) 2>/dev/null; do sleep 0.1; done" ||
+  { echo 'FALHOU: o s3-mock.mjs não subiu' >&2; exit 1; }
 
 fail() {
   echo "FALHOU: $*" >&2
