@@ -634,6 +634,11 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   em ciclo fechado. O resto é da D-019 e da D-008. A regra está uma vez só, na view `general_budget_entries`, que
   soma o gasto e filtra `GET {ws}/transactions?budget=general`. A exportação passa a `schema_version` 3. Muda
   BE-059, BE-070, BE-120, BE-121, BE-122, BE-149 e BE-167. Migração `057`.
+- **D-059 · O mesmo conteúdo não é testado duas vezes (BE-218).** Pedido do Thales: o CI demorava até 15 minutos
+  e rodava igual no PR para a `dev`, no PR para a `main` e antes do deploy. Quando todos os jobs passam, o CI
+  guarda por 7 dias a prova `ci-full-<tree>`; o tree é o resumo que o Git faz de todos os arquivos. Com prova,
+  os testes são pulados e o CI termina verde, o que libera o deploy. Um arquivo diferente, uma falha na consulta
+  ou a prova de um fork fazem rodar tudo. Código: `.github/workflows/ci.yml`. Vale também no frontend (FE-182).
 
 ## Produção
 
@@ -649,6 +654,9 @@ no Amazon ECR Public, que não tem o limite de downloads do Docker Hub (BE-133).
 testes: `POSTGRES_IMAGE=postgres:16 npm test`. A única exceção é o Ryuk, que o Testcontainers usa
 para limpar containers e só existe no Docker Hub: roda na sua máquina, e no CI fica desligado
 (`TESTCONTAINERS_RYUK_DISABLED`), porque o runner é descartado no fim.
+
+No GitHub, o CI pula os testes quando o mesmo conteúdo já passou inteiro nos últimos 7 dias (D-059). Para testar
+assim mesmo: Actions > CI > Run workflow, com `force` marcado.
 
 Helpers em `test/helpers/`:
 
