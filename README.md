@@ -639,6 +639,8 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   guarda por 7 dias a prova `ci-full-<tree>`; o tree é o resumo que o Git faz de todos os arquivos. Com prova,
   os testes são pulados e o CI termina verde, o que libera o deploy. Um arquivo diferente, uma falha na consulta
   ou a prova de um fork fazem rodar tudo. Código: `.github/workflows/ci.yml`. Vale também no frontend (FE-182).
+  O PR para a `dev` testa menos: os testes do servidor (`deploy-scripts` e `deploy-stack`) só rodam quando ele muda
+  algo que eles usam, pela lista de `scripts/ci/affected.ts` (BE-220). O PR da `dev` para a `main` testa tudo.
 
 ## Produção
 

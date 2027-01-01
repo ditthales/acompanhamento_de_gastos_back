@@ -32,9 +32,14 @@ jobs:
     outputs:
       tree: ${{ steps.proof.outputs.tree }}
       proven: ${{ steps.proof.outputs.proven }}
+      deploy_scripts: ${{ steps.affected.outputs.deploy_scripts }}
+      deploy_stack: ${{ steps.affected.outputs.deploy_stack }}
     steps:
-      # Num PR, é o resultado do merge com a base: o mesmo conteúdo que os testes veem.
+      # Num PR, é o resultado do merge com a base: o mesmo conteúdo que os testes veem. O commit anterior,
+      # HEAD^1, é a base.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - name: Procurar a prova deste conteúdo
         id: proof
         env:
@@ -57,6 +62,22 @@ jobs:
           fi
           echo "$note" | tee -a "$GITHUB_STEP_SUMMARY"
           printf 'tree=%s\nproven=%s\n' "$tree" "$proven" >>"$GITHUB_OUTPUT"
+
+      # Só o PR para a dev testa menos. O da dev para a main testa tudo, e sem ele nada chega à produção.
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Escolher o que testar
+        id: affected
+        run: |
+          files=
+          if [[ $GITHUB_EVENT_NAME == pull_request && $GITHUB_BASE_REF == dev ]]; then
+            files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          fi
+          result=$(node scripts/ci/affected.ts <<<"$files")
+          tee -a "$GITHUB_OUTPUT" <<<"$result"
+          printf '\n```\n%s\n```\n' "$result" >>"$GITHUB_STEP_SUMMARY"
 
   quality:
     needs: check
@@ -133,7 +154,7 @@ jobs:
   # BE-140: scripts de produção (deploy/), testados num AlmaLinux 9 com systemd.
   deploy-scripts:
     needs: check
-    if: needs.check.outputs.proven != 'true'
+    if: needs.check.outputs.proven != 'true' && needs.check.outputs.deploy_scripts != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -145,12 +166,21 @@ jobs:
   # BE-141: a produção inteira (proxy com HTTPS, API e banco), com certificado interno.
   deploy-stack:
     needs: check
-    if: needs.check.outputs.proven != 'true'
+    if: needs.check.outputs.proven != 'true' && needs.check.outputs.deploy_stack != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq age rclone
+      # Um espelho lento já levou mais de 2 minutos aqui (BE-220).
+      - name: Instalar o age e o rclone
+        run: |
+          download='apt-get update -qq && apt-get install -y -qq --download-only age rclone'
+          for attempt in 1 2 3; do
+            if sudo timeout -k 5 60 sh -c "$download"; then break; fi
+            echo "Tentativa $attempt: o download falhou ou passou de 1 minuto."
+            [[ $attempt != 3 ]]
+          done
+          sudo apt-get install -y -qq age rclone
       - run: deploy/test/pull-images.sh Dockerfile deploy/compose.yml
       - run: deploy/test/stack.sh
       # BE-143: usa a pilha que o passo anterior deixou no ar.
