@@ -640,7 +640,9 @@ contexto de cada uma, fica no registro de decisões da especificação do backen
   os testes são pulados e o CI termina verde, o que libera o deploy. Um arquivo diferente, uma falha na consulta
   ou a prova de um fork fazem rodar tudo. Código: `.github/workflows/ci.yml`. Vale também no frontend (FE-182).
   O PR para a `dev` testa menos: os testes do servidor (`deploy-scripts` e `deploy-stack`) só rodam quando ele muda
-  algo que eles usam, pela lista de `scripts/ci/affected.ts` (BE-220). O PR da `dev` para a `main` testa tudo.
+  algo que eles usam, e dos outros testes rodam os módulos que mudaram e os que usam o que mudou (BE-221). A regra
+  está em `scripts/ci/affected.ts`; migração, código comum ou arquivo desconhecido rodam tudo. O PR da `dev` para a
+  `main` testa tudo, e é ele que pega o que a escolha não vê, como um módulo que lê a tabela de outro só pelo SQL.
 
 ## Produção
 
@@ -665,6 +667,10 @@ para limpar containers e só existe no Docker Hub: roda na sua máquina, e no CI
 
 No GitHub, o CI pula os testes quando o mesmo conteúdo já passou inteiro nos últimos 7 dias (D-059). Para testar
 assim mesmo: Actions > CI > Run workflow, com `force` marcado.
+
+Os testes de cada módulo ficam em `test/modules/<módulo>/`, com o nome da pasta em `src/modules/`; um teste cobra.
+Para rodar só um: `npm test -- test/modules/cycles/`. Para rodar o mesmo que o PR para a `dev` rodaria, com o que você
+mudou em relação à `origin/dev`: `npm run test:affected`.
 
 Helpers em `test/helpers/`:
 
