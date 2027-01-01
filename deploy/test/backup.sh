@@ -10,10 +10,14 @@ tmp=$(mktemp -d)
 node deploy/test/s3-mock.mjs "$PORT" "$tmp/s3" >"$tmp/requests" &
 mock=$!
 trap 'kill "$mock"; rm -rf "$tmp"' EXIT
+# Sem esperar, a primeira conferência pode rodar antes de o simulador abrir a porta.
+timeout 30 bash -c "until (: </dev/tcp/127.0.0.1/$PORT) 2>/dev/null; do sleep 0.1; done" ||
+  { echo 'FALHOU: o s3-mock.mjs não subiu' >&2; exit 1; }
 
 fail() {
   echo "FALHOU: $*" >&2
-  tail -20 "$tmp/requests" "$tmp/out" >&2 || true
+  # `-n`, e não `-20`: o tail do Ubuntu 26.04 não aceita a forma curta com dois arquivos.
+  tail -n 20 "$tmp/requests" "$tmp/out" >&2 || true
   exit 1
 }
 dc() { sudo docker compose --project-directory "$COMPOSE_DIR" "$@"; }
@@ -33,6 +37,7 @@ setup() {
       node deploy/backup-setup.mjs admin@x /x >"$tmp/out" 2>&1
 }
 if setup errada; then fail 'aceitou a chave errada do Backblaze'; fi
+grep -q 'Backblaze recusou: chave errada' "$tmp/out" || fail 'a chave errada não chegou a ser recusada'
 [[ ! -e $tmp/keys ]] || fail 'criou arquivos com a chave errada'
 setup segredo || fail 'configuração'
 if grep -qE 'segredo$|AGE-SECRET|BACKUP_KEY=' "$tmp/out"; then fail 'mostrou um segredo'; fi
